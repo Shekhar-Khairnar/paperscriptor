@@ -1,5 +1,6 @@
 """Web server: the FastAPI app behind the browser UI. Start it with `python -m paperscriptor`."""
 
+import asyncio
 import hashlib
 import json
 import os
@@ -17,7 +18,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, ingest, latex, llm, pipeline, workspace
+from . import config, ingest, latex, llm, pipeline, voice, workspace
 from .config import DEFAULT_SEARCH, DEFAULT_WRITER, TEMPLATE_LABELS
 
 
@@ -79,6 +80,91 @@ def local_models() -> list[str]:
         return sorted(llm.LOCAL_PREFIX + m["name"] for m in tags if m.get("name"))
     except Exception:
         return []
+
+
+@app.get("/api/voice")
+def voice_status():
+    """Voice input: whether faster-whisper is installed (or installing) and which Whisper model is used."""
+    return voice.status()
+
+
+@app.post("/api/voice/setup")
+def voice_setup():
+    return voice.install()
+
+
+@app.post("/api/voice/transcribe")
+async def voice_transcribe(audio: UploadFile = File(...), language: str = Form("")):
+    data = await audio.read()
+    if not data:
+        raise HTTPException(400, "No audio was recorded.")
+    if len(data) > 25 * 1024 * 1024:
+        raise HTTPException(400, "The recording is too long. Keep voice commands under a few minutes.")
+    try:
+        return await asyncio.to_thread(voice.transcribe, data, language)
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(500, f"Couldn't transcribe the recording: {e}")
+
+
+PULL = {"name": "", "status": "", "completed": 0, "total": 0, "error": "", "running": False}
+_pull_lock = threading.Lock()
+
+
+@app.get("/api/hf/files")
+def hf_files(repo: str):
+    """GGUF builds of a Hugging Face model, with sizes and the best one for this computer's GPU."""
+    try:
+        name, _ = llm.hf_repo(repo)
+        return llm.hf_gguf_files(name)
+    except llm.LLMError as e:
+        raise HTTPException(400, str(e))
+
+
+class PullBody(BaseModel):
+    name: str  # "hf.co/user/repo:quant", a Hugging Face link, or an Ollama library name such as qwen3:14b
+
+
+@app.post("/api/ollama/pull")
+def ollama_pull(body: PullBody):
+    """Start downloading a model into Ollama; progress at GET /api/ollama/pull."""
+    raw = body.name.strip()
+    if raw.lower().startswith(llm.LOCAL_PREFIX):
+        raw = raw[len(llm.LOCAL_PREFIX):]
+    if "/" in raw:
+        try:
+            repo, quant = llm.hf_repo(raw)
+        except llm.LLMError as e:
+            raise HTTPException(400, str(e))
+        name = f"hf.co/{repo}" + (f":{quant}" if quant else "")
+    else:
+        name = raw
+    if not name:
+        raise HTTPException(400, "Choose a model to download.")
+    with _pull_lock:
+        if PULL["running"]:
+            raise HTTPException(409, f"Still downloading {PULL['name']}.")
+        PULL.update(name=name, status="Starting…", completed=0, total=0, error="", running=True)
+
+    def work():
+        try:
+            llm.pull_model(name, lambda s, c, t: PULL.update(status=s, completed=c, total=t))
+            PULL.update(status="Testing that the model writes text…")
+            PULL.update(use=llm.check_model(name), status="success")
+        except llm.LLMError as e:
+            PULL.update(error=str(e))
+        finally:
+            PULL["running"] = False
+    PULL["use"] = ""
+    threading.Thread(target=work, daemon=True).start()
+    return ollama_pull_status()
+
+
+@app.get("/api/ollama/pull")
+def ollama_pull_status():
+    use = PULL.get("use") or PULL["name"]
+    return {**PULL, "model": llm.LOCAL_PREFIX + use if use else ""}
 
 
 @app.get("/api/prices")
@@ -201,8 +287,9 @@ def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT
         "max_searches": max(0, min(200, int(max_searches))),
         "budget": max(0.0, float(budget)),
         "careful": bool(careful),
-        # local-only runs without a key double-check with the writer itself, since a cloud model would need a key
-        "careful_model": config.CAREFUL_MODEL if api_key else (writer_model or "").strip() or DEFAULT_WRITER,
+        # a local writer double-checks with itself, so the paper never leaves the computer (and needs no key)
+        "careful_model": ((writer_model or "").strip() or DEFAULT_WRITER)
+                         if llm.is_local(writer_model or "") or not api_key else config.CAREFUL_MODEL,
         "s2_api_key": (s2_api_key or "").strip() or os.environ.get("SEMANTIC_SCHOLAR_API_KEY", ""),
         "openalex_api_key": (openalex_api_key or "").strip() or os.environ.get("OPENALEX_API_KEY", ""),
         "figures": fig_info,

@@ -29,6 +29,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["httpx>=0.27", "pyflakes>=3.0"]
+# voice requests (the app offers to install these on first use; NVIDIA GPUs also get nvidia-cublas-cu12 and cudnn)
+voice = ["faster-whisper==1.2.1", "av>=11,<16"]
 
 [project.scripts]
 paperscriptor = "paperscriptor.cli:main"

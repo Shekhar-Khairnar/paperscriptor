@@ -508,6 +508,20 @@ a.icon-btn { display: inline-flex; align-items: center; justify-content: center;
 .cite-card { position: fixed; z-index: 50; max-width: 360px; padding: 10px 12px; border-radius: 10px; background: var(--card);
              color: var(--fg); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0, 0, 0, .14); font-size: .8rem; display: grid; gap: 8px; }
 .cite-item { display: grid; gap: 2px; }
+/* voice requests */
+.mic.recording { color: var(--danger); background: var(--danger-soft); border-radius: 999px; }
+.mic.recording svg { animation: mic-pulse 1.2s ease-in-out infinite; }
+.mic.busy { opacity: .5; cursor: progress; }
+.voice-hint { margin: 0 4px 6px; font-size: .78rem; color: var(--muted); }
+@keyframes mic-pulse { 50% { opacity: .45; } }
+/* local models from Hugging Face */
+.hf-box { margin: 4px 0 14px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; }
+.hf-box summary { cursor: pointer; font-weight: 600; font-size: .9rem; min-height: 32px; display: flex; align-items: center; }
+.hf-row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.hf-row input, .hf-row select { flex: 1; min-width: 200px; }
+.hf-progress { display: grid; gap: 4px; margin-top: 8px; font-size: .82rem; color: var(--muted); }
+.hf-progress progress { width: 100%; height: 8px; accent-color: var(--success); }
+#hfUse { margin-top: 8px; }
 /* outline */
 .outline { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 0 16px; }
 .outline-meter { margin: 4px 14px 8px; font-size: .78rem; color: var(--muted); line-height: 1.5; }

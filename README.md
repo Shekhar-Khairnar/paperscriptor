@@ -50,6 +50,16 @@ Paste your key into the page, or put it in `.env` (copy `.env.example`).
 `ollama/qwen3:14b` in the model boxes, or pass `--writer ollama/qwen3:14b`. `paperscriptor models` lists what you
 have installed.
 
+**Models from Hugging Face:** on the home page open "Run a model on this computer", paste a GGUF repo (for example
+`bartowski/Inkling-2-Mini-GGUF`) and pick a build: the app marks the largest one that fits your GPU, downloads it
+through Ollama and tests that it writes text. Or: `paperscriptor pull bartowski/Inkling-2-Mini-GGUF`. With a local
+writer, Careful mode double-checks with the same local model, so nothing leaves your computer.
+
+**Voice requests:** press the microphone in the chat and say what to change. Speech is turned into text by a local
+Whisper model ([faster-whisper](https://github.com/SYSTRAN/faster-whisper)); the first press offers a one-time setup.
+Set `WHISPER_MODEL` in `.env` to use a model you already have (a faster-whisper folder), otherwise a
+`models/**/faster-whisper-large-v3` folder next to the app is used, or `large-v3` is downloaded once.
+
 ## Features
 
 **Write**
@@ -158,6 +168,7 @@ Set in `.env`:
 | `OPENALEX_API_KEY` | **Recommended.** Raises the backup database's small free daily limit ([free key](https://openalex.org/settings/api)) |
 | `OLLAMA_URL` | Local Ollama server (default `http://127.0.0.1:11434`) |
 | `OLLAMA_NUM_CTX` | Largest context window for local models (default 32768) |
+| `WHISPER_MODEL` | Voice requests: a faster-whisper model folder or name (default: found next to the app, else `large-v3`) |
 | `PORT` | Web app port (default 8000) |
 | `PAPERSCRIPTOR_HOME` | Where `runs/`, `tools/` and `.env` live (default: the repo folder) |
 

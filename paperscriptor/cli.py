@@ -15,6 +15,7 @@ Examples
   paperscriptor export last -o paper.zip
   paperscriptor serve
   paperscriptor ask last "Tighten the intro" --model ollama/qwen3:14b   # fully local
+  paperscriptor pull bartowski/Inkling-2-Mini-GGUF                     # local model from Hugging Face
   paperscriptor write my_study_folder/ --reasoning low                  # think less, pay less
 
 PROJECT can be "last" (the most recently changed paper), a full id from `list`, or its start or end
@@ -237,6 +238,43 @@ def cmd_models(args):
     return 0
 
 
+def cmd_pull(args):
+    """Download a model from Hugging Face (or the Ollama library) into Ollama, picking the best build for the GPU."""
+    name = args.model.strip()
+    if "/" in name:
+        try:
+            repo, quant = llm.hf_repo(name)
+            quant = args.quant or quant
+            if not quant:
+                info = llm.hf_gguf_files(repo)
+                for f in info["files"]:
+                    mark = "  <- best for your GPU" if f["quant"] == info["best"] else ("" if f["fits"] else "  (too big for the GPU)")
+                    print(f"  {f['quant']:<16} {f['size_gb']:>5} GB{mark}")
+                if info["vram_gb"] is not None:
+                    print(f"GPU memory: {info['vram_gb']} GB")
+                quant = info["best"] or (info["files"][0]["quant"] if info["files"] else "")
+                if not quant:
+                    raise CliError("This model has no GGUF files. Look for a repo whose name ends in -GGUF.")
+        except llm.LLMError as e:
+            raise CliError(str(e))
+        name = f"hf.co/{repo}:{quant}"
+    print(f"Downloading {name} with Ollama...")
+    last = [0.0]
+
+    def progress(status, done, total):
+        if total and time.time() - last[0] > 2:
+            last[0] = time.time()
+            print(f"\r  {status}: {done / 1e9:.1f} of {total / 1e9:.1f} GB   ", end="", flush=True)
+    try:
+        llm.pull_model(name, progress)
+        print("\nTesting that the model writes text...")
+        use = llm.check_model(name)
+    except llm.LLMError as e:
+        raise CliError(str(e))
+    print(f"Ready. Use it with:  --writer ollama/{use}")
+    return 0
+
+
 def cmd_files(args):
     d = workspace.summary(resolve(args.project))
     for f in d["files"]:
@@ -394,6 +432,11 @@ def build_parser() -> argparse.ArgumentParser:
     i.set_defaults(func=cmd_import)
 
     sub.add_parser("list", help="list your papers").set_defaults(func=cmd_list)
+
+    pl = sub.add_parser("pull", help="download a local model from Hugging Face into Ollama (best build for your GPU)")
+    pl.add_argument("model", help="Hugging Face repo or link, e.g. unsloth/Inkling-2-Mini-GGUF, or an Ollama name")
+    pl.add_argument("--quant", help="which build, e.g. UD-Q3_K_XL (default: the largest that fits your GPU)")
+    pl.set_defaults(func=cmd_pull)
     sub.add_parser("models", help="list local Ollama models you can use").set_defaults(func=cmd_models)
 
     f = sub.add_parser("files", help="list a paper's files")

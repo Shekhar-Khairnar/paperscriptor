@@ -70,6 +70,141 @@ def local_name(model: str) -> str:
     return (model or "").strip()[len(LOCAL_PREFIX):]
 
 
+# --------------------------------------------------------------------------- #
+# Local models from Hugging Face (GGUF files, downloaded and run by Ollama)
+# --------------------------------------------------------------------------- #
+HF_API = "https://huggingface.co/api/models"
+_HF_REPO_RE = re.compile(r"^(?:https?://)?(?:www\.)?(?:huggingface\.co/|hf\.co/)?([\w.-]+/[\w.-]+?)(?:/tree/[^:]*)?(?::([\w.-]+))?/?$")
+
+
+def hf_repo(text: str) -> tuple[str, str]:
+    """('user/repo', 'quant') from a repo id, a huggingface.co link or an Ollama 'hf.co/user/repo:quant' name."""
+    text = (text or "").strip()
+    if text.lower().startswith(LOCAL_PREFIX):
+        text = text[len(LOCAL_PREFIX):]
+    m = _HF_REPO_RE.match(text)
+    if not m:
+        raise LLMError(f"'{text}' doesn't look like a Hugging Face model, e.g. unsloth/Inkling-2-Mini-GGUF.")
+    return m.group(1), m.group(2) or ""
+
+
+def gpu_info() -> tuple[float | None, float]:
+    """(memory in GiB, compute capability) of the first NVIDIA GPU, e.g. (16.0, 8.9) for an RTX 4080;
+    (None, 0) without one (or without nvidia-smi)."""
+    try:
+        import subprocess
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.total,compute_cap", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=5).stdout
+        mem, cap = [x.strip() for x in out.strip().splitlines()[0].split(",")]
+        return round(int(mem) / 1024, 1), float(cap)
+    except Exception:
+        return None, 0.0
+
+
+def gpu_memory_gb() -> float | None:
+    """Total memory of the first NVIDIA GPU in GiB (16 for an RTX 4080), or None without one."""
+    return gpu_info()[0]
+
+
+def hf_gguf_files(repo: str) -> dict:
+    """The GGUF builds of a Hugging Face repo with their sizes, which fit the GPU, and the best one that fits:
+    the largest that leaves about 2.5 GB of GPU memory for the context (the text the model is working on)."""
+    try:
+        r = requests.get(f"{HF_API}/{repo}/tree/main", timeout=20)
+    except requests.RequestException as e:
+        raise LLMError(f"Couldn't reach Hugging Face: {e}")
+    if r.status_code == 404:
+        raise LLMError(f"Hugging Face has no public model called '{repo}'.")
+    if r.status_code != 200:
+        raise LLMError(f"Hugging Face answered {r.status_code} for '{repo}'.")
+    vram, cap = gpu_info()
+    files = []
+    for f in r.json():
+        name = f.get("path", "")
+        low = name.lower()
+        if not low.endswith(".gguf") or "mmproj" in low or f.get("size", 0) < 1e9:
+            continue  # vision adapters and small draft models are not the language model itself
+        m = re.search(r"((?:UD-)?I?Q\d\w*|F16|BF16|F32)\.gguf$", name, re.I)
+        quant = m.group(1) if m else name[:-5]
+        size = round(f["size"] / 1e9, 1)  # shown in GB as Hugging Face shows it; compared in GiB like the GPU's memory
+        # NVFP4 is a number format of RTX 50-series (Blackwell) GPUs; older cards produce no text with it
+        unsupported = "nvfp4" in low and vram is not None and cap < 10
+        files.append({"quant": quant, "file": name, "size_gb": size, "unsupported": unsupported,
+                      "fits": not unsupported and (vram is None or f["size"] / 2 ** 30 <= vram - 2.5)})
+    files.sort(key=lambda x: x["size_gb"])
+    fitting = [x for x in files if x["fits"]]
+    best = fitting[-1]["quant"] if fitting and vram is not None else ""
+    return {"repo": repo, "files": files, "vram_gb": vram, "best": best,
+            "ollama_name": f"hf.co/{repo}:{best}" if best else ""}
+
+
+# Ollama's own prompt renderers for model families whose GGUF chat template Ollama can't run
+OLLAMA_RENDERERS = {"inkling2_loop": "inkling2", "inkling2": "inkling2"}
+
+
+def _says_something(name: str) -> bool:
+    try:
+        r = requests.post(f"{config.OLLAMA_URL}/api/chat", timeout=600, json={
+            "model": name, "stream": False, "options": {"num_predict": 256, "num_ctx": 4096},
+            "messages": [{"role": "user", "content": "Reply with the single word: ready"}]})
+        d = r.json()
+        m = d.get("message") or {}
+        return bool((m.get("content") or "").strip() or (m.get("thinking") or "").strip())
+    except Exception:
+        return False
+
+
+def check_model(name: str) -> str:
+    """Make sure a downloaded model writes text. If it answers with nothing, retry through Ollama's built-in renderer
+    for its family (saved as a new local model). Returns the Ollama name to use; raises LLMError if nothing works."""
+    if _says_something(name):
+        return name
+    try:
+        info = requests.post(f"{config.OLLAMA_URL}/api/show", json={"model": name}, timeout=30).json()
+    except Exception:
+        info = {}
+    arch = (info.get("model_info") or {}).get("general.architecture", "")
+    renderer = OLLAMA_RENDERERS.get(arch)
+    if renderer:
+        base = name.split("/")[-1].split(":")[0].lower().replace("-gguf", "")
+        quant = name.split(":")[-1].lower() if ":" in name else "latest"
+        wrapped = f"{base}:{quant}"
+        r = requests.post(f"{config.OLLAMA_URL}/api/create", timeout=600, json={
+            "model": wrapped, "from": name, "template": "{{ .Prompt }}", "renderer": renderer, "parser": renderer,
+            "stream": False})
+        if r.status_code == 200 and _says_something(wrapped):
+            return wrapped
+    raise LLMError(f"{name} downloaded, but it writes no text on this computer. It may use a number format your GPU "
+                   "doesn't support (for example NVFP4 or some 'UD' builds on cards older than RTX 50). "
+                   "Try another build, such as one from bartowski.")
+
+
+def pull_model(name: str, on_progress=None):
+    """Download a model into the local Ollama server. name: 'hf.co/user/repo:quant' or an Ollama library name.
+    on_progress(status, completed_bytes, total_bytes) is called as it goes."""
+    try:
+        r = requests.post(f"{config.OLLAMA_URL}/api/pull", json={"model": name, "stream": True}, stream=True,
+                          timeout=(5, 600))
+    except requests.ConnectionError:
+        raise LLMError(f"The Ollama server isn't running at {config.OLLAMA_URL}. Start Ollama, then try again.")
+    except requests.RequestException as e:
+        raise LLMError(f"Couldn't reach Ollama: {e}")
+    try:
+        for line in r.iter_lines(decode_unicode=True):
+            if not line:
+                continue
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if d.get("error"):
+                raise LLMError(f"Ollama couldn't download {name}: {d['error']}")
+            if on_progress:
+                on_progress(d.get("status") or "", int(d.get("completed") or 0), int(d.get("total") or 0))
+    finally:
+        r.close()
+
+
 def visible_text(text: str) -> str:
     """Drop <think>...</think> reasoning that local reasoning models put in their answer (also while streaming)."""
     text = THINK_RE.sub("", text)

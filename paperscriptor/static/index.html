@@ -85,6 +85,26 @@
             <p class="hint">Suggests papers to cite. A cheap model is fine; Inkling 2 Small knows paper titles well.</p>
           </div>
         </div>
+        <details class="hf-box" id="hfBox">
+          <summary>Run a model on this computer (from Hugging Face)</summary>
+          <p class="hint">Free, and your paper never leaves the computer. Ollama downloads and runs the model; paste a GGUF
+            model from Hugging Face, for example <code>bartowski/Inkling-2-Mini-GGUF</code>.</p>
+          <div class="hf-row">
+            <label for="hfRepo" class="sr-only">Hugging Face model</label>
+            <input type="text" id="hfRepo" spellcheck="false" value="bartowski/Inkling-2-Mini-GGUF">
+            <button type="button" id="hfFind">Find builds</button>
+          </div>
+          <div class="hf-row" id="hfFiles" hidden>
+            <label for="hfQuant" class="sr-only">Build to download</label>
+            <select id="hfQuant"></select>
+            <button type="button" class="btn-solid" id="hfPull">Download</button>
+          </div>
+          <div class="hf-progress" id="hfProgress" hidden>
+            <progress id="hfBar" max="100" value="0"></progress>
+            <span id="hfStatus" aria-live="polite"></span>
+          </div>
+          <button type="button" id="hfUse" hidden>Use it for writing, paper search and Careful mode</button>
+        </details>
         <div class="row two">
           <div class="field">
             <label for="reasoning">Reasoning effort</label>
@@ -360,12 +380,16 @@
             <span id="selText"></span>
             <button type="button" id="selClear" aria-label="Don't use the selected text">Clear</button>
           </div>
+          <p class="voice-hint" id="voiceHint" aria-live="polite" hidden></p>
           <div class="att-chips" id="attChips" hidden></div>
           <div class="composer-row">
             <button type="button" class="attach" id="attachBtn" aria-label="Attach a file (notes, results, reviews)" title="Attach a file (notes, results, reviews)">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>
             </button>
             <input type="file" id="attachInput" multiple hidden accept=".md,.markdown,.txt,.tex,.pdf,.docx,.csv,.tsv,.json">
+            <button type="button" class="attach mic" id="micBtn" aria-label="Speak a request (local Whisper)" title="Speak a request (runs on this computer with Whisper)" aria-pressed="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="22"/></svg>
+            </button>
             <label for="prompt" class="sr-only">Ask for a change</label>
             <textarea id="prompt" rows="1" placeholder="Ask for a change…"></textarea>
             <button type="submit" class="send" id="sendBtn" aria-label="Send">

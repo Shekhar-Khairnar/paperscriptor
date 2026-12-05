@@ -48,14 +48,7 @@
     }
     syncWebToggle();
     syncTemplate();
-    fetch("/api/models").then(r => r.json()).then(d => {
-      modelChoices = d.models;
-      ["writer_model", "search_model", "edModel"].forEach(modelPicker);
-      showPrices();
-      if (d.local && d.local.length) {
-        $("localHint").textContent = `Local models found: ${d.local.slice(0, 3).join(", ")}${d.local.length > 3 ? "…" : ""}`;
-      }
-    }).catch(() => {});
+    loadModels();
     fetch("/api/prices").then(r => r.json()).then(d => { prices = d.prices || {}; showPrices(); }).catch(() => {});
     defaultModel = cfg.default_writer;
     const last = (location.hash.match(/run=(\w+)/) || [])[1] || store.get("job_id");
@@ -441,6 +434,68 @@
   let modelChoices = [];
 
   // Model boxes: a dropdown with the short list, plus "Other model..." that reveals a text box for any id
+  function loadModels() {
+    return fetch("/api/models").then(r => r.json()).then(d => {
+      modelChoices = d.models;
+      ["writer_model", "search_model", "edModel"].forEach(modelPicker);  // also rebuilds the lists after a download
+      showPrices();
+      if (d.local && d.local.length) {
+        $("localHint").textContent = `Local models found: ${d.local.slice(0, 3).join(", ")}${d.local.length > 3 ? "…" : ""}`;
+      }
+    }).catch(() => {});
+  }
+
+  // ----- local models from Hugging Face, downloaded and run by Ollama -----
+  $("hfFind").addEventListener("click", async () => {
+    const repo = $("hfRepo").value.trim(); if (!repo) return;
+    $("hfFind").disabled = true; $("hfStatus").textContent = ""; $("hfProgress").hidden = true;
+    try {
+      const r = await fetch(`/api/hf/files?repo=${encodeURIComponent(repo)}`), d = await r.json();
+      if (!r.ok) throw new Error(d.detail || "Couldn't read that model.");
+      if (!d.files.length) throw new Error("This model has no GGUF files. Look for a repo whose name ends in -GGUF.");
+      $("hfQuant").innerHTML = d.files.map(f => {
+        const fit = d.vram_gb == null ? "" : f.unsupported ? " · not for your GPU (needs an RTX 50)"
+          : f.fits ? ` · fits your ${d.vram_gb} GB GPU` : " · too big for your GPU (slow)";
+        return `<option value="hf.co/${escapeHtml(d.repo)}:${escapeHtml(f.quant)}">${escapeHtml(f.quant)} · ${f.size_gb} GB${fit}${f.quant === d.best ? " · recommended" : ""}</option>`;
+      }).join("");
+      if (d.best) $("hfQuant").value = `hf.co/${d.repo}:${d.best}`;
+      $("hfFiles").hidden = false;
+    } catch (err) { $("hfProgress").hidden = false; $("hfBar").hidden = true; $("hfStatus").textContent = err.message; }
+    $("hfFind").disabled = false;
+  });
+  $("hfPull").addEventListener("click", async () => {
+    $("hfPull").disabled = true; $("hfUse").hidden = true;
+    $("hfProgress").hidden = false; $("hfBar").hidden = false; $("hfBar").value = 0; $("hfStatus").textContent = "Starting…";
+    try {
+      const r = await fetch("/api/ollama/pull", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                 body: JSON.stringify({ name: $("hfQuant").value }) });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || "The download didn't start.");
+      pollPull();
+    } catch (err) { $("hfStatus").textContent = err.message; $("hfPull").disabled = false; }
+  });
+  async function pollPull() {
+    let d;
+    try { d = await (await fetch("/api/ollama/pull")).json(); } catch { setTimeout(pollPull, 2000); return; }
+    if (d.total) $("hfBar").value = Math.round(100 * d.completed / d.total);
+    $("hfStatus").textContent = d.error ? d.error
+      : d.status === "success" ? `Ready: ${d.model}`
+      : d.total ? `${d.status}: ${(d.completed / 1e9).toFixed(1)} of ${(d.total / 1e9).toFixed(1)} GB` : d.status;
+    if (d.running) { setTimeout(pollPull, 1000); return; }
+    $("hfPull").disabled = false;
+    if (d.status === "success") {
+      $("hfBar").value = 100; await loadModels();
+      $("hfUse").hidden = false; $("hfUse").dataset.model = d.model;
+    }
+  }
+  $("hfUse").addEventListener("click", () => {
+    const m = $("hfUse").dataset.model; if (!m) return;
+    for (const id of ["writer_model", "search_model"]) { $(id).value = m; store.set(id, m); syncModelPicker(id); }
+    store.set("editor_model", m); $("edModel").value = m; syncModelPicker("edModel");
+    showPrices();
+    $("hfStatus").textContent = `Using ${m} for writing, paper search and Careful mode.`;
+  });
+
   function modelPicker(id) {
     const input = $(id);
     let sel = $(id + "Pick");
@@ -815,6 +870,67 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (!text) return;
     try { ed.data = await api("/comments", { path: ed.open, line, anchor, text }); renderEditor(); } catch (err) { alert(err.message); }
   }
+
+  // ----- voice requests: record, transcribe with the local Whisper model, send unless the user starts typing -----
+  function voiceHint(text, ms = 4000) {
+    const h = $("voiceHint"); h.textContent = text; h.hidden = false;
+    clearTimeout(voiceHint.t); voiceHint.t = setTimeout(() => { h.hidden = true; }, ms);
+  }
+  const voice = { rec: null, chunks: [], stream: null, sendTimer: 0 };
+  async function voiceReady() {
+    let s;
+    try { s = await (await fetch("/api/voice")).json(); } catch { voiceHint("The app's server isn't reachable."); return false; }
+    if (s.installed) return true;
+    if (s.installing) { voiceHint("Voice input is still being set up…"); return false; }
+    if (!confirm("Voice requests use a Whisper model on this computer; nothing is sent anywhere.\n\nSet it up now? " +
+                 "This installs faster-whisper into the app (about 1.3 GB with GPU support, one time). " +
+                 `Model: ${s.model}`)) return false;
+    await fetch("/api/voice/setup", { method: "POST" });
+    const btn = $("micBtn"); btn.disabled = true; btn.title = "Setting up voice input…";
+    for (;;) {
+      await new Promise(r => setTimeout(r, 3000));
+      try { s = await (await fetch("/api/voice")).json(); } catch { continue; }
+      if (!s.installing) break;
+    }
+    btn.disabled = false; btn.title = "Speak a request (runs on this computer with Whisper)";
+    if (s.error || !s.installed) { alert((s.error || "Voice setup didn't finish.") + "\n\n" + (s.log || "")); return false; }
+    voiceHint("Voice input is ready. Press the microphone and speak.");
+    return false;
+  }
+  async function toggleVoice() {
+    const btn = $("micBtn");
+    if (voice.rec) { voice.rec.stop(); return; }
+    if (ed.busy || !(await voiceReady())) return;
+    try { voice.stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch { alert("The browser couldn't use the microphone. Allow microphone access for this page and try again."); return; }
+    voice.chunks = [];
+    voice.rec = new MediaRecorder(voice.stream);
+    voice.rec.ondataavailable = (e) => { if (e.data.size) voice.chunks.push(e.data); };
+    voice.rec.onstop = async () => {
+      voice.stream.getTracks().forEach(t => t.stop());
+      voice.rec = null; btn.classList.remove("recording"); btn.setAttribute("aria-pressed", "false");
+      const blob = new Blob(voice.chunks, { type: voice.chunks[0]?.type || "audio/webm" });
+      if (blob.size < 2000) return;
+      btn.classList.add("busy"); $("prompt").placeholder = "Transcribing…";
+      try {
+        const fd = new FormData(); fd.append("audio", blob, "voice.webm");
+        const r = await fetch("/api/voice/transcribe", { method: "POST", body: fd }), d = await r.json();
+        if (!r.ok) throw new Error(d.detail || "Couldn't transcribe the recording.");
+        if (!d.text) { voiceHint("No speech was heard."); return; }
+        const box = $("prompt");
+        box.value = (box.value.trim() ? box.value.trim() + " " : "") + d.text; autoGrow(); box.focus();
+        voiceHint("Sending in 2 seconds; type to edit it first.", 2200);
+        clearTimeout(voice.sendTimer);
+        voice.sendTimer = setTimeout(() => { const t = box.value.trim(); if (t && !ed.busy) send(t); }, 2000);
+      } catch (err) { alert(err.message); }
+      finally { btn.classList.remove("busy"); $("prompt").placeholder = "Ask for a change…"; }
+    };
+    voice.rec.start();
+    btn.classList.add("recording"); btn.setAttribute("aria-pressed", "true");
+    voiceHint("Listening… press the microphone again when you're done.", 10 * 60 * 1000);
+  }
+  $("micBtn").addEventListener("click", toggleVoice);
+  $("prompt").addEventListener("keydown", () => clearTimeout(voice.sendTimer));  // typing means: let me edit first
 
   // ----- selection menu: quick requests about the selected passage -----
   const SEL_PROMPTS = {

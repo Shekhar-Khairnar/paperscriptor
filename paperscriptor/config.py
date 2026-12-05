@@ -43,6 +43,7 @@ HOST, PORT = "127.0.0.1", int(os.environ.get("PORT", "8000"))
 # Local models: write "ollama/<model>" (e.g. ollama/qwen3:14b) in any model field. No API key is needed for them.
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")  # 127.0.0.1: "localhost" can stall on Windows
 OLLAMA_NUM_CTX = int(os.environ.get("OLLAMA_NUM_CTX", "32768"))  # largest context window to request
+WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "").strip()  # voice input: a faster-whisper model folder or name
 
 DEFAULT_WRITER = "openai/gpt-6-luna"  # cheap, follows instructions, and its reasoning effort can be set
 DEFAULT_SEARCH = "thinkingmachines/inkling-2-small"  # accurate paper titles, cheap; openai/gpt-oss-20b is cheaper still

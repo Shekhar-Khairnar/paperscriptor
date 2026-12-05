@@ -554,8 +554,7 @@ TASK: Read the whole manuscript and return up to 20 edits of these kinds:
   "text" is an existing sentence on that topic and "fix" is the same sentence followed by one new sentence with the
   exact numbers from the log.
 - "broken": an unfinished sentence, a sentence fragment, leftover template or instruction text, a paragraph that
-  repeats another one, or prose that only re-lists the numbers of the table just before it. Complete it from the
-  surrounding text or delete it.
+  repeats another one. Complete it from the surrounding text or delete it.
 - "figure_ref": a figure or table that the text never references. Add the reference in the sentence about its content.
 - "citation": a \\cite used for a claim that the cited paper (judging by its title) clearly does not support. Remove
   that key from the \\cite command and keep the others, or remove the whole \\cite if none fits.
@@ -972,7 +971,9 @@ Here are the input materials for the paper.
    one, such as Nature, a paragraph headed exactly "Limitations" at the end of the Discussion). Keep results out of
    Related Work. Discuss each ablation in its own paragraph: what it removes, its numbers next to the full method,
    what the comparison shows, and what it cannot show (for example unequal cost or a setting that was not logged).
-   Never repeat a table in the appendix or list the same numbers again in prose after a table. Make the
+   Never repeat a table in the appendix. In the text, state the comparisons that matter with their numbers (the
+   differences to each baseline in percentage points, where the method loses, costs) rather than reading out every
+   cell of the table. Make the
    conclusion state every headline result, including costs (latency, memory, parameters) and where the method loses.
 {FIDELITY_RULES}"""
     current_tex = _latex_call(llm, job, writer, prompts.section_writing_agent_prompt, user,
