@@ -355,8 +355,9 @@ FIDELITY_RULES = r"""
 5. The figure files listed are part of the paper. Describe each one in one or two sentences where the results discuss
    it, using only its caption and the data (no colours, markers or panels you were not told about). Refer to every
    figure and table with \ref.
-6. Cite precisely: a citation supports the sentence it is in, usually one or two works per claim. Related Work
-   discusses prior work only, not this study's results.
+6. Cite precisely: a citation supports the sentence it is in, usually one or two works per claim. Leave out works
+   that only decorate a routine step (a textbook for a standard metric, a benchmark suite for timing). Related Work
+   discusses prior work only, and says how this study differs, without this study's results or method settings.
 7. Never invent. Information only the authors can give (hyperparameters, funding, contributions, data links) gets a
    short visible placeholder such as \textbf{[AUTHOR: add optimizer settings]}.
 """
@@ -544,15 +545,17 @@ TASK: Read the whole manuscript and return up to 20 edits of these kinds:
 - "repetition": a caveat or limitation (for example synthetic data, one run, no significance tests, no mechanism
   tested, "not a rate") stated again outside the abstract and the limitations. Delete the sentence (empty fix) or
   cut it to the essential words. The abstract and the limitations keep it. Check the introduction, related work,
-  captions, results, discussion and conclusion; each caveat may appear at most twice in the whole paper.
+  captions, results, discussion and conclusion; each caveat may appear at most twice in the whole paper. The list of
+  missing details (seeds, hardware, optimizer settings and the like) appears once, in the Limitations.
 - "missing_result": go through every row of the log's main, sweep and ablation tables. Each of these must be stated
   in the text: where the proposed method is worse than any baseline (name every baseline it trails, also on cost
   such as latency or memory), where a trend or ordering changes (if it changes between two tested settings, say it
   lies between them, not at the second one), and what the ablation shows the method beats. For each one missing,
   "text" is an existing sentence on that topic and "fix" is the same sentence followed by one new sentence with the
   exact numbers from the log.
-- "broken": an unfinished sentence, a sentence fragment, leftover template or instruction text, or a paragraph that
-  repeats another one. Complete it from the surrounding text or delete it.
+- "broken": an unfinished sentence, a sentence fragment, leftover template or instruction text, a paragraph that
+  repeats another one, or prose that only re-lists the numbers of the table just before it. Complete it from the
+  surrounding text or delete it.
 - "figure_ref": a figure or table that the text never references. Add the reference in the sentence about its content.
 - "citation": a \\cite used for a claim that the cited paper (judging by its title) clearly does not support. Remove
   that key from the \\cite command and keep the others, or remove the whole \\cite if none fits.
@@ -896,8 +899,8 @@ def _run(job: Job, cfg: dict):
             "collected_papers": papers,
         }
         system = prompts.literature_review_agent_writter_prompt.format(
-            # 0.6, not 0.9: requiring nearly every found paper produced padded clusters of loosely related citations
-            paper_count=len(papers), min_cite_paper_count=int(len(papers) * 0.6), cutoff_date=cutoff
+            # 0.4, not 0.9 or 0.6: requiring most found papers produced padded, loosely related citations
+            paper_count=len(papers), min_cite_paper_count=int(len(papers) * 0.4), cutoff_date=cutoff
         )
         current_tex = _latex_call(
             llm, job, writer, system,
@@ -967,7 +970,9 @@ Here are the input materials for the paper.
 6. Return the **full** compilable LaTeX file.
 7. Include a short Discussion of what the results mean and a separate Limitations section (for journals without
    one, such as Nature, a paragraph headed exactly "Limitations" at the end of the Discussion). Keep results out of
-   Related Work. Make the
+   Related Work. Discuss each ablation in its own paragraph: what it removes, its numbers next to the full method,
+   what the comparison shows, and what it cannot show (for example unequal cost or a setting that was not logged).
+   Never repeat a table in the appendix or list the same numbers again in prose after a table. Make the
    conclusion state every headline result, including costs (latency, memory, parameters) and where the method loses.
 {FIDELITY_RULES}"""
     current_tex = _latex_call(llm, job, writer, prompts.section_writing_agent_prompt, user,
