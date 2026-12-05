@@ -342,7 +342,8 @@ FIDELITY_RULES = r"""
 1. Report the study. The authors' materials are this study's results: every result, table and figure in them belongs
    in the paper, stated in plain declarative voice with its number ("X reaches 91.6% accuracy"). Write about the
    study itself, never about the materials, the notes, the data being supplied or the writing process. If the data
-   are synthetic or simulated, the paper is still the research paper the study describes.
+   are synthetic or simulated, say so once in the abstract and once in the Limitations, and otherwise write the
+   research paper the study describes: never frame it as a demonstration, worked example or exercise.
 2. Claim exactly what was tested. Every conclusion follows from a comparison in the experimental log and stays
    within the evaluated models, data and settings; say plainly where the method loses. Explanations of why a result
    happened are hypotheses unless the log tests them. Nothing is absolute ("always", "proves") unless strictly true.
@@ -629,7 +630,8 @@ TASK: Find up to {limit} statements in the {"manuscript" if n == 1 else "part ab
 - "missing": the paper says something exists (a file, code, dataset, experiment, setting) that is not in the materials.
   The figure files listed above are part of the project: never remove \\includegraphics lines or figures.
 - "meta": the text talks about the authors' materials, how the data were supplied or the writing process instead of
-  the study itself; rewrite it to state the fact about the study directly.
+  the study itself, or frames the paper as a demonstration or worked example; rewrite it to state the fact about
+  the study directly.
 
 Return ONLY a JSON object:
 {{"issues": [{{"text": "exact text copied from the LaTeX (one sentence or clause, at most 400 characters)",
@@ -964,7 +966,8 @@ Here are the input materials for the paper.
 5. Use citations from the Reference Library.
 6. Return the **full** compilable LaTeX file.
 7. Include a short Discussion of what the results mean and a separate Limitations section (for journals without
-   one, a headed Limitations paragraph in the Discussion). Keep results out of Related Work. Make the
+   one, such as Nature, a paragraph headed exactly "Limitations" at the end of the Discussion). Keep results out of
+   Related Work. Make the
    conclusion state every headline result, including costs (latency, memory, parameters) and where the method loses.
 {FIDELITY_RULES}"""
     current_tex = _latex_call(llm, job, writer, prompts.section_writing_agent_prompt, user,
