@@ -46,6 +46,11 @@ OLLAMA_NUM_CTX = int(os.environ.get("OLLAMA_NUM_CTX", "32768"))  # largest conte
 
 DEFAULT_WRITER = "openai/gpt-6-luna"  # cheap, follows instructions, and its reasoning effort can be set
 DEFAULT_SEARCH = "thinkingmachines/inkling-2-small"  # accurate paper titles, cheap; openai/gpt-oss-20b is cheaper still
+# Page limits of the built-in templates, shown next to the PDF's page count in the editor's outline
+PAGE_LIMITS = {
+    "iclr2025": {"pages": 9, "note": "ICLR: 9 pages of main text; references and appendix don't count"},
+    "cvpr2025": {"pages": 8, "note": "CVPR: 8 pages; references don't count"},
+}
 CAREFUL_MODEL = "openai/gpt-oss-120b"  # Careful mode: a second, different model double-checks automatic edits
 DEFAULT_REASONING = ""  # "" lets each model decide; otherwise none, minimal, low, medium, high or xhigh
 # Short list shown in the model boxes (any OpenRouter model id can still be typed by hand)

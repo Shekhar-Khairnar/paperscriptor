@@ -438,4 +438,5 @@
       review,
     };
   };
+  window.PSVisual.plain = plain;  // readable text of a LaTeX snippet (used by Compare versions)
 })();

@@ -9,7 +9,7 @@ import shutil
 import threading
 import time
 
-from .. import guards, ingest, latex, llm
+from .. import config, guards, ingest, latex, llm
 
 
 PID_RE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{8}$")
@@ -345,6 +345,7 @@ def summary(run: str) -> dict:
         "messages": state["messages"],
         "cost": round(state.get("cost", 0.0), 4),
         "tokens": state.get("tokens") or {"input": 0, "output": 0, "reasoning": 0},
+        "comments": _load_comments(run),
         "compile": state.get("compile"),
         "pdf": os.path.exists(pdf),
         "pdf_mtime": os.path.getmtime(pdf) if os.path.exists(pdf) else 0,
@@ -452,6 +453,162 @@ def doc_info(run: str) -> dict:
                                     "year": _bib_field(body, "year")[:10],
                                     "venue": (_bib_field(body, "journal") or _bib_field(body, "booktitle"))[:200]}
     return {"labels": labels, "bib": bib}
+
+
+# --------------------------------------------------------------------------- #
+# Outline, word counts, version comparison and comments
+# --------------------------------------------------------------------------- #
+_HEAD_RE = re.compile(r"\\(section|subsection|subsubsection)(\*?)\s*(?:\[[^\]]*\])?\s*\{")
+_SKIP_CMD_RE = re.compile(r"\\(?:cite[a-zA-Z]*|[cC]ref|ref|eqref|autoref|label|input|include|includegraphics|bibliography\w*"
+                          r"|usepackage|documentclass|begin|end)\*?(?:\[[^\]]*\])*(?:\{[^{}]*\})?")
+
+
+def _plain_words(code: str) -> str:
+    text = _SKIP_CMD_RE.sub(" ", code)
+    text = re.sub(r"\$[^$]*\$", " x ", text)
+    text = re.sub(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?", " ", text)
+    return re.sub(r"[{}~\\&$]", " ", text)
+
+
+def _template_name(run: str) -> str:
+    try:
+        with open(os.path.join(run, "inputs", "settings.json"), encoding="utf-8") as f:
+            return os.path.basename(json.load(f).get("template_dir") or "")
+    except (OSError, ValueError):
+        return ""
+
+
+def outline(run: str) -> dict:
+    """Sections, figures and tables in reading order (following \\input), each with its file and line, words per
+    section, the total word count and the venue's page limit when the paper was written from a template."""
+    state = load_state(run)
+    items, seen, total = [], set(), [0]
+
+    def walk(rel: str, depth: int, in_doc: bool) -> bool:
+        if rel in seen or depth > 6:
+            return in_doc
+        seen.add(rel)
+        env = None
+        for i, line in enumerate(_read(_abs(run, rel), MAX_TEXT).split("\n"), 1):
+            code = re.split(r"(?<!\\)%", line, 1)[0]
+            if "\\begin{document}" in code:
+                in_doc = True
+            if re.search(r"\\end\{document\}|\\bibliography\{|\\printbibliography", code):
+                in_doc = False
+            for m in _INPUT_RE.finditer(code):
+                name = posixpath.normpath(posixpath.join(posixpath.dirname(rel), m.group(1).strip()))
+                for cand in (name, name + ".tex"):
+                    try:
+                        if os.path.isfile(_abs(run, cand)):
+                            in_doc = walk(cand, depth + 1, in_doc)
+                            break
+                    except WorkspaceError:
+                        continue
+            h = _HEAD_RE.search(code)
+            if h:
+                title = _braced(code, h.end() - 1) or code[h.end():]
+                items.append({"kind": h.group(1), "level": {"section": 1, "subsection": 2}.get(h.group(1), 3),
+                              "title": " ".join(_plain_words(title).split())[:120], "file": rel, "line": i, "words": 0})
+                continue
+            b = re.search(r"\\begin\{(figure|table)\*?\}", code)
+            if b:
+                env = {"kind": b.group(1), "level": 0, "title": "", "file": rel, "line": i, "label": ""}
+                items.append(env)
+            if env is not None:
+                c = re.search(r"\\caption\*?(?:\[[^\]]*\])?\{", code)
+                if c and not env["title"]:
+                    env["title"] = " ".join(_plain_words(_braced(code, c.end() - 1) or code[c.end():]).split())[:120]
+                lab = re.search(r"\\label\{([^}]*)\}", code)
+                if lab and not env["label"]:
+                    env["label"] = lab.group(1)
+                if re.search(r"\\end\{(figure|table)\*?\}", code):
+                    env = None
+                continue
+            if in_doc:
+                n = len(_plain_words(code).split())
+                total[0] += n
+                heads = [x for x in items if x["level"]]
+                if heads:
+                    heads[-1]["words"] += n
+        return in_doc
+
+    walk(state["main"], 0, False)
+    name = _template_name(run)
+    return {"items": items, "words": total[0], "template": name, "limit": config.PAGE_LIMITS.get(name)}
+
+
+def compare_versions(run: str, a: int, b: int = 0) -> dict:
+    """What changed from version a to version b (0 = the files as they are now): changed blocks per file."""
+    old, _ = _read_version(run, a)
+    new = _snapshot(run) if not b else _read_version(run, b)[0]
+    changes = guards.hunks(old, new)
+    for path in sorted(set(old) - set(new)):
+        changes.append({"id": len(changes) + 1, "file": path, "line": 1, "old": old[path], "new": "", "before": [],
+                        "after": [], "deleted": True, "removed": old[path].count("\n") + 1, "added": 0})
+    return {"a": a, "b": b, "changes": changes}
+
+
+def restore_part(run: str, version: int, change_id: int) -> dict:
+    """Put one changed block back the way it was in an earlier version, leaving everything else as it is now."""
+    state = load_state(run)
+    change = next((c for c in compare_versions(run, version)["changes"] if c["id"] == change_id), None)
+    if not change:
+        raise WorkspaceError("That part has changed since. Compare the versions again.", 409)
+    rel = safe_rel(change["file"])
+    if change.get("deleted"):
+        _write(_abs(run, rel), change["old"])
+    elif change.get("created"):
+        if rel == state["main"]:
+            raise WorkspaceError("This file is the main file now, so it can't be removed.")
+        os.remove(_abs(run, rel))
+    else:
+        text = guards.revert(_read(_abs(run, rel)), change)
+        if text is None:
+            raise WorkspaceError("That part has changed since. Compare the versions again.", 409)
+        _check_main(state, rel, text)
+        _write(_abs(run, rel), text)
+    n = _commit(run, state, f"Restored part of {rel} from version {version}")
+    _event(state, f"Brought back one part of {rel} from version {version} (saved as version {n}).", n)
+    save_state(run, state)
+    return summary(run)
+
+
+def _comments_path(run: str) -> str:
+    return os.path.join(run, "workspace", "comments.json")
+
+
+def _load_comments(run: str) -> list:
+    try:
+        with open(_comments_path(run), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def add_comment(run: str, rel: str, line: int, anchor: str, text: str) -> dict:
+    """A note on a passage. Kept in the workspace folder, never in the paper's files."""
+    rel, text = safe_rel(rel), (text or "").strip()
+    if not text:
+        raise WorkspaceError("Write the comment first.")
+    comments = _load_comments(run)
+    comments.append({"id": max([c["id"] for c in comments] or [0]) + 1, "file": rel, "line": max(1, int(line or 1)),
+                     "anchor": (anchor or "").strip()[:2000], "text": text[:4000], "time": time.time(), "resolved": False})
+    _write(_comments_path(run), json.dumps(comments, indent=1))
+    return summary(run)
+
+
+def update_comment(run: str, comment_id: int, resolved: bool | None = None, delete: bool = False) -> dict:
+    comments = _load_comments(run)
+    if not any(c["id"] == comment_id for c in comments):
+        raise WorkspaceError("That comment no longer exists.", 404)
+    if delete:
+        comments = [c for c in comments if c["id"] != comment_id]
+    else:
+        for c in comments:
+            if c["id"] == comment_id and resolved is not None:
+                c["resolved"] = bool(resolved)
+    _write(_comments_path(run), json.dumps(comments, indent=1))
+    return summary(run)
 
 
 def read_file(run: str, rel: str) -> dict:

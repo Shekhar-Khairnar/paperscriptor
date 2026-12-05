@@ -663,6 +663,159 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     }
     return null;
   }
+  // ----- left pane: Files or Outline (sections, figures, tables, words, pages) -----
+  function setLeft(which) {
+    ed.left = which;
+    document.querySelectorAll("#leftSeg [data-left]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.left === which)));
+    $("tree").hidden = which !== "files"; $("filesFoot").hidden = which !== "files";
+    $("outline").hidden = which !== "outline";
+    $("newFileBtn").hidden = $("uploadBtn").hidden = which !== "files";
+    if (which === "outline") loadOutline();
+  }
+  document.querySelectorAll("#leftSeg [data-left]").forEach(b => b.addEventListener("click", () => setLeft(b.dataset.left)));
+  async function loadOutline() {
+    if (!ed.id || ed.left !== "outline") return;
+    let o;
+    try { o = await apiGet("/outline"); } catch (err) { $("outlineMeter").textContent = err.message; return; }
+    const labels = ed.docinfo?.labels || {}, pages = ed.pdf?.doc?.numPages || 0;
+    const lim = o.limit;
+    const over = lim && pages > lim.pages;
+    $("outlineMeter").innerHTML = "";
+    $("outlineMeter").append(`${o.words.toLocaleString()} words` + (pages ? ` · ${pages} PDF page${pages > 1 ? "s" : ""}` : ""));
+    if (lim) {
+      const s = document.createElement("span"); s.className = over ? "meter-warn" : "meter-note";
+      s.textContent = over ? `Over the limit? ${lim.note}` : lim.note;
+      $("outlineMeter").append(document.createElement("br"), s);
+    }
+    const ul = $("outlineList"); ul.innerHTML = "";
+    const counters = { figure: 0, table: 0 };
+    for (const it of o.items) {
+      const li = document.createElement("li"), b = document.createElement("button"); b.type = "button";
+      b.className = `ol-${it.kind}`;
+      b.style.paddingLeft = `${10 + Math.max(0, (it.level || 3) - 1) * 14}px`;
+      let label = it.title || "(untitled)";
+      if (!it.level) {
+        counters[it.kind] += 1;
+        const n = (it.label && labels[it.label]) || counters[it.kind];
+        label = `${it.kind === "figure" ? "Figure" : "Table"} ${n}${it.title ? ": " + it.title : ""}`;
+      }
+      const t = document.createElement("span"); t.className = "ol-title"; t.textContent = label; b.appendChild(t);
+      if (it.level) { const w = document.createElement("span"); w.className = "ol-words"; w.textContent = it.words.toLocaleString(); w.title = "words in this section"; b.appendChild(w); }
+      b.title = `${it.file}, line ${it.line}`;
+      b.addEventListener("click", async () => {
+        await openFile(it.file, { line: it.line });
+        if (ed.data.pdf && fileInfo(it.file)?.kind === "tex") setTimeout(() => syncToPdf(), 120);
+      });
+      li.appendChild(b); ul.appendChild(li);
+    }
+    if (!o.items.length) ul.innerHTML = '<li class="ol-empty">No sections yet.</li>';
+  }
+
+  // ----- compare two versions in readable text, and bring back single parts -----
+  function wordDiff(a, b) {   // [[op, text]] with op "=", "-" or "+", on words
+    const tok = (s) => s.split(/(\s+|[.,;:()])/).filter(x => x !== "");  // punctuation apart, so "x," matches "x"
+    const A = tok(a), B = tok(b);
+    if (A.length * B.length > 400000) return [["-", a], ["+", b]];
+    const dp = Array.from({ length: A.length + 1 }, () => new Uint16Array(B.length + 1));
+    for (let i = A.length - 1; i >= 0; i--) for (let j = B.length - 1; j >= 0; j--)
+      dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    const out = []; let i = 0, j = 0;
+    const push = (op, t) => { if (out.length && out[out.length - 1][0] === op) out[out.length - 1][1] += t; else out.push([op, t]); };
+    while (i < A.length && j < B.length) {
+      if (A[i] === B[j]) { push("=", A[i]); i++; j++; }
+      else if (dp[i + 1][j] >= dp[i][j + 1]) push("-", A[i++]); else push("+", B[j++]);
+    }
+    while (i < A.length) push("-", A[i++]); while (j < B.length) push("+", B[j++]);
+    return out;
+  }
+  const readable = (t) => (window.PSVisual?.plain ? t.split("\n").map(l => window.PSVisual.plain(l)).filter(Boolean).join("\n") : t);
+  $("compareBtn").addEventListener("click", () => {
+    const vs = ed.data.versions.slice().reverse();
+    $("cmpFrom").innerHTML = vs.map(v => `<option value="${v.n}">v${v.n} · ${escapeHtml(v.note)}</option>`).join("");
+    $("cmpTo").innerHTML = `<option value="0">Now (current files)</option>` + vs.map(v => `<option value="${v.n}">v${v.n} · ${escapeHtml(v.note)}</option>`).join("");
+    const prev = vs.find(v => v.n < ed.data.version);
+    $("cmpFrom").value = String(prev ? prev.n : vs[vs.length - 1].n); $("cmpTo").value = "0";
+    $("compareDlg").showModal();
+    showCompare();
+  });
+  $("compareClose").addEventListener("click", () => $("compareDlg").close());
+  $("cmpFrom").addEventListener("change", showCompare);
+  $("cmpTo").addEventListener("change", showCompare);
+  async function showCompare() {
+    const a = Number($("cmpFrom").value), b = Number($("cmpTo").value), body = $("cmpBody");
+    body.textContent = "Comparing…";
+    let d;
+    try { d = await apiGet(`/compare?a=${a}&b=${b}`); } catch (err) { body.textContent = err.message; return; }
+    body.innerHTML = "";
+    $("cmpHint").textContent = d.changes.length
+      ? `${d.changes.length} changed part${d.changes.length > 1 ? "s" : ""}. Red was removed, green was added.` + (b === 0 ? ` "Bring back" restores that part from v${a} and keeps everything else.` : "")
+      : "No differences.";
+    let lastFile = null;
+    for (const c of d.changes) {
+      if (c.file !== lastFile) { const h = document.createElement("h3"); h.textContent = c.file; body.appendChild(h); lastFile = c.file; }
+      const box = document.createElement("div"); box.className = "cmp-part";
+      const p = document.createElement("p");
+      for (const [op, t] of wordDiff(readable(c.old || ""), readable(c.new || ""))) {
+        const s = document.createElement(op === "=" ? "span" : op === "-" ? "del" : "ins"); s.textContent = t; p.appendChild(s);
+      }
+      box.appendChild(p);
+      const foot = document.createElement("div"); foot.className = "cmp-foot";
+      foot.append(c.created ? "New file" : c.deleted ? "File deleted" : `Line ${c.line}`);
+      if (b === 0) {
+        const btn = document.createElement("button"); btn.type = "button"; btn.className = "btn-sm"; btn.textContent = "Bring back";
+        btn.addEventListener("click", async () => {
+          if (ed.dirty && !(await saveFile(false))) return;
+          try {
+            ed.data = await api("/restore-part", { version: a, change: c.id });
+            renderEditor(); await refreshOpen(); showCompare();
+            if (ed.data.latex.engine) compile();
+          } catch (err) { alert(err.message); }
+        });
+        foot.appendChild(btn);
+      }
+      box.appendChild(foot); body.appendChild(box);
+    }
+  }
+
+  // ----- comments on passages, shown under the passage, with "Ask AI to resolve" -----
+  let commentWidgets = [];
+  function renderComments() {
+    if (!cm) return;
+    commentWidgets.forEach(w => w.clear()); commentWidgets = [];
+    const list = (ed.data?.comments || []).filter(c => c.file === ed.open && !c.resolved);
+    if (!list.length || !fileInfo(ed.open)?.editable) return;
+    const lines = cm.getValue().split("\n");
+    for (const c of list) {
+      const first = (c.anchor || "").split("\n").map(s => s.trim()).find(s => s.length >= 4);
+      let line = Math.min(lines.length - 1, Math.max(0, c.line - 1));
+      if (first) {
+        const hits = lines.map((l, i) => (l.includes(first) ? i : -1)).filter(i => i >= 0);
+        if (hits.length) line = hits.reduce((x, y) => (Math.abs(y - c.line + 1) < Math.abs(x - c.line + 1) ? y : x));
+      }
+      const box = document.createElement("div"); box.className = "cmt"; box.setAttribute("role", "note");
+      const t = document.createElement("div"); t.className = "cmt-text"; t.textContent = c.text; box.appendChild(t);
+      const btns = document.createElement("div"); btns.className = "cmt-btns";
+      const mk = (label, fn, solid) => { const b = document.createElement("button"); b.type = "button"; b.className = "btn-sm" + (solid ? " btn-solid" : ""); b.textContent = label; b.addEventListener("click", fn); btns.appendChild(b); };
+      mk("Ask AI to resolve", () => {
+        setSelection(c.anchor || lines[line], c.file);
+        send(`Address this comment on the selected passage, and change only what it asks for: ${c.text}`);
+      }, true);
+      mk("Resolve", () => updateComment(c.id, { resolved: true }));
+      mk("Delete", () => { if (confirm("Delete this comment?")) updateComment(c.id, { delete: true }); });
+      box.appendChild(btns);
+      commentWidgets.push(cm.addLineWidget(line, box, { coverGutter: false }));
+    }
+  }
+  async function updateComment(id, change) {
+    try { ed.data = await api("/comments/update", { id, ...change }); renderEditor(); } catch (err) { alert(err.message); }
+  }
+  async function addComment() {
+    const anchor = cm.getSelection(), line = cm.getCursor("from").line + 1;
+    const text = (prompt("Your comment on the selected passage") || "").trim();
+    if (!text) return;
+    try { ed.data = await api("/comments", { path: ed.open, line, anchor, text }); renderEditor(); } catch (err) { alert(err.message); }
+  }
+
   // ----- selection menu: quick requests about the selected passage -----
   const SEL_PROMPTS = {
     rewrite: "Rewrite the selected passage so it reads clearly. Keep every fact, number, citation and reference.",
@@ -691,6 +844,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     const b = e.target.closest("[data-ask]"); if (!b) return;
     $("selMenu").hidden = true;
     if (b.dataset.ask === "ask") { if (isSmall()) setPane("chat"); $("prompt").focus(); return; }
+    if (b.dataset.ask === "comment") { addComment(); return; }
     send(SEL_PROMPTS[b.dataset.ask]);
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("selMenu").hidden = true; });
@@ -978,7 +1132,10 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     }
     return out;
   }
+  let outlineTimer = 0;
   function renderReview() {
+    renderComments();
+    if (ed.left === "outline") { clearTimeout(outlineTimer); outlineTimer = setTimeout(loadOutline, 400); }
     const all = pendingChanges();
     const bar = $("reviewBar");
     bar.hidden = !all.length || ed.busy;

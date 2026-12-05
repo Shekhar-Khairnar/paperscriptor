@@ -33,6 +33,7 @@
     <div class="ed-tools" id="edTools" hidden>
       <label for="versionSel" class="sr-only">Version history</label>
       <select id="versionSel" title="Version history"></select>
+      <button type="button" class="btn" id="compareBtn" title="See what changed between two versions">Compare</button>
       <a class="btn" id="pdfLink" href="#" download hidden aria-label="Download the compiled PDF">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>PDF
       </a>
@@ -277,7 +278,11 @@
   <div class="ed-grid" id="edGrid" data-view="pdf" data-pane="chat">
     <section class="files" aria-label="Files">
       <div class="pane-head">
-        <span class="ph-title">Files</span>
+        <div class="seg" id="leftSeg" role="tablist" aria-label="Left pane">
+          <button type="button" role="tab" data-left="files" aria-selected="true">Files</button>
+          <button type="button" role="tab" data-left="outline" aria-selected="false">Outline</button>
+        </div>
+        <span class="spacer"></span>
         <button type="button" class="icon-btn" id="newFileBtn" aria-label="New file" title="New file">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
         </button>
@@ -287,7 +292,11 @@
         <input type="file" id="uploadInput" multiple hidden>
       </div>
       <ul class="tree" id="tree" aria-label="Project files"></ul>
-      <p class="files-foot">The file marked <b>MAIN</b> is the one that gets compiled. Drop files here to upload them.</p>
+      <div class="outline" id="outline" hidden>
+        <p class="outline-meter" id="outlineMeter" aria-live="polite"></p>
+        <ul id="outlineList" aria-label="Sections, figures and tables"></ul>
+      </div>
+      <p class="files-foot" id="filesFoot">The file marked <b>MAIN</b> is the one that gets compiled. Drop files here to upload them.</p>
     </section>
     <section class="source" aria-label="File editor">
       <div class="pane-head">
@@ -381,6 +390,18 @@
   </div>
 </main>
 
+<dialog class="compare" id="compareDlg" aria-labelledby="compareTitle">
+  <div class="compare-head">
+    <h2 id="compareTitle">Compare versions</h2>
+    <label>From <select id="cmpFrom"></select></label>
+    <label>to <select id="cmpTo"></select></label>
+    <button type="button" class="icon-btn" id="compareClose" aria-label="Close">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+  </div>
+  <p class="hint" id="cmpHint"></p>
+  <div class="compare-body" id="cmpBody"></div>
+</dialog>
 <div class="sel-menu" id="selMenu" role="toolbar" aria-label="Ask the AI about the selected text" hidden>
   <button type="button" data-ask="rewrite">Rewrite</button>
   <button type="button" data-ask="shorten">Shorten</button>
@@ -388,6 +409,7 @@
   <button type="button" data-ask="human">Less AI-sounding</button>
   <button type="button" data-ask="cite">Add citation</button>
   <button type="button" data-ask="ask">Ask…</button>
+  <button type="button" data-ask="comment">Comment</button>
 </div>
 <script src="/static/js/visual.js"></script>
 <script src="/static/js/app.js"></script>

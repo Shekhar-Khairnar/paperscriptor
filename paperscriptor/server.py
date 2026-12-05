@@ -483,6 +483,49 @@ def project_docinfo(pid: str):
     return _ws(workspace.doc_info, _run(pid))
 
 
+@app.get("/api/projects/{pid}/outline")
+def project_outline(pid: str):
+    return _ws(workspace.outline, _run(pid))
+
+
+@app.get("/api/projects/{pid}/compare")
+def project_compare(pid: str, a: int, b: int = 0):
+    return _ws(workspace.compare_versions, _run(pid), a, b)
+
+
+class RestorePartBody(BaseModel):
+    version: int
+    change: int
+
+
+@app.post("/api/projects/{pid}/restore-part")
+def project_restore_part(pid: str, body: RestorePartBody):
+    return _ws(workspace.restore_part, _run(pid), body.version, body.change)
+
+
+class CommentBody(BaseModel):
+    path: str
+    line: int = 1
+    anchor: str = ""
+    text: str
+
+
+class CommentUpdate(BaseModel):
+    id: int
+    resolved: bool | None = None
+    delete: bool = False
+
+
+@app.post("/api/projects/{pid}/comments")
+def project_add_comment(pid: str, body: CommentBody):
+    return _ws(workspace.add_comment, _run(pid), body.path, body.line, body.anchor, body.text)
+
+
+@app.post("/api/projects/{pid}/comments/update")
+def project_update_comment(pid: str, body: CommentUpdate):
+    return _ws(workspace.update_comment, _run(pid), body.id, body.resolved, body.delete)
+
+
 class AcceptBody(BaseModel):
     version: int | None = None  # None: every change still waiting for review
     change: int | None = None   # None: every change of that edit

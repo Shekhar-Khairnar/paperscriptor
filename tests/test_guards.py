@@ -210,4 +210,37 @@ assert info["labels"] == {"fig:acc": "2", "tab:main": "1"}, info
 assert info["bib"]["He2016Deep"] == {"title": "Deep Residual Learning", "authors": "He, Kaiming and Zhang, Xiangyu",
                                      "year": "2016", "venue": "CVPR"}, info
 
+# ---- 11. outline (follows \input), compare versions, bring back one part, comments ----
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, "w") as z:
+    z.writestr("main.tex", "\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nOne two three four.\n"
+               "\\input{sec/results}\n\\section*{Thanks}\nFive.\n\\bibliography{refs}\n\\end{document}\n")
+    z.writestr("sec/results.tex", "\\section{Results}\nSix seven eight.\n\\subsection{Main}\nNine ten.\n"
+               "\\begin{table}\n\\caption{Accuracy by model}\n\\label{tab:acc}\n1 & 2\n\\end{table}\n")
+p2 = c.post("/api/projects/import", files=[("files", ("q.zip", buf.getvalue(), "application/zip"))]).json()["id"]
+o = c.get(f"/api/projects/{p2}/outline").json()
+assert [(i["kind"], i["title"], i["file"], i["line"]) for i in o["items"]] == [
+    ("section", "Intro", "main.tex", 3), ("section", "Results", "sec/results.tex", 1), ("subsection", "Main", "sec/results.tex", 3),
+    ("table", "Accuracy by model", "sec/results.tex", 5), ("section", "Thanks", "main.tex", 6)], o["items"]
+assert [i.get("words") for i in o["items"] if i["level"]] == [4, 3, 2, 1] and o["words"] == 10, o
+assert o["limit"] is None  # imported project: no template, no page limit
+
+f = lambda: c.get(f"/api/projects/{p2}/file", params={"path": "sec/results.tex"}).json()["text"]
+v1 = c.get(f"/api/projects/{p2}").json()["version"]
+text = f().replace("Six seven eight.", "Six seven eight nine.").replace("Nine ten.", "Ten.")
+c.post(f"/api/projects/{p2}/file", json={"path": "sec/results.tex", "text": text})
+cmp = c.get(f"/api/projects/{p2}/compare", params={"a": v1}).json()["changes"]
+assert [(x["file"], x["old"], x["new"]) for x in cmp] == [("sec/results.tex", "Six seven eight.", "Six seven eight nine."),
+                                                          ("sec/results.tex", "Nine ten.", "Ten.")], cmp
+d = c.post(f"/api/projects/{p2}/restore-part", json={"version": v1, "change": 2}).json()
+assert "Nine ten." in f() and "Six seven eight nine." in f() and "Brought back one part" in d["messages"][-1]["text"]
+
+d = c.post(f"/api/projects/{p2}/comments", json={"path": "main.tex", "line": 4, "anchor": "One two", "text": "Too short?"}).json()
+assert d["comments"] == [{**d["comments"][0], "id": 1, "file": "main.tex", "line": 4, "anchor": "One two", "text": "Too short?", "resolved": False}]
+assert not os.path.exists(os.path.join(config.RUNS_DIR, p2, "paper", "comments.json"))   # never inside the paper
+d = c.post(f"/api/projects/{p2}/comments/update", json={"id": 1, "resolved": True}).json()
+assert d["comments"][0]["resolved"] is True
+assert c.post(f"/api/projects/{p2}/comments/update", json={"id": 1, "delete": True}).json()["comments"] == []
+assert c.post(f"/api/projects/{p2}/comments", json={"path": "main.tex", "text": " "}).status_code == 400
+
 print("ALL GUARD TESTS PASSED")

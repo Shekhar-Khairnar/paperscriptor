@@ -76,6 +76,11 @@ have installed.
 - **Watch the AI edit**: the document scrolls to the passage being changed, strikes out the old text and types the
   new text. Afterwards every change stays highlighted with **Keep / Reject** until you have reviewed it. The changes
   the editor pass and fact check made while writing the paper are listed the same way.
+- Select text for quick requests (Rewrite, Shorten, More formal, Less AI-sounding, Add citation) or to leave a
+  **comment**; "Ask AI to resolve" turns a comment into an edit.
+- **Outline** of sections, figures and tables with words per section and the PDF's page count (and the venue's page
+  limit); click to jump to the source and the PDF. **Compare** any two versions in readable text and bring back
+  single parts.
 - See every file; choose which `.tex` to compile (main paper or supplementary).
 - Multi-file AI edits with diffs, **verified citations**, file attachments ("address these reviews").
 - Safe edits: each AI edit is compiled; one that breaks the build gets one automatic fix or is undone. New numbers
