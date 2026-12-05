@@ -606,19 +606,24 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   }
 
   // ----- code editor: CodeMirror when it loaded, a plain textarea otherwise -----
-  let cm = null, settingText = false;
+  let cm = null, settingText = false, visual = null;
   function initCodeEditor() {
     if (cm) return;
     if (!window.CodeMirror) { window.addEventListener("load", initCodeEditor, { once: true }); return; }
     const host = document.querySelector(".src-body");
     cm = window.CodeMirror(host, {
       lineNumbers: true, lineWrapping: true, matchBrackets: true, mode: "stex", indentUnit: 2, tabSize: 2,
-      screenReaderLabel: "File contents",
+      screenReaderLabel: "File contents", inputStyle: "contenteditable", spellcheck: false,
       extraKeys: {
         "Ctrl-S": () => saveOrCompile(), "Cmd-S": () => saveOrCompile(),
         "Ctrl-Enter": () => saveOrCompile(), "Cmd-Enter": () => saveOrCompile(),
         "Ctrl-J": () => syncToPdf(), "Cmd-J": () => syncToPdf(),
+        "Alt-V": () => setMode(ed.mode === "visual" ? "code" : "visual"),
       },
+    });
+    if (window.PSVisual) visual = window.PSVisual(cm, {
+      imageUrl: figureUrl, onCiteHover: showCiteCard,
+      openFile: (p) => { if (fileInfo(p)) openFile(p); else flashPill(`${p} is not in the project.`); },
     });
     cm.on("change", () => { if (!settingText) onEdited(); });
     cm.on("cursorActivity", () => { const s = cm.getSelection().trim(); if (s) setSelection(s, ed.open); });
@@ -628,6 +633,62 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (ed.open) editor.mode(ed.open);
     cm.getWrapperElement().hidden = ta.hidden;
     ta.hidden = true;
+    applyMode();
+  }
+
+  // ----- Visual / Code view of .tex files -----
+  ed.mode = store.get("editor_view") === "code" ? "code" : "visual";
+  const isTexFile = (p) => !!p && p.toLowerCase().endsWith(".tex");
+  function setMode(m) {
+    ed.mode = m; store.set("editor_view", m);
+    applyMode();
+    renderReview();
+  }
+  function applyMode() {
+    const tex = isTexFile(ed.open) && !!fileInfo(ed.open)?.editable;
+    $("modeSeg").hidden = !tex || !visual;
+    document.querySelectorAll("#modeSeg [data-mode]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.mode === ed.mode)));
+    if (visual) visual.setOn(tex && ed.mode === "visual");
+  }
+  document.querySelectorAll("#modeSeg [data-mode]").forEach(b => b.addEventListener("click", () => setMode(b.dataset.mode)));
+  // a figure in the readable view: the project's image file (stable URL, so it isn't reloaded on every keystroke)
+  function figureUrl(name) {
+    const base = ed.data?.main.includes("/") ? ed.data.main.slice(0, ed.data.main.lastIndexOf("/") + 1) : "";
+    for (const stem of [name, base + name]) {
+      for (const ext of ["", ".png", ".jpg", ".jpeg", ".gif", ".webp"]) {
+        const f = fileInfo(stem + ext);
+        if (f && f.kind === "image") return `/api/projects/${ed.id}/raw?path=${encodeURIComponent(f.path)}&s=${f.size}`;
+      }
+    }
+    return null;
+  }
+  // hover a citation in the readable view: title, authors, year and venue from the project's .bib
+  function showCiteCard(chip, keys) {
+    const bib = ed.docinfo?.bib || {};
+    let card = $("citeCard");
+    if (!card) {
+      card = document.createElement("div"); card.id = "citeCard"; card.className = "cite-card"; card.setAttribute("role", "tooltip");
+      document.body.appendChild(card);
+    }
+    card.innerHTML = "";
+    for (const k of keys) {
+      const b = bib[k], item = document.createElement("div"); item.className = "cite-item";
+      const t = document.createElement("b"); t.textContent = b?.title || k; item.appendChild(t);
+      const meta = document.createElement("span");
+      meta.textContent = b ? [b.authors && b.authors.split(/\s+and\s+/i).slice(0, 3).join(", ") + (b.authors.split(/\s+and\s+/i).length > 3 ? " et al." : ""),
+                              b.venue, b.year].filter(Boolean).join(" · ") : "Not found in the bibliography";
+      item.appendChild(meta); card.appendChild(item);
+    }
+    const r = chip.getBoundingClientRect();
+    card.hidden = false;
+    card.style.left = `${Math.max(8, Math.min(r.left, innerWidth - card.offsetWidth - 8))}px`;
+    card.style.top = `${r.bottom + 6 + card.offsetHeight > innerHeight ? r.top - card.offsetHeight - 6 : r.bottom + 6}px`;
+    chip.setAttribute("aria-describedby", "citeCard");
+    chip.addEventListener("mouseleave", () => { card.hidden = true; }, { once: true });
+  }
+  async function loadDocInfo() {
+    if (!visual || !ed.id) return;
+    try { ed.docinfo = await apiGet("/docinfo"); visual.setInfo(ed.docinfo); } catch {}
   }
   const editor = {
     get: () => cm ? cm.getValue() : $("texEdit").value,
@@ -704,6 +765,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       ed.data = d;
       renderEditor();
       await openFile(fileInfo(ed.open) ? ed.open : d.main, { quiet: true });
+      loadDocInfo();
       const stale = !d.compile || d.compile.version !== d.version || d.compile.main !== d.main || !d.pdf;
       if (d.latex.engine && stale && !d.busy) compile();
       if (d.busy) { setBusy(true); renderMessages(); pollLive(); }
@@ -767,6 +829,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     $("compileBtn").disabled = ed.compiling;
     $("pdfLink").hidden = !d.pdf;
     $("pdfLink").href = `/api/projects/${ed.id}/pdf?download=1&t=${d.pdf_mtime}`;
+    renderReview();
   }
 
   function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
@@ -858,6 +921,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       }
     }
     renderTree(); renderSourceHead();
+    applyMode(); renderReview();
     if (!quiet) showSource();
     if (line) setTimeout(() => editor.jump(line), 30);
   }
@@ -869,7 +933,56 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       const d = await apiGet(`/file?path=${encodeURIComponent(ed.open)}`);
       if (d.text !== ed.openText && !ed.dirty) { ed.openText = d.text; editor.set(d.text, true); }
     } catch {}
+    renderReview();
   }
+
+  // ----- review of AI changes: highlighted in the document with Keep / Reject until reviewed -----
+  function pendingChanges() {
+    const out = [];
+    for (const m of ed.data?.messages || []) {
+      if (m.role !== "assistant" || !m.version) continue;
+      for (const c of m.changes || []) if (!c.accepted && !c.undone) out.push({ ...c, version: m.version });
+    }
+    return out;
+  }
+  function renderReview() {
+    const all = pendingChanges();
+    const bar = $("reviewBar");
+    bar.hidden = !all.length || ed.busy;
+    if (all.length) {
+      const here = all.filter(c => c.file === ed.open).length;
+      $("reviewCount").textContent = `${all.length} AI change${all.length > 1 ? "s" : ""} to review` +
+        (here && here < all.length ? ` (${here} in this file)` : "");
+    }
+    if (!visual || !cm) return;
+    if (ed.busy || ed.dirty || !fileInfo(ed.open)?.editable) { visual.review.clear(); return; }
+    visual.review.set(all.filter(c => c.file === ed.open), { accept: acceptChange, reject: rejectChange });
+  }
+  async function acceptChange(c) {
+    try { ed.data = await api("/accept-changes", { version: c.version, change: c.id }); renderEditor(); renderReview(); }
+    catch (err) { alert(err.message); }
+  }
+  async function rejectChange(c) {
+    if (ed.busy) return;
+    if (ed.dirty && !(await saveFile(false))) return;
+    try {
+      ed.data = await api("/undo-change", { version: c.version, change: c.id });
+      renderEditor();
+      await refreshOpen();
+      if (ed.data.latex.engine) compile();
+    } catch (err) { alert(err.message); }
+  }
+  $("reviewKeepAll").addEventListener("click", async () => {
+    try { ed.data = await api("/accept-changes", {}); renderEditor(); renderReview(); } catch (err) { alert(err.message); }
+  });
+  $("reviewNext").addEventListener("click", async () => {
+    const all = pendingChanges(); if (!all.length) return;
+    const here = all.filter(c => c.file === ed.open);
+    const cur = editor.line();
+    const next = here.find(c => c.line > cur) || here[0] || all[0];
+    if (next.file !== ed.open) await openFile(next.file, { line: next.line });
+    else editor.jump(next.line);
+  });
 
   function onEdited() {
     const was = ed.dirty;
@@ -1095,12 +1208,20 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       where.textContent = c.created ? `${c.file} (new file)` : `${c.file}, line ${c.line}`;
       where.addEventListener("click", (e) => { e.preventDefault(); if (fileInfo(c.file)) openFile(c.file, { line: c.line }); });
       head.appendChild(where);
-      const btn = document.createElement("button"); btn.type = "button";
-      btn.textContent = c.undone ? "Undone" : "Undo"; btn.disabled = !!c.undone;
-      btn.setAttribute("aria-label", `Undo the change in ${c.file} at line ${c.line}`);
-      btn.addEventListener("click", () => undoChange(m.version, c.id, btn));
-      head.appendChild(btn);
+      if (c.undone || c.accepted) {
+        head.appendChild(Object.assign(document.createElement("span"), { className: "change-state", textContent: c.undone ? "Rejected" : "Kept" }));
+      } else {
+        const keep = document.createElement("button"); keep.type = "button"; keep.textContent = "Keep";
+        keep.setAttribute("aria-label", `Keep the change in ${c.file} at line ${c.line}`);
+        keep.addEventListener("click", () => acceptChange({ ...c, version: m.version }));
+        const btn = document.createElement("button"); btn.type = "button"; btn.textContent = "Reject";
+        btn.setAttribute("aria-label", `Reject the change in ${c.file} at line ${c.line}`);
+        btn.addEventListener("click", () => rejectChange({ ...c, version: m.version }));
+        const grp = document.createElement("span"); grp.className = "change-btns"; grp.append(keep, btn);
+        head.appendChild(grp);
+      }
       row.appendChild(head);
+      if (c.why) { const w = document.createElement("div"); w.className = "change-why"; w.textContent = c.why; row.appendChild(w); }
       if (c.old && !c.created) { const o = document.createElement("div"); o.className = "change-old"; o.textContent = c.old.slice(0, 600); row.appendChild(o); }
       if (c.new) { const n = document.createElement("div"); n.className = "change-new"; n.textContent = c.new.slice(0, 600); row.appendChild(n); }
       if (c.numbers?.length) {
@@ -1111,17 +1232,6 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       box.appendChild(row);
     }
     return box;
-  }
-  async function undoChange(version, id, btn) {
-    if (ed.busy) return;
-    if (ed.dirty && !(await saveFile(false))) return;
-    btn.disabled = true;
-    try {
-      ed.data = await api("/undo-change", { version, change: id });
-      renderEditor();
-      await refreshOpen();
-      if (ed.data.latex.engine) compile();
-    } catch (err) { btn.disabled = false; alert(err.message); }
   }
 
   function diffEl(text) {
@@ -1441,7 +1551,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       if (ed.id === id) ed.data = d;
     } catch (err) { if (ed.id === id) flashPill(err.message); }
     ed.compiling = false;
-    if (ed.id === id) renderEditor();
+    if (ed.id === id) { renderEditor(); loadDocInfo(); }  // figure and table numbers come from the compile
   }
   $("compileBtn").addEventListener("click", async () => { if (ed.dirty) await saveFile(true); else compile(); showPdf(); });
 
@@ -1504,6 +1614,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     b.innerHTML = on
       ? '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>'
       : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
+    renderReview();
   }
 
   let liveTimer = null;
@@ -1520,13 +1631,37 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
           if (lt && s.reply !== undefined) lt.textContent = s.reply;
           if (st && !st.dataset.stopping) st.textContent = s.stage || "Working…";
           if (atBottom) scrollChat();
+          if (s.edit) showLiveEdit(s.edit);
         } else if (ed.busy && !ed.waitingReply) {
           // Request finished in another tab or after a reload
-          ed.data = await apiGet(""); setBusy(false); renderEditor(); await refreshOpen(); return;
+          endLiveEdit(); ed.data = await apiGet(""); setBusy(false); renderEditor(); await refreshOpen(); return;
         }
       } catch {}
       pollLive();
-    }, 600);
+    }, ed.liveFile ? 300 : 600);
+  }
+
+  // The edit the model is writing right now, shown in the document: it scrolls there, strikes the old text through
+  // and types the new text after it. The real change is applied (and can be reviewed) when the reply is done.
+  let liveOpening = false;
+  async function showLiveEdit(edit) {
+    if (!visual || !cm || !edit.search) return;
+    const path = edit.path && fileInfo(edit.path)?.editable ? edit.path : ed.open;
+    if (path !== ed.open) {
+      if (ed.dirty || liveOpening) return;
+      liveOpening = true;
+      visual.live.clear();
+      try { await openFile(path, { quiet: true }); } finally { liveOpening = false; }
+      if (ed.open !== path) return;
+    }
+    if (visual.live.show(edit)) {
+      ed.liveFile = path;
+      if (!isSmall() && !isWide() && ed.view !== "source") setView("source");  // phones stay on the chat
+    }
+  }
+  function endLiveEdit() {
+    ed.liveFile = null;
+    if (visual) visual.live.clear();
   }
 
   async function send(text) {
@@ -1553,6 +1688,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     }
     ed.waitingReply = false;
     clearTimeout(liveTimer);
+    endLiveEdit();
     setBusy(false);
     if (ed.id !== id) return;
     renderEditor();

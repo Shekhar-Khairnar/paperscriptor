@@ -478,6 +478,21 @@ def project_undo_change(pid: str, body: UndoChangeBody):
     return _ws(workspace.undo_change, _run(pid), body.version, body.change)
 
 
+@app.get("/api/projects/{pid}/docinfo")
+def project_docinfo(pid: str):
+    return _ws(workspace.doc_info, _run(pid))
+
+
+class AcceptBody(BaseModel):
+    version: int | None = None  # None: every change still waiting for review
+    change: int | None = None   # None: every change of that edit
+
+
+@app.post("/api/projects/{pid}/accept-changes")
+def project_accept_changes(pid: str, body: AcceptBody):
+    return _ws(workspace.accept_changes, _run(pid), body.version, body.change)
+
+
 @app.post("/api/projects/{pid}/compile")
 def project_compile(pid: str):
     return _ws(workspace.compile_run, _run(pid))

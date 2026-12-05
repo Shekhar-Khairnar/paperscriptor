@@ -293,6 +293,10 @@
       <div class="pane-head">
         <div class="seg mid-only" role="tablist" aria-label="Show"><button type="button" role="tab" data-view="source">Source</button><button type="button" role="tab" data-view="pdf">PDF</button></div>
         <span class="ph-title" id="srcTitle"></span>
+        <div class="seg" id="modeSeg" role="tablist" aria-label="How to show the file" hidden>
+          <button type="button" role="tab" data-mode="visual" title="Readable document you can type in (Alt+V switches)">Visual</button>
+          <button type="button" role="tab" data-mode="code" title="The LaTeX source (Alt+V switches)">Code</button>
+        </div>
         <button type="button" class="icon-btn" id="syncBtn" aria-label="Show this line in the PDF" title="Show this line in the PDF">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><line x1="12" y1="1" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="23"/><line x1="1" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="23" y2="12"/></svg>
         </button>
@@ -307,6 +311,11 @@
         <button type="button" class="icon-btn" id="deleteBtn" aria-label="Delete this file" title="Delete this file">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
         </button>
+      </div>
+      <div class="review-bar" id="reviewBar" role="region" aria-label="AI changes to review" hidden>
+        <span id="reviewCount" aria-live="polite"></span>
+        <button type="button" class="btn-sm" id="reviewNext">Show next</button>
+        <button type="button" class="btn-sm btn-solid" id="reviewKeepAll">Keep all</button>
       </div>
       <div class="src-body">
         <textarea class="tex-edit" id="texEdit" spellcheck="false" aria-label="File contents"></textarea>
@@ -372,6 +381,7 @@
   </div>
 </main>
 
+<script src="/static/js/visual.js"></script>
 <script src="/static/js/app.js"></script>
 </body>
 </html>

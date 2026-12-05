@@ -323,7 +323,26 @@ def chat_status(run: str) -> dict:
         path = next((h for h in reversed(hints) if PATH_LINE_RE.fullmatch(h)), None)
         stage = f"Editing {path}…" if path else "Editing…"
     return {"busy": True, "stage": stage, "reply": (_reply_text(text) if text else "")[:4000], "cost": round(job.cost, 5),
-            "tokens": dict(job.tokens)}
+            "tokens": dict(job.tokens), "edit": live_edit(text)}
+
+
+def live_edit(text: str) -> dict | None:
+    """The edit block the model is writing right now, for the live view: {path, search, replace, complete}.
+    replace is None while the SEARCH part is still being written."""
+    i = text.rfind("<<<<<<< SEARCH")
+    if i < 0:
+        return None
+    hints = [l.strip().strip("`*#:").strip() for l in text[:i].splitlines() if l.strip()]
+    path = next((h for h in reversed(hints[-3:]) if PATH_LINE_RE.fullmatch(h)), None)
+    index = text.count("<<<<<<< SEARCH") - 1  # which block of the reply this is
+    body = text[i:].split("\n", 1)[1] if "\n" in text[i:] else ""
+    sep = re.search(r"(?m)^={5,9}[ \t]*$", body)
+    if not sep:
+        return {"index": index, "path": path, "search": body[:20000], "replace": None, "complete": False}
+    search, rest = body[:sep.start()].rstrip("\n"), body[sep.end():].lstrip("\n")
+    end = re.search(r"(?m)^>{5,9}[ \t]*REPLACE", rest)
+    replace = rest[:end.start()].rstrip("\n") if end else rest
+    return {"index": index, "path": path, "search": search[:20000], "replace": replace[:20000], "complete": bool(end)}
 
 
 def _target_bib(state: dict, files: dict) -> str:

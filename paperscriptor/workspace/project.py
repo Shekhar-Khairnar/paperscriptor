@@ -214,6 +214,7 @@ def load_state(run: str, main: str | None = None) -> dict:
     state = {"format": 2, "main": main, "messages": [], "version": 1, "cost": 0.0, "compile": None,
              "versions": [{"n": 1, "note": "Original", "time": time.time()}]}
     _write_version(run, 1, _snapshot(run))
+    _seed_auto_edits(run, state)
     save_state(run, state)
     return state
 
@@ -357,6 +358,100 @@ def summary(run: str) -> dict:
 def pdf_path(run: str) -> str | None:
     path = _pdf_for(run, load_state(run)["main"])
     return path if os.path.exists(path) else None
+
+
+_NEWLABEL_RE = re.compile(r"\\newlabel\{([^}]+)\}\{\{([^}]*)\}")
+_BIB_RE = re.compile(r"@(\w+)\s*\{\s*([^,\s]+)\s*,(.*?)(?=\n\s*@|\Z)", re.S)
+
+
+def _bib_field(body: str, name: str) -> str:
+    m = re.search(r"\b" + name + r"\s*=\s*", body, re.I)
+    if not m:
+        return ""
+    rest = body[m.end():]
+    if rest[:1] == "{":
+        val = _braced(rest, 0)
+    elif rest[:1] == '"':
+        val = rest[1:rest.find('"', 1)] if '"' in rest[1:] else ""
+    else:
+        val = re.match(r"[^,\n]*", rest).group(0)
+    return re.sub(r"\s+", " ", re.sub(r"[{}]", "", val)).strip()
+
+
+_INPUT_RE = re.compile(r"\\(?:input|include|subfile)\s*\{([^}]+)\}")
+_NUMBERED_RE = re.compile(r"\\(begin|end)\{(figure|table|equation|align|gather|multline)\*?\}|\\(section|subsection)(\*?)\{"
+                          r"|\\label\{([^}]*)\}|\\appendix\b")
+
+
+def _expanded(run: str, rel: str, depth: int = 0) -> str:
+    """A .tex file with its \\input files pasted in (comments removed), as LaTeX reads it."""
+    text = "\n".join(re.split(r"(?<!\\)%", line, 1)[0] for line in _read(_abs(run, rel), MAX_TEXT).split("\n"))
+    if depth > 6:
+        return text
+
+    def paste(m):
+        name = posixpath.normpath(posixpath.join(posixpath.dirname(rel), m.group(1).strip()))
+        for cand in (name, name + ".tex"):
+            try:
+                if os.path.isfile(_abs(run, cand)):
+                    return _expanded(run, cand, depth + 1)
+            except WorkspaceError:
+                pass
+        return ""
+    return _INPUT_RE.sub(paste, text)
+
+
+def count_labels(tex: str) -> dict:
+    """Label numbers counted from the source, used when the compile left no .aux file: figures, tables and
+    equations in order, other labels get the number of their section (letters after \\appendix)."""
+    labels, count, stack = {}, {"figure": 0, "table": 0, "equation": 0}, []
+    sec, sub, appendix = 0, 0, False
+    for m in _NUMBERED_RE.finditer(tex):
+        if m.group(1) == "begin":
+            kind = m.group(2) if m.group(2) in ("figure", "table") else "equation"
+            starred = m.group(0).rstrip("}").endswith("*") and kind == "equation"
+            if not starred:
+                count[kind] += 1
+            stack.append((kind, starred))
+        elif m.group(1) == "end":
+            if stack:
+                stack.pop()
+        elif m.group(3) and not m.group(4):
+            if m.group(3) == "section":
+                sec, sub = sec + 1, 0
+            else:
+                sub += 1
+        elif m.group(0).startswith("\\appendix"):
+            sec, sub, appendix = 0, 0, True
+        elif m.group(5):
+            if stack and not stack[-1][1]:
+                labels.setdefault(m.group(5), str(count[stack[-1][0]]))
+            else:
+                s = chr(64 + sec) if appendix and 0 < sec <= 26 else str(sec)
+                labels.setdefault(m.group(5), f"{s}.{sub}" if sub else s)
+    return labels
+
+
+def doc_info(run: str) -> dict:
+    """For the readable view: label numbers ({label: "3"}, from the last compile or counted from the source) and
+    bibliography entries ({key: {title, authors, year, venue}}) so citations can show author and year."""
+    state = load_state(run)
+    labels = {}
+    aux = os.path.splitext(_pdf_for(run, state["main"]))[0] + ".aux"
+    for m in _NEWLABEL_RE.finditer(_read(aux, 2_000_000)):
+        labels.setdefault(m.group(1), m.group(2))
+    if not labels:
+        labels = count_labels(_expanded(run, state["main"]))
+    bib = {}
+    for f in list_files(run):
+        if f["kind"] == "bib" and f["size"] <= MAX_TEXT:
+            for typ, key, body in _BIB_RE.findall(_read(_abs(run, f["path"]))):
+                if typ.lower() in ("comment", "string", "preamble"):
+                    continue
+                bib[key.strip()] = {"title": _bib_field(body, "title")[:300], "authors": _bib_field(body, "author")[:300],
+                                    "year": _bib_field(body, "year")[:10],
+                                    "venue": (_bib_field(body, "journal") or _bib_field(body, "booktitle"))[:200]}
+    return {"labels": labels, "bib": bib}
 
 
 def read_file(run: str, rel: str) -> dict:
@@ -514,6 +609,51 @@ def undo_change(run: str, version: int, change_id: int) -> dict:
     _event(state, f"Undid one change in {rel}, line {change['line']} (version {n}).", n)
     save_state(run, state)
     return summary(run)
+
+
+def accept_changes(run: str, version: int | None = None, change_id: int | None = None) -> dict:
+    """Mark AI changes as reviewed and kept: one change, every change of one edit, or (no version) all of them."""
+    state = load_state(run)
+    n = 0
+    for m in state["messages"]:
+        if m.get("role") != "assistant" or (version is not None and m.get("version") != version):
+            continue
+        for c in m.get("changes") or []:
+            if (change_id is None or c.get("id") == change_id) and not c.get("undone") and not c.get("accepted"):
+                c["accepted"] = True
+                n += 1
+    if not n and change_id is not None:
+        raise WorkspaceError("That change no longer exists or was already reviewed.", 404)
+    save_state(run, state)
+    return summary(run)
+
+
+def _seed_auto_edits(run: str, state: dict):
+    """A generated paper: list what the editor pass and fact check changed as reviewable changes of version 1."""
+    path = os.path.join(run, "auto_edits.json")
+    if not os.path.exists(path) or state["main"] != "main.tex":
+        return
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return
+    before, after = data.get("before") or "", _read(_abs(run, "main.tex"))
+    changes = guards.hunks({"main.tex": before}, {"main.tex": after}) if before and before != after else []
+    if not changes:
+        return
+    issues = [i for i in data.get("issues") or [] if isinstance(i, dict) and i.get("applied")]
+    for c in changes:
+        why = [f"{i.get('type')}: {i.get('why')}" for i in issues
+               if (i.get("fix") and str(i["fix"])[:60] in c["new"]) or (i.get("text") and str(i["text"])[:60] in c["old"])]
+        if why:
+            c["why"] = "; ".join(dict.fromkeys(why))[:600]
+    state["messages"].append({
+        "role": "assistant", "time": time.time(), "version": 1, "auto": True, "changes": changes,
+        "diff": _diff({"main.tex": before}, {"main.tex": after}),
+        "text": f"After writing, the editor pass and fact check changed {len(changes)} place(s) in main.tex. "
+                "Review them: keep the ones you agree with and reject the others.",
+    })
 
 
 def rename_file(run: str, rel: str, new_rel: str) -> dict:

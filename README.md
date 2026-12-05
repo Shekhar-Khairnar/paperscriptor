@@ -70,6 +70,12 @@ have installed.
 
 **Edit** (any LaTeX project, including Overleaf downloads)
 
+- **Visual mode**: read and type in the paper itself, not the code. Headings, citations (hover for the paper),
+  math, figures and tables are shown as they will look; click a figure, table or equation to edit its LaTeX.
+  Switch to Code any time (Alt+V).
+- **Watch the AI edit**: the document scrolls to the passage being changed, strikes out the old text and types the
+  new text. Afterwards every change stays highlighted with **Keep / Reject** until you have reviewed it. The changes
+  the editor pass and fact check made while writing the paper are listed the same way.
 - See every file; choose which `.tex` to compile (main paper or supplementary).
 - Multi-file AI edits with diffs, **verified citations**, file attachments ("address these reviews").
 - Safe edits: each AI edit is compiled; one that breaks the build gets one automatic fix or is undone. New numbers

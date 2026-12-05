@@ -147,4 +147,59 @@ d = r.json()
 assert d["messages"][-1]["role"] == "event" and "Undid one change" in d["messages"][-1]["text"]
 assert [x for x in d["messages"] if x.get("version") == m["version"]][0]["changes"][1]["undone"] is True
 
+# ---- 7. live view: the edit block being written right now ----
+le = wchat.live_edit
+assert le("Sure.\n") is None
+assert le("Sure.\n\nmain.tex\n<<<<<<< SEARCH\nOld li") == {"index": 0, "path": "main.tex", "search": "Old li", "replace": None, "complete": False}
+part_ = le("Sure.\n\nsec/a.tex\n<<<<<<< SEARCH\nOld line.\n=======\nNew li")
+assert part_ == {"index": 0, "path": "sec/a.tex", "search": "Old line.", "replace": "New li", "complete": False}, part_
+done = le("x\nmain.tex\n<<<<<<< SEARCH\nA\n=======\nB\n>>>>>>> REPLACE\n\nmain.tex\n<<<<<<< SEARCH\nC\n=======\nD\n>>>>>>> REPLACE")
+assert done == {"index": 1, "path": "main.tex", "search": "C", "replace": "D", "complete": True}, done
+# a change whose neighbouring line was edited since can still be undone on its own
+ctx = guards.hunks({"a.tex": "x\nold\ny\n"}, {"a.tex": "x\nnew\ny\n"})[0]
+assert guards.revert("x2\nnew\ny\n", ctx) == "x2\nold\ny\n"
+
+# ---- 8. review: keep one change, keep all ----
+replies += [edit("Intro text, sharper.", "Intro text, final.") + "\n\nmain.tex\n<<<<<<< SEARCH\nEnd text.\n=======\nEnd text, final.\n>>>>>>> REPLACE"]
+m = c.post(f"/api/projects/{pid}/chat", json={"message": "two more"}).json()["messages"][-1]
+d = c.post(f"/api/projects/{pid}/accept-changes", json={"version": m["version"], "change": 1}).json()
+mm = [x for x in d["messages"] if x.get("version") == m["version"]][0]
+assert mm["changes"][0]["accepted"] and not mm["changes"][1].get("accepted")
+d = c.post(f"/api/projects/{pid}/accept-changes", json={}).json()
+pending = [ch for x in d["messages"] if x.get("role") == "assistant" for ch in x.get("changes") or []
+           if not ch.get("accepted") and not ch.get("undone")]
+assert pending == [], pending
+
+# ---- 9. a generated paper: what the editor pass and fact check changed is listed for review ----
+gen = os.path.join(config.RUNS_DIR, "20990101-000000-abcdef12")
+os.makedirs(os.path.join(gen, "paper"))
+BEFORE = "\\documentclass{article}\n\\begin{document}\nWe always win.\n\nSame line.\n\\end{document}\n"
+AFTER = "\\documentclass{article}\n\\begin{document}\nWe win on both tested datasets.\n\nSame line.\n\\end{document}\n"
+open(os.path.join(gen, "paper", "main.tex"), "w").write(AFTER)
+open(os.path.join(gen, "paper", "main.aux"), "w").write("\\newlabel{fig:acc}{{2}{3}}\n\\newlabel{tab:main}{{1}{2}}\n")
+open(os.path.join(gen, "paper", "refs.bib"), "w").write(
+    "@inproceedings{He2016Deep,\n  title = {Deep Residual Learning},\n  author = {He, Kaiming and Zhang, Xiangyu},\n"
+    "  year = {2016},\n  booktitle = {CVPR}\n}\n")
+import json as _json
+open(os.path.join(gen, "auto_edits.json"), "w").write(_json.dumps({"before": BEFORE, "issues": [
+    {"text": "We always win.", "fix": "We win on both tested datasets.", "type": "absolute", "why": "not strictly true", "applied": True}]}))
+d = c.get(f"/api/projects/{os.path.basename(gen)}").json()
+auto = d["messages"][0]
+assert auto["auto"] and auto["version"] == 1 and len(auto["changes"]) == 1, auto
+assert auto["changes"][0]["why"] == "absolute: not strictly true" and "We always win." == auto["changes"][0]["old"]
+r = c.post(f"/api/projects/{os.path.basename(gen)}/undo-change", json={"version": 1, "change": 1})
+assert r.status_code == 200 and "We always win." in open(os.path.join(gen, "paper", "main.tex")).read()
+
+# ---- 10. readable view data: label numbers (counted when there is no .aux) and bibliography entries ----
+from paperscriptor.workspace import project as wproject
+src_ = (r"\section{Intro}\label{sec:intro} \begin{figure}\label{fig:a}\end{figure} \begin{equation*}x\end{equation*}"
+        r"\section{Method} \subsection{Model}\label{sec:model} \begin{table}\caption{t}\label{tab:a}\end{table}"
+        r"\begin{equation}y\label{eq:y}\end{equation} \begin{figure*}\label{fig:b}\end{figure*} \appendix \section{Proofs}\label{app:p}")
+assert wproject.count_labels(src_) == {"sec:intro": "1", "fig:a": "1", "sec:model": "2.1", "tab:a": "1", "eq:y": "1",
+                                        "fig:b": "2", "app:p": "A"}, wproject.count_labels(src_)
+info = c.get(f"/api/projects/{os.path.basename(gen)}/docinfo").json()
+assert info["labels"] == {"fig:acc": "2", "tab:main": "1"}, info
+assert info["bib"]["He2016Deep"] == {"title": "Deep Residual Learning", "authors": "He, Kaiming and Zhang, Xiangyu",
+                                     "year": "2016", "venue": "CVPR"}, info
+
 print("ALL GUARD TESTS PASSED")

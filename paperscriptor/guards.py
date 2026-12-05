@@ -110,9 +110,12 @@ def revert(text: str, change: dict) -> str | None:
     block = change["before"] + new + change["after"]
     if not block:  # the whole file was emptied
         return change["old"] if not text.strip() else None
-    at = _find_block(lines, block, change["line"] - 1 - len(change["before"]))
+    nb = len(change["before"])
+    at = _find_block(lines, block, change["line"] - 1 - nb)
+    if at is None and new:  # a neighbouring line changed since: find the changed lines on their own
+        at = _find_block(lines, new, change["line"] - 1)
+        nb = 0
     if at is None:
         return None
-    nb = len(change["before"])
     lines[at + nb:at + nb + len(new)] = old
     return "\n".join(lines)

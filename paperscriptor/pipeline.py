@@ -1055,6 +1055,7 @@ INSTRUCTION:
         bib_path = os.path.join(paper_dir, "references.bib")
         bib = open(bib_path, encoding="utf-8").read() if os.path.exists(bib_path) else ""
         careful = cfg.get("careful_model") if cfg.get("careful") else None
+        before_check = current_tex  # the editor shows the author what this step changed, to keep or reject
         # the editor pass runs before the check, which verifies the numbers it adds
         current_tex, edits = edit_paper(llm, job, writer, current_tex, log_md, figures, bib, idea, careful)
         current_tex = fix_citations(current_tex, set(citation_map), job)
@@ -1069,6 +1070,8 @@ INSTRUCTION:
                 f"{len(report['author_todo'])} item(s) for you in TODO.md.")
         report["editor"] = edits
         _write(os.path.join(run, "fact_check.json"), json.dumps(report, indent=2))
+        _write(os.path.join(run, "auto_edits.json"),
+               json.dumps({"before": before_check, "issues": edits + report["issues"]}))
         job.files["fact_check.json"] = os.path.join(run, "fact_check.json")
     else:
         job.log("Step 5/6 · Fact check skipped" + (" (spending limit reached)." if over_budget(job, cfg) else "."))
