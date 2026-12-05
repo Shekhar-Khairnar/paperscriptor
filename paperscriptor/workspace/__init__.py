@@ -10,7 +10,7 @@ from .chat import (EDITOR_SYSTEM_PROMPT, apply_edits, chat, chat_status, parse_e
                    _parse_find, _reply_text, _same_title)
 from .project import (PID_RE, WorkspaceError, delete_file, delete_project, is_text, list_files, list_projects,
                       load_state, new_file, pdf_path, raw_path, read_file, rename_file, restore, run_dir, safe_rel,
-                      save_file, save_state, set_main, summary, title_of, upload, _busy)
+                      save_file, save_state, set_main, summary, title_of, undo_change, upload, _busy)
 
 __all__ = [
     "build_zip", "compile_run", "missing_figures", "sync_forward", "sync_inverse", "_make_placeholders",
@@ -18,5 +18,5 @@ __all__ = [
     "_parse_find", "_reply_text", "_same_title",
     "PID_RE", "WorkspaceError", "delete_file", "delete_project", "is_text", "list_files", "list_projects",
     "load_state", "new_file", "pdf_path", "raw_path", "read_file", "rename_file", "restore", "run_dir", "safe_rel",
-    "save_file", "save_state", "set_main", "summary", "title_of", "upload", "_busy",
+    "save_file", "save_state", "set_main", "summary", "title_of", "undo_change", "upload", "_busy",
 ]

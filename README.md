@@ -65,11 +65,15 @@ have installed.
   (including where your method loses) and references every figure and table.
 - A **fact check** compares every claim with your notes and tones down what they don't support (overreaching
   conclusions, invented figure details, repeated caveats). What only you can provide goes into `TODO.md`.
+- Automatic edits that add a number found nowhere in your notes (and not computable from them) are refused.
+  **Careful mode** (`--careful`) has a second, different model approve each automatic edit first.
 
 **Edit** (any LaTeX project, including Overleaf downloads)
 
 - See every file; choose which `.tex` to compile (main paper or supplementary).
 - Multi-file AI edits with diffs, **verified citations**, file attachments ("address these reviews").
+- Safe edits: each AI edit is compiled; one that breaks the build gets one automatic fix or is undone. New numbers
+  that aren't in your notes are flagged, and any single change can be undone on its own.
 - CodeMirror editor, PDF.js preview that keeps your place, PDF ↔ source jumps (SyncTeX).
 - Compiles past errors like Overleaf, with clickable error lines. Missing figures become placeholders.
 - Every version of the whole project is saved. Export a `.zip` for Overleaf any time.
@@ -80,6 +84,7 @@ have installed.
 paperscriptor write my_study_folder/ --template nature
 paperscriptor write --idea notes.md --log results.csv --template iclr2025
 paperscriptor write my_study_folder/ --reasoning low      # think less, pay less
+paperscriptor write my_study_folder/ --careful            # a second model approves automatic edits
 paperscriptor import my-overleaf-project.zip
 paperscriptor ask last "Shorten the abstract to 150 words" --diff
 paperscriptor ask last "Add citations for efficient attention" --file sections/intro.tex

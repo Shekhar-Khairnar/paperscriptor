@@ -9,7 +9,7 @@ import shutil
 import threading
 import time
 
-from .. import ingest, latex, llm
+from .. import guards, ingest, latex, llm
 
 
 PID_RE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{8}$")
@@ -479,6 +479,39 @@ def restore(run: str, n: int) -> dict:
         state["main"] = _find_main(run) or state["main"]
     m = _commit(run, state, f"Restored version {n}")
     _event(state, f"Went back to version {n} (saved as version {m}).", m)
+    save_state(run, state)
+    return summary(run)
+
+
+def undo_change(run: str, version: int, change_id: int) -> dict:
+    """Undo one change of an AI edit (one block of lines), leaving the edit's other changes and later work alone."""
+    state = load_state(run)
+    msg = next((m for m in state["messages"] if m.get("role") == "assistant" and m.get("version") == version), None)
+    change = next((c for c in (msg or {}).get("changes") or [] if c.get("id") == change_id), None)
+    if not change:
+        raise WorkspaceError("That change no longer exists.", 404)
+    if change.get("undone"):
+        raise WorkspaceError("That change was already undone.", 409)
+    rel = safe_rel(change["file"])
+    path = _abs(run, rel)
+    if change.get("created"):
+        if rel == state["main"]:
+            raise WorkspaceError("This file is now the main file, so it can't be removed.")
+        if not os.path.isfile(path):
+            raise WorkspaceError(f"'{rel}' no longer exists.", 404)
+        os.remove(path)
+    else:
+        if not os.path.isfile(path):
+            raise WorkspaceError(f"'{rel}' no longer exists.", 404)
+        text = guards.revert(_read(path), change)
+        if text is None:
+            raise WorkspaceError("That part of the file has been edited since, so this change can't be undone on its "
+                                 "own. Use the version history instead.", 409)
+        _check_main(state, rel, text)
+        _write(path, text)
+    change["undone"] = True
+    n = _commit(run, state, f"Undid a change in {rel}")
+    _event(state, f"Undid one change in {rel}, line {change['line']} (version {n}).", n)
     save_state(run, state)
     return summary(run)
 

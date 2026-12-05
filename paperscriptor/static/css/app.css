@@ -290,6 +290,16 @@ a.icon-btn { display: inline-flex; align-items: center; justify-content: center;
 .diff .d-del { background: color-mix(in srgb, var(--danger) 14%, transparent); }
 .diff .d-hunk { color: var(--muted); }
 .diff .d-file { font-weight: 700; padding-top: 6px; }
+.changes { display: grid; gap: 8px; margin-top: 8px; }
+.change { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: .8rem; background: var(--log-bg); }
+.change.undone { opacity: .55; }
+.change-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.change-head a { font-family: var(--font-mono); font-size: .74rem; color: var(--fg); overflow-wrap: anywhere; }
+.change-head button { min-height: 30px; padding: 2px 12px; font-size: .78rem; }
+.change-old, .change-new { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2px 6px; border-radius: 4px; line-height: 1.45; }
+.change-old { text-decoration: line-through; color: var(--muted); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.change-new { background: color-mix(in srgb, var(--success) 12%, transparent); margin-top: 2px; }
+.change-warn { margin-top: 4px; color: var(--danger); font-weight: 600; }
 .event { align-self: center; font-size: .78rem; color: var(--muted); text-align: center; }
 .chat-empty { margin: auto 0; padding: 8px 4px; }
 .chat-empty h2 { font-size: 1.15rem; margin-bottom: 6px; }

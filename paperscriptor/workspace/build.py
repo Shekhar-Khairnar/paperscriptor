@@ -143,9 +143,9 @@ def _make_placeholders(run: str, missing: list[dict]) -> str | None:
     return root
 
 
-def compile_run(run: str) -> dict:
-    state = load_state(run)
-    main = state["main"]
+def compile_record(run: str, main: str) -> dict:
+    """Compile the project's main file. Returns the compile record kept in state["compile"] (without its version);
+    copies a fresh PDF to run/paper.pdf. Doesn't touch the state, so the chat can call it mid-request."""
     missing = missing_figures(run, main)
     holder = _make_placeholders(run, missing)
     res = latex.compile_project(_paper(run), main, search_dirs=[holder] if holder else [])
@@ -162,13 +162,20 @@ def compile_run(run: str) -> dict:
                 e["message"] = f"{posixpath.basename(f)}: {e['message']}"
         elif not f and e.get("line"):
             e["file"] = main
-    state = load_state(run)  # may have changed during a long compile
-    state["compile"] = {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
-                        "engine": res["engine"], "seconds": res["seconds"], "time": time.time(),
-                        "version": state["version"], "pdf": bool(res["pdf"]), "main": main, "missing": missing}
-    save_state(run, state)
-    if res["pdf"] and main == state["main"]:
+    if res["pdf"]:
         shutil.copy(res["pdf"], os.path.join(run, "paper.pdf"))
+    return {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
+            "engine": res["engine"], "seconds": res["seconds"], "time": time.time(),
+            "pdf": bool(res["pdf"]), "main": main, "missing": missing}
+
+
+def compile_run(run: str) -> dict:
+    main = load_state(run)["main"]
+    record = compile_record(run, main)
+    state = load_state(run)  # may have changed during a long compile
+    if main == state["main"]:
+        state["compile"] = {**record, "version": state["version"]}
+        save_state(run, state)
     return summary(run)
 
 

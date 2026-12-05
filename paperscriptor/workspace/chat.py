@@ -7,7 +7,7 @@ import posixpath
 import re
 import time
 
-from .. import llm, pipeline, references
+from .. import guards, latex, llm, pipeline, references
 from .project import (
     HISTORY_TURNS,
     MAX_CONTEXT_CHARS,
@@ -410,6 +410,99 @@ def _find_papers(run: str, state: dict, files: dict, wanted: list, job) -> dict:
     return {"bib": bib, "bib_text": text, "added": added, "already": already, "missing": missing}
 
 
+def _norm_err(msg: str) -> str:
+    return re.sub(r"\d+", "#", (msg or "").lower()).strip()
+
+
+def caused_errors(record: dict, baseline: dict | None, changes: list) -> list:
+    """LaTeX errors an edit introduced: errors on or next to a changed line, new errors elsewhere in a changed file
+    (when the previous compile is known), or a PDF that no longer builds."""
+    regions = {}
+    for c in changes:
+        regions.setdefault(c["file"], []).append((c["line"] - 3, c["line"] + max(c.get("added", 1), 1) + 2))
+    known = {_norm_err(e.get("message")) for e in (baseline or {}).get("errors", [])}
+    bad = []
+    for e in record.get("errors") or []:
+        f, line = e.get("file"), e.get("line")
+        near = f in regions and line and any(a <= line <= b for a, b in regions[f])
+        new_elsewhere = baseline is not None and _norm_err(e.get("message")) not in known and (f in regions or not f)
+        if near or new_elsewhere:
+            bad.append(e)
+    if not bad and (baseline or {}).get("pdf") and not record.get("pdf"):
+        bad.append({"message": record.get("message") or "The PDF could no longer be built.", "file": None, "line": None})
+    return bad
+
+
+def _error_report(files: dict, bad: list) -> str:
+    out = []
+    for e in bad[:5]:
+        f, line = e.get("file"), e.get("line")
+        out.append(f"- {f}, line {line}: {e.get('message', '')[:300]}" if f and line else f"- {e.get('message', '')[:300]}")
+        if f in files and line:
+            lines = files[f].split("\n")
+            out.append("  The file around that line, as it is now:\n" + "\n".join(lines[max(0, line - 7):line + 6]))
+    return "\n".join(out)
+
+
+def _number_note(changes: list, sources: str) -> str:
+    """Flag numbers that the edit added and that appear nowhere in the notes, results, request or project."""
+    flagged = []
+    for c in changes:
+        if c["file"].lower().endswith((".tex", ".md", ".txt")):
+            c["numbers"] = guards.unsupported_numbers(c["new"], c["old"], sources)
+            flagged += [n for n in c["numbers"] if n not in flagged]
+    if not flagged:
+        return ""
+    return (f"Please check {'this number' if len(flagged) == 1 else 'these numbers'}: {', '.join(flagged[:12])}. "
+            f"{'It is' if len(flagged) == 1 else 'They are'} not in your notes, results or the paper, and can't be "
+            "worked out from them.")
+
+
+def _compile_check(run, job, state, old, new, changed, ask, hist, notes):
+    """Compile after a chat edit. If the edit introduced a LaTeX error, ask the model once to fix it; if the error
+    stays, undo the whole edit. Returns (new, changed, compile record or None, reverted)."""
+    from .build import compile_record  # build imports this module
+    main = state["main"]
+    prev = state.get("compile")
+    baseline = prev if prev and prev.get("version") == state["version"] and prev.get("main") == main else None
+    job.stage = "Compiling to check the edit…"
+    record = compile_record(run, main)
+    bad = caused_errors(record, baseline, guards.hunks(old, {p: new[p] for p in changed}))
+    if not bad:
+        return new, changed, record, False
+    job.log(f"  The edit caused {len(bad)} LaTeX error(s); asking for a fix.")
+    fix = ("Your edits were applied, but they caused these LaTeX errors:\n" + _error_report(new, bad) +
+           "\n\nSend edit blocks (file path line, then SEARCH/REPLACE copied exactly from the file as it is now) that "
+           "fix only these errors. Change nothing else and do not undo the author's requested change.")
+    try:
+        reply = ask(fix, hist, stage="Fixing a LaTeX error the edit caused…", temperature=0.1)
+        fixed, _, _ = apply_edits(new, parse_edits(reply, main), set(new))
+    except llm.LLMError:
+        fixed = new
+    if fixed != new:
+        for p in fixed:
+            if fixed[p] != new.get(p):
+                _write(_abs(run, p), fixed[p])
+        new = fixed
+        changed = [p for p in new if new[p] != old.get(p)]
+        job.stage = "Compiling again…"
+        record = compile_record(run, main)
+        bad = caused_errors(record, baseline, guards.hunks(old, {p: new[p] for p in changed}))
+        if not bad:
+            notes.append("The edit caused a LaTeX error at first; it was fixed automatically.")
+            return new, changed, record, False
+    for p in changed:  # still broken: put every file back the way it was
+        if p in old:
+            _write(_abs(run, p), old[p])
+        elif os.path.exists(_abs(run, p)):
+            os.remove(_abs(run, p))
+    first = bad[0]
+    where = f" ({first['file']}, line {first['line']})" if first.get("file") and first.get("line") else ""
+    notes.append(f"The edit broke the LaTeX build{where}: {first.get('message', '')[:200]}. "
+                 "It was undone, so your files are unchanged. Try asking again in smaller steps.")
+    return dict(old), [], None, True
+
+
 def _chat(run, job, message, selection, open_path, model, api_key, attachments, reasoning="") -> dict:
     state = load_state(run)
     old = _snapshot(run)
@@ -517,6 +610,7 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
             new[main] = old[main]
             notes.append(f"A change to {main} would have removed \\documentclass or \\end{{document}}, so it was skipped.")
         changed = [p for p in new if new[p] != old.get(p)]
+        record, reverted = None, False
         if changed:
             valid = {k for k, _ in _bib_entries(new)} | _cited(old)
             for p in changed:
@@ -524,10 +618,26 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
                     new[p] = pipeline.fix_citations(new[p], valid, job)
             for p in changed:
                 _write(_abs(run, p), new[p])
+            if latex.engine():
+                hist3 = last_hist + [{"role": "user", "content": last_prompt}, {"role": "assistant", "content": text}]
+                new, changed, record, reverted = _compile_check(run, job, state, old, new, changed, ask, hist3, notes)
+        if changed:
+            changes = guards.hunks(old, {p: new[p] for p in changed})
+            sources = "\n\n".join([_read(os.path.join(run, "inputs", "idea.md"), MAX_INPUT_CHARS),
+                                   _read(os.path.join(run, "inputs", "experimental_log.md"), MAX_INPUT_CHARS),
+                                   message, *att_text, *old.values()])
+            number_note = _number_note(changes, sources)
+            if number_note:
+                notes.append(number_note)
             diff = _diff(old, {**old, **{p: new[p] for p in changed}})
             reply_msg["prev_version"] = state["version"]
             reply_msg["version"] = _commit(run, state, message)
             reply_msg["diff"] = diff
+            reply_msg["changes"] = changes
+        if record:  # the PDF already shows this version; the page doesn't need to compile again
+            state["compile"] = {**record, "version": state["version"]}
+        elif reverted:  # the last PDF was built from the undone edit
+            state["compile"] = None
         reply_msg["text"] = "\n\n".join(x for x in [reply or ("Done." if changed else "(The model sent an empty reply.)")] + notes)
     except llm.Cancelled:
         reply_msg.update(text="Stopped. No changes were made.", error=True)

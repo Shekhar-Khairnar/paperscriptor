@@ -123,7 +123,7 @@ class RunError(ValueError):
 
 def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT_SEARCH, template="iclr2025",
                 template_rules="", cutoff="", use_literature=True, use_web=False, refine_rounds=1,
-                max_searches=20, budget=1.0, reasoning="",
+                max_searches=20, budget=1.0, reasoning="", careful=False,
                 s2_api_key="", openalex_api_key="", materials=None, figures=(), template_uploads=()):
     """Validate the inputs, create the run folder and return (job, cfg). Shared by the web app and the CLI.
     materials: {idea, experimental_log, documents: [{name, role, text}]}
@@ -200,6 +200,9 @@ def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT
         "refine_rounds": max(0, min(3, int(refine_rounds))),
         "max_searches": max(0, min(200, int(max_searches))),
         "budget": max(0.0, float(budget)),
+        "careful": bool(careful),
+        # local-only runs without a key double-check with the writer itself, since a cloud model would need a key
+        "careful_model": config.CAREFUL_MODEL if api_key else (writer_model or "").strip() or DEFAULT_WRITER,
         "s2_api_key": (s2_api_key or "").strip() or os.environ.get("SEMANTIC_SCHOLAR_API_KEY", ""),
         "openalex_api_key": (openalex_api_key or "").strip() or os.environ.get("OPENALEX_API_KEY", ""),
         "figures": fig_info,
@@ -212,10 +215,11 @@ def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT
     job = llm.Job(job_id, run_dir)
     JOBS[job_id] = job
     n_docs = len(mat.get("documents") or [])
+    careful_note = f", careful mode (second check by {cfg['careful_model']})" if cfg["careful"] else ""
     job.log(f"Run started. Template: {template_label}, writer: {cfg['writer_model']}, "
             f"search: {cfg['search_model']}, reasoning effort: {cfg['reasoning'] or 'model default'}, "
             f"cutoff: {cfg['cutoff']}"
-            f"{f', {n_docs} document(s)' if n_docs else ''}.")
+            f"{careful_note}{f', {n_docs} document(s)' if n_docs else ''}.")
     return job, cfg
 
 
@@ -233,6 +237,7 @@ async def create_job(
     max_searches: int = Form(20),
     budget: float = Form(1.0),
     reasoning: str = Form(""),
+    careful: bool = Form(False),
     s2_api_key: str = Form(""),
     openalex_api_key: str = Form(""),
     captions: str = Form("[]"),
@@ -262,7 +267,7 @@ async def create_job(
         job, cfg = prepare_run(api_key=api_key, writer_model=writer_model, search_model=search_model, template=template,
                                template_rules=template_rules, cutoff=cutoff, use_literature=use_literature,
                                use_web=use_web, refine_rounds=refine_rounds, max_searches=max_searches,
-                               budget=budget, reasoning=reasoning, s2_api_key=s2_api_key,
+                               budget=budget, reasoning=reasoning, careful=careful, s2_api_key=s2_api_key,
                                openalex_api_key=openalex_api_key, materials=mat, figures=figs,
                                template_uploads=uploads)
     except RunError as e:
@@ -461,6 +466,16 @@ def project_stop(pid: str):
 @app.post("/api/projects/{pid}/restore")
 def project_restore(pid: str, body: RestoreBody):
     return _ws(workspace.restore, _run(pid), body.version)
+
+
+class UndoChangeBody(BaseModel):
+    version: int  # the version the AI edit created
+    change: int   # the change's id within that edit
+
+
+@app.post("/api/projects/{pid}/undo-change")
+def project_undo_change(pid: str, body: UndoChangeBody):
+    return _ws(workspace.undo_change, _run(pid), body.version, body.change)
 
 
 @app.post("/api/projects/{pid}/compile")

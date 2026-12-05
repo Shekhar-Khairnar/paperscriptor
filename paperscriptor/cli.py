@@ -155,7 +155,7 @@ def cmd_write(args):
             api_key=need_key(args, args.writer, *([] if args.no_literature else [args.searcher])), writer_model=args.writer, search_model=args.searcher, template=template,
             template_rules=args.rules or "", cutoff=args.cutoff or "", use_literature=not args.no_literature,
             use_web=args.web and not args.no_literature, refine_rounds=args.rounds,
-            max_searches=args.max_searches, budget=args.budget, reasoning=args.reasoning,
+            max_searches=args.max_searches, budget=args.budget, reasoning=args.reasoning, careful=args.careful,
             s2_api_key=os.environ.get("SEMANTIC_SCHOLAR_API_KEY", ""), openalex_api_key=os.environ.get("OPENALEX_API_KEY", ""),
             materials={"idea": "\n\n".join(idea_parts), "experimental_log": "\n\n".join(log_parts), "documents": docs},
             figures=figures, template_uploads=uploads)
@@ -285,7 +285,8 @@ def cmd_ask(args):
             print("\n" + diff["text"])
         if not args.no_compile and d["latex"]["engine"]:
             print()
-            print_compile(workspace.compile_run(run))
+            done = (d.get("compile") or {}).get("version") == d["version"]  # the chat compiled to check its edit
+            print_compile(d if done else workspace.compile_run(run))
     else:
         print(f"\nNo files changed. Cost ${m.get('cost', 0):.4f} for {llm.token_summary(m.get('tokens'))}.")
     return 1 if m.get("error") else 0
@@ -383,6 +384,9 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--max-searches", type=int, default=20, help="most paper searches to run (default 20)")
     w.add_argument("--budget", type=float, default=1.0,
                    help="spending limit in USD; optional steps stop when it is reached (default 1.00, 0 = none)")
+    w.add_argument("--careful", action="store_true",
+                   help=f"a second model ({config.CAREFUL_MODEL}) double-checks the editor pass and fact check "
+                        "before their changes are applied (a few cents more)")
     w.set_defaults(func=cmd_write)
 
     i = sub.add_parser("import", help="import an existing LaTeX project (Overleaf .zip, folder or files)")

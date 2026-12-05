@@ -23,7 +23,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import json_repair
 
-from . import prompts, references
+from . import guards, prompts, references
 from .llm import Cancelled, ImagesUnsupported, Job, LLM, LLMError, token_summary
 from .references import _make_key, _norm, make_bibtex
 
@@ -413,18 +413,26 @@ STRUCTURE_RE = re.compile(r"\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}|\\label\{[
                           r"|\\(?:begin|end)\{(?:figure|table)\*?\}")
 
 
-def _apply_fixes(part: str, issues: list) -> tuple[str, int]:
+def _apply_fixes(part: str, issues: list, sources: str = "") -> tuple[str, int]:
     """Apply the checker's fixes to one part. Never touches author placeholders or the document frame.
-    Returns (new_part, number applied), or (part, -1) if the fixes would break the document."""
+    sources: the authors' materials and the paper; a fix that adds a number found in neither (nor derivable from two
+    of their numbers) is refused. Returns (new_part, number applied), or (part, -1) if the fixes would break the
+    document."""
     new, applied = part, 0
     for issue in issues:
         old, fix, kind = str(issue.get("text") or ""), str(issue.get("fix") or ""), str(issue.get("type") or "")
+        if issue.get("dropped"):
+            continue  # the careful-mode reviewer rejected it
         if len(old) < 12 or kind not in CHECK_TYPES or "\\documentclass" in old or "\\end{document}" in old:
             continue
         if PLACEHOLDER_RE.search(old) or AUTHOR_NOTE_RE.search(old):
             continue  # only the authors can fill these in; they stay visible and go to TODO.md
         if Counter(STRUCTURE_RE.findall(old)) - Counter(STRUCTURE_RE.findall(fix)):
             continue  # a sentence fix never removes figures, tables, labels or references
+        bad = guards.unsupported_numbers(fix, old, sources) if sources and fix else []
+        if bad:
+            issue["blocked"] = "adds numbers that are not in your materials: " + ", ".join(bad)
+            continue
         cites = re.findall(r"\\cite[a-zA-Z]*\*?(?:\[[^\]]*\])*\{[^}]*\}", old)
         missing = [c for c in cites if c not in fix]
         if fix and missing and kind != "citation":  # never lose a citation while rewording (unless that is the fix)
@@ -441,6 +449,47 @@ def _apply_fixes(part: str, issues: list) -> tuple[str, int]:
                 issue.pop("applied", None)
             return part, -1
     return new, applied
+
+
+SECOND_OPINION_SYSTEM = """You are an independent second reviewer. Another editor proposed changes to a scientific paper.
+You decide, for each change, whether it may be applied. You are strict about facts and generous about wording."""
+
+
+def second_opinion(llm, job, model, issues: list, materials: str) -> int:
+    """Careful mode: a different model reviews proposed edits and marks the unsupported ones issue["dropped"].
+    Returns how many were dropped. If the reviewer fails, every edit stays (the other guards still apply)."""
+    todo = [i for i in issues if isinstance(i, dict) and i.get("text")]
+    if not todo:
+        return 0
+    listing = "\n\n".join(
+        f"[{n}] type: {i.get('type')}\nreason given: {i.get('why') or '-'}\nBEFORE: {str(i.get('text'))[:600]}\n"
+        f"AFTER: {str(i.get('fix') or '(deleted)')[:800]}" for n, i in enumerate(todo, 1))
+    user = f"""--- AUTHORS' MATERIALS (the only source of facts and numbers) ---
+{materials[:60000]}
+
+--- PROPOSED CHANGES ---
+{listing}
+
+TASK: For each change, answer keep or drop. Drop a change if it adds a fact, number, method detail or claim that the
+materials do not support; removes or weakens a correct result; deletes a figure, table, citation or reference that
+should stay; or makes the sentence wrong or ungrammatical. Keep changes that remove repetition, narrow overreaching
+claims, fix wording, or add results that are in the materials.
+Return ONLY JSON: {{"verdicts": [{{"id": 1, "keep": true, "why": "short reason"}}]}}"""
+    try:
+        data = extract_json(llm.chat(model, SECOND_OPINION_SYSTEM, user, temperature=0.0)) or {}
+    except LLMError as e:
+        job.log(f"  ! Careful-mode check skipped: {e}")
+        return 0
+    dropped = 0
+    for v in (data.get("verdicts") or []) if isinstance(data, dict) else []:
+        try:
+            n = int(v.get("id"))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if 1 <= n <= len(todo) and v.get("keep") is False:
+            todo[n - 1]["dropped"] = str(v.get("why") or "rejected by the second reviewer")[:300]
+            dropped += 1
+    return dropped
 
 
 REF_RE = re.compile(r"\\(?:[cC]ref|autoref|ref|pageref|subref)\*?\{([^}]*)\}")
@@ -468,9 +517,9 @@ EDITOR_SYSTEM = """You are the senior co-author doing the final read of a whole 
 few targeted edits that need the whole paper in view; you never rewrite the paper."""
 
 
-def edit_paper(llm, job, model, tex, log_md, figures, bib):
+def edit_paper(llm, job, model, tex, log_md, figures, bib, idea="", careful_model=None):
     """Whole-paper editor pass: repeated caveats, headline results never stated, unreferenced figures and tables,
-    citations that do not fit. Returns (new_tex, issues)."""
+    citations that do not fit. careful_model: a second model that must approve each edit. Returns (new_tex, issues)."""
     fig_ctx = "\n".join(f"- {f['name']}: {f['caption'] or '(no caption given)'}" for f in figures) or "(no figures)"
     unref = unreferenced_labels(tex)
     unref_note = ("These figure/table labels are never referenced in the text: " + ", ".join(unref)
@@ -518,7 +567,12 @@ Rules: "text" must match the LaTeX exactly. Never change correct numbers, tables
         job.log(f"  ! Editor pass skipped: {e}")
         return tex, []
     issues = [x for x in (data.get("issues") or []) if isinstance(x, dict)][:20] if isinstance(data, dict) else []
-    new_tex, applied = _apply_fixes(tex, issues)
+    materials = f"{idea}\n\n{log_md}\n\n{fig_ctx}"
+    if careful_model and issues:
+        dropped = second_opinion(llm, job, careful_model, issues, materials)
+        if dropped:
+            job.log(f"  Careful mode: the second reviewer rejected {dropped} of {len(issues)} editor change(s).")
+    new_tex, applied = _apply_fixes(tex, issues, sources=f"{materials}\n\n{tex}")
     if applied < 0:
         job.log("  ! Editor changes would break the document; keeping it unchanged.")
         return tex, []
@@ -527,12 +581,15 @@ Rules: "text" must match the LaTeX exactly. Never change correct numbers, tables
         if i.get("applied"):
             kinds[i.get("type")] = kinds.get(i.get("type"), 0) + 1
     detail = ", ".join(f"{n} {k}" for k, n in sorted(kinds.items()))
-    job.log(f"  Editor pass: {applied} edit(s){f' ({detail})' if detail else ''}.")
+    blocked = sum(1 for i in issues if i.get("blocked"))
+    job.log(f"  Editor pass: {applied} edit(s){f' ({detail})' if detail else ''}"
+            f"{f'; {blocked} refused for adding numbers that are not in your materials' if blocked else ''}.")
     return new_tex, issues
 
 
-def check_claims(llm, job, model, tex, idea, log_md, figures):
-    """Find and fix unsupported statements, one part of the paper per call. Returns (new_tex, report dict)."""
+def check_claims(llm, job, model, tex, idea, log_md, figures, careful_model=None):
+    """Find and fix unsupported statements, one part of the paper per call. careful_model: a second model that must
+    approve each fix. Returns (new_tex, report dict)."""
     fig_ctx = "\n".join(f"- {f['name']}: {f['caption'] or '(no caption given)'}" for f in figures) or "(no figures)"
     parts = _check_parts(tex)
     n = len(parts)
@@ -603,11 +660,19 @@ they are collected separately. If there are no problems, return empty lists."""
                 job.log(f"  ! Fact check{f' of part {i + 1}/{n}' if n > 1 else ''} skipped: {e}")
     if failed == n:
         return tex, report
-    new_parts = []
-    for part, data in zip(parts, results):
+    per_part = []
+    for data in results:
         data = data if isinstance(data, dict) else {}
-        issues = [x for x in (data.get("issues") or []) if isinstance(x, dict)][:limit]
-        new_part, applied = _apply_fixes(part, issues)
+        per_part.append((data, [x for x in (data.get("issues") or []) if isinstance(x, dict)][:limit]))
+    materials = f"{idea}\n\n{log_md}\n\n{fig_ctx}"
+    every = [i for _, issues in per_part for i in issues]
+    if careful_model and every:
+        dropped = second_opinion(llm, job, careful_model, every, materials)
+        if dropped:
+            job.log(f"  Careful mode: the second reviewer rejected {dropped} of {len(every)} fact-check change(s).")
+    new_parts = []
+    for part, (data, issues) in zip(parts, per_part):
+        new_part, applied = _apply_fixes(part, issues, sources=f"{materials}\n\n{tex}")
         if applied < 0:
             job.log("  ! Fact check changes would break the document; keeping that part unchanged.")
             applied = 0
@@ -989,9 +1054,11 @@ INSTRUCTION:
         job.log(f"Step 5/6 · Fact check: comparing every claim with your materials ({writer})")
         bib_path = os.path.join(paper_dir, "references.bib")
         bib = open(bib_path, encoding="utf-8").read() if os.path.exists(bib_path) else ""
-        current_tex, edits = edit_paper(llm, job, writer, current_tex, log_md, figures, bib)  # before the check, which verifies added numbers
+        careful = cfg.get("careful_model") if cfg.get("careful") else None
+        # the editor pass runs before the check, which verifies the numbers it adds
+        current_tex, edits = edit_paper(llm, job, writer, current_tex, log_md, figures, bib, idea, careful)
         current_tex = fix_citations(current_tex, set(citation_map), job)
-        current_tex, report = check_claims(llm, job, writer, current_tex, idea, log_md, figures)
+        current_tex, report = check_claims(llm, job, writer, current_tex, idea, log_md, figures, careful)
         current_tex = fix_citations(current_tex, set(citation_map), job)
         kinds = {}
         for i in report["issues"]:

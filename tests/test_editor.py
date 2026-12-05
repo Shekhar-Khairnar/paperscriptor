@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 TMP = tempfile.mkdtemp()
 config.RUNS_DIR = TMP
+latex.engine = lambda: None  # no real LaTeX: the chat's compile check is tested in test_guards.py
 c = TestClient(server.app)
 
 MAIN = r"""\documentclass{article}

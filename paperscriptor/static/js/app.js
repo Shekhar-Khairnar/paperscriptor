@@ -43,7 +43,7 @@
     for (const id of DRAFT_FIELDS) {
       const v = store.get("draft_" + id); if (v) $(id).value = v;
     }
-    for (const id of ["use_literature", "use_web"]) {
+    for (const id of ["use_literature", "use_web", "careful"]) {
       const v = store.get("draft_" + id); if (v !== null) $(id).checked = v === "1";
     }
     syncWebToggle();
@@ -69,7 +69,7 @@
   for (const id of DRAFT_FIELDS) {
     $(id).addEventListener("input", () => store.set("draft_" + id, $(id).value));
   }
-  for (const id of ["use_literature", "use_web"]) {
+  for (const id of ["use_literature", "use_web", "careful"]) {
     $(id).addEventListener("change", () => { store.set("draft_" + id, $(id).checked ? "1" : "0"); syncWebToggle(); });
   }
   function syncWebToggle() { $("use_web").disabled = !$("use_literature").checked; }
@@ -317,6 +317,7 @@
     fd.append("cutoff", $("cutoff").value);
     fd.append("use_literature", $("use_literature").checked);
     fd.append("use_web", $("use_literature").checked && $("use_web").checked);
+    fd.append("careful", $("careful").checked);
     fd.append("refine_rounds", $("refine_rounds").value);
     fd.append("max_searches", String(parseInt($("max_searches").value, 10) || 20));
     fd.append("budget", String(Math.max(0, parseFloat($("budget").value) || 0)));
@@ -1055,6 +1056,17 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
         undo.addEventListener("click", () => restoreVersion(m.prev_version));
         foot.appendChild(undo);
       }
+      if (m.changes?.length) {
+        const rev = document.createElement("button"); rev.type = "button";
+        rev.textContent = `${m.changes.length} change${m.changes.length > 1 ? "s" : ""}`;
+        rev.setAttribute("aria-expanded", "false");
+        let list = null;
+        rev.addEventListener("click", () => {
+          if (!list) { list = changesEl(m); div.appendChild(list); } else list.hidden = !list.hidden;
+          rev.setAttribute("aria-expanded", String(!list.hidden));
+        });
+        foot.appendChild(rev);
+      }
       if (files.length) {
         const fl = document.createElement("div"); fl.className = "msg-files";
         files.forEach((p, i) => {
@@ -1071,6 +1083,45 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       div.appendChild(foot);
     }
     return div;
+  }
+
+  // One row per changed block: where, what it was, what it is now, flagged numbers, and an Undo for just that change.
+  function changesEl(m) {
+    const box = document.createElement("div"); box.className = "changes";
+    for (const c of m.changes) {
+      const row = document.createElement("div"); row.className = "change" + (c.undone ? " undone" : "");
+      const head = document.createElement("div"); head.className = "change-head";
+      const where = document.createElement("a"); where.href = "#";
+      where.textContent = c.created ? `${c.file} (new file)` : `${c.file}, line ${c.line}`;
+      where.addEventListener("click", (e) => { e.preventDefault(); if (fileInfo(c.file)) openFile(c.file, { line: c.line }); });
+      head.appendChild(where);
+      const btn = document.createElement("button"); btn.type = "button";
+      btn.textContent = c.undone ? "Undone" : "Undo"; btn.disabled = !!c.undone;
+      btn.setAttribute("aria-label", `Undo the change in ${c.file} at line ${c.line}`);
+      btn.addEventListener("click", () => undoChange(m.version, c.id, btn));
+      head.appendChild(btn);
+      row.appendChild(head);
+      if (c.old && !c.created) { const o = document.createElement("div"); o.className = "change-old"; o.textContent = c.old.slice(0, 600); row.appendChild(o); }
+      if (c.new) { const n = document.createElement("div"); n.className = "change-new"; n.textContent = c.new.slice(0, 600); row.appendChild(n); }
+      if (c.numbers?.length) {
+        const w = document.createElement("div"); w.className = "change-warn";
+        w.textContent = `Check: ${c.numbers.join(", ")} (not in your notes or results)`;
+        row.appendChild(w);
+      }
+      box.appendChild(row);
+    }
+    return box;
+  }
+  async function undoChange(version, id, btn) {
+    if (ed.busy) return;
+    if (ed.dirty && !(await saveFile(false))) return;
+    btn.disabled = true;
+    try {
+      ed.data = await api("/undo-change", { version, change: id });
+      renderEditor();
+      await refreshOpen();
+      if (ed.data.latex.engine) compile();
+    } catch (err) { btn.disabled = false; alert(err.message); }
   }
 
   function diffEl(text) {
@@ -1506,7 +1557,8 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (ed.id !== id) return;
     renderEditor();
     await refreshOpen();
-    if (ed.data.version !== before && ed.data.latex.engine) compile();
+    const c = ed.data.compile;  // the chat compiles to check its edit; recompile only if that didn't happen
+    if (ed.data.version !== before && ed.data.latex.engine && (!c || c.version !== ed.data.version || c.main !== ed.data.main)) compile();
   }
   async function stopChat() {
     $("sendBtn").disabled = true;
