@@ -508,6 +508,10 @@ a.icon-btn { display: inline-flex; align-items: center; justify-content: center;
 .cite-card { position: fixed; z-index: 50; max-width: 360px; padding: 10px 12px; border-radius: 10px; background: var(--card);
              color: var(--fg); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0, 0, 0, .14); font-size: .8rem; display: grid; gap: 8px; }
 .cite-item { display: grid; gap: 2px; }
+.sel-menu { position: fixed; z-index: 60; display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; max-width: min(560px, calc(100vw - 16px));
+            background: var(--card); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, .16); }
+.sel-menu button { min-height: 32px; padding: 4px 10px; font-size: .8rem; border: none; background: transparent; border-radius: 8px; white-space: nowrap; }
+.sel-menu button:hover, .sel-menu button:focus-visible { background: var(--hover); }
 .cite-item span { color: var(--muted); }
 
 @media (prefers-reduced-motion: reduce) {

@@ -338,37 +338,33 @@ def _latex_call(llm, job, model, system, user, images=(), temperature=0.7, label
 # Fidelity: writing rules, claim-to-evidence check, bibliography pruning, author TODO list
 # --------------------------------------------------------------------------- #
 FIDELITY_RULES = r"""
-### FIDELITY RULES (follow strictly)
-- The authors' materials are the results of this study. Report the main results, tables and figures as this paper's
-  findings. If the materials call the data synthetic, simulated or hypothetical, say so plainly (once in the
-  abstract, once in the limitations), but still present every result; never drop results, tables or figures for it.
-  If the materials call themselves a fixture, test case or writing exercise, write the research paper the study
-  describes (its question, method and findings) on that synthetic data; never make the paper about being a fixture.
-- State results in plain declarative voice ("X reaches 91.6% accuracy"), never as "stipulated", "assigned",
-  "specified" or "reported" values; the one synthetic-data statement in the abstract and limitations covers them.
-- The figure files in the figures list are part of this paper, even if the notes say figures are missing. Describe
-  each figure in one or two sentences where the results discuss it, using only its caption and the data.
-- Write the paper itself, never about it: no mentions of "the supplied materials", "the source tables", "the notes",
-  "this draft" or the writing process. Refer to tables and figures with \ref.
-- Figure captions and figure descriptions: say only what the author's caption and data say. Never mention visual
-  details (colours, arrows, dashed lines, annotations, panels, markers) that you were not told about.
-- Every conclusion must follow from a comparison that was actually run in the experimental log. Do not generalise
-  beyond the evaluated models, data and settings (for example, no claims about model types that were not tested).
-- Present explanations of *why* a result happened as hypotheses ("may", "one possible explanation"), not as findings,
-  unless the log contains an experiment that tests them. Never call something a correlation unless one was computed.
-- Avoid absolute statements ("cannot", "always", "never", "proves", "guarantees") unless they are strictly true.
-- State limitations and caveats (for example synthetic data) clearly once in the abstract and once in a limitations
-  paragraph. Do not repeat the same caveat in every section and caption.
-- Prefer precise, relevant citations over many citations; cite only where a reference supports the sentence.
-- If information that only the authors can give is missing (hyperparameters, funding, author contributions, data
-  links), do not invent it. Leave a short visible placeholder such as \textbf{[AUTHOR: add optimizer settings]}.
+### WRITING GOALS (follow strictly)
+1. Report the study. The authors' materials are this study's results: every result, table and figure in them belongs
+   in the paper, stated in plain declarative voice with its number ("X reaches 91.6% accuracy"). Write about the
+   study itself, never about the materials, the notes, the data being supplied or the writing process. If the data
+   are synthetic or simulated, the paper is still the research paper the study describes.
+2. Claim exactly what was tested. Every conclusion follows from a comparison in the experimental log and stays
+   within the evaluated models, data and settings; say plainly where the method loses. Explanations of why a result
+   happened are hypotheses unless the log tests them. Nothing is absolute ("always", "proves") unless strictly true.
+3. Say each limitation once. One sentence in the abstract and the Limitations section carry the caveats (synthetic
+   data, single runs, missing details). Everywhere else a result sentence just states the result: do not qualify it
+   with what it does not show, establish or imply.
+4. Write as a careful human scientist would: concrete subjects and verbs, exact numbers, varied sentence length, one
+   idea per sentence, no filler, no promotional or inflated words, no em dashes.
+5. The figure files listed are part of the paper. Describe each one in one or two sentences where the results discuss
+   it, using only its caption and the data (no colours, markers or panels you were not told about). Refer to every
+   figure and table with \ref.
+6. Cite precisely: a citation supports the sentence it is in, usually one or two works per claim. Related Work
+   discusses prior work only, not this study's results.
+7. Never invent. Information only the authors can give (hyperparameters, funding, contributions, data links) gets a
+   short visible placeholder such as \textbf{[AUTHOR: add optimizer settings]}.
 """
 
 CLAIM_CHECK_SYSTEM = """You are a meticulous scientific fact-checker. You compare a LaTeX manuscript with the authors' own
 materials and fix only statements that the evidence does not support. You do not rewrite for style."""
 
 CHECK_TYPES = {"number", "figure", "overreach", "mechanism", "absolute", "repetition", "missing", "meta",
-               "missing_result", "figure_ref", "citation", "broken"}  # the last four come from the whole-paper editor pass
+               "missing_result", "figure_ref", "citation", "broken", "style"}  # the last five come from the editor pass
 
 
 def _replace_once(text: str, old: str, new: str) -> str | None:
@@ -433,6 +429,10 @@ def _apply_fixes(part: str, issues: list, sources: str = "") -> tuple[str, int]:
         if bad:
             issue["blocked"] = "adds numbers that are not in your materials: " + ", ".join(bad)
             continue
+        if kind == "style":  # a wording fix keeps every number and most of the sentence
+            kept = {v for v, _ in guards.numbers_in(fix)}
+            if len(fix) < 0.6 * len(old) or any(v not in kept for v, _ in guards.numbers_in(old)):
+                continue
         cites = re.findall(r"\\cite[a-zA-Z]*\*?(?:\[[^\]]*\])*\{[^}]*\}", old)
         missing = [c for c in cites if c not in fix]
         if fix and missing and kind != "citation":  # never lose a citation while rewording (unless that is the fix)
@@ -555,6 +555,10 @@ TASK: Read the whole manuscript and return up to 20 edits of these kinds:
 - "figure_ref": a figure or table that the text never references. Add the reference in the sentence about its content.
 - "citation": a \\cite used for a claim that the cited paper (judging by its title) clearly does not support. Remove
   that key from the \\cite command and keep the others, or remove the whole \\cite if none fits.
+- "style" (at most 8): a sentence that reads as machine-written: inflated or promotional words, a filler opener, or
+  a string of qualifiers about what the result does not show, establish or imply (the limitations already say it).
+  "fix" is the same sentence rewritten plainly, with every fact, number, \\cite and \\ref kept; never shorter than
+  two thirds of the original.
 
 Return ONLY a JSON object:
 {{"issues": [{{"text": "exact text copied from the LaTeX (one sentence or clause, at most 500 characters)",
@@ -624,10 +628,8 @@ TASK: Find up to {limit} statements in the {"manuscript" if n == 1 else "part ab
 - "repetition": the same caveat repeated in many places (keep the first and the limitations paragraph, shorten the others).
 - "missing": the paper says something exists (a file, code, dataset, experiment, setting) that is not in the materials.
   The figure files listed above are part of the project: never remove \\includegraphics lines or figures.
-- "meta": the text talks about the authors' materials or the writing process instead of the study ("the supplied
-  evaluation", "the source tables", "the notes", "this draft", "the fixture", "test case", "teaching resource",
-  "software testing", values "stipulated" or "assigned");
-  rewrite it to state the fact about the study directly.
+- "meta": the text talks about the authors' materials, how the data were supplied or the writing process instead of
+  the study itself; rewrite it to state the fact about the study directly.
 
 Return ONLY a JSON object:
 {{"issues": [{{"text": "exact text copied from the LaTeX (one sentence or clause, at most 400 characters)",

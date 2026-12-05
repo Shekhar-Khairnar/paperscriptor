@@ -626,7 +626,8 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       openFile: (p) => { if (fileInfo(p)) openFile(p); else flashPill(`${p} is not in the project.`); },
     });
     cm.on("change", () => { if (!settingText) onEdited(); });
-    cm.on("cursorActivity", () => { const s = cm.getSelection().trim(); if (s) setSelection(s, ed.open); });
+    cm.on("cursorActivity", () => { const s = cm.getSelection().trim(); if (s) setSelection(s, ed.open); placeSelMenu(); });
+    cm.on("scroll", () => { $("selMenu").hidden = true; });
     // Take over from the plain textarea (the scripts may arrive after a file was opened)
     const ta = $("texEdit");
     settingText = true; cm.setValue(ta.value); cm.clearHistory(); settingText = false;
@@ -662,6 +663,38 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     }
     return null;
   }
+  // ----- selection menu: quick requests about the selected passage -----
+  const SEL_PROMPTS = {
+    rewrite: "Rewrite the selected passage so it reads clearly. Keep every fact, number, citation and reference.",
+    shorten: "Shorten the selected passage by about a third without losing any fact, number, citation or reference.",
+    formal: "Make the selected passage more formal and technical, as in a journal paper. Keep every fact, number, citation and reference.",
+    human: "Rewrite the selected passage so it does not read as machine-written: plain concrete words, varied sentence length, " +
+           "no filler or inflated words, and no qualifiers about what the result does not show. Keep every fact, number, citation and reference.",
+    cite: "Add citations for the claims in the selected passage.",
+  };
+  let selTimer = 0;
+  function placeSelMenu() {
+    clearTimeout(selTimer);
+    const menu = $("selMenu");
+    if (!cm || !cm.somethingSelected() || ed.busy || cm.getSelection().trim().length < 3) { menu.hidden = true; return; }
+    selTimer = setTimeout(() => {   // after the mouse or keys settle
+      if (!cm.somethingSelected()) { menu.hidden = true; return; }
+      const c = cm.cursorCoords(cm.getCursor("to"), "window");
+      menu.hidden = false;
+      const w = menu.offsetWidth, h = menu.offsetHeight;
+      menu.style.left = `${Math.max(8, Math.min(c.left - w / 2, innerWidth - w - 8))}px`;
+      menu.style.top = `${c.bottom + 8 + h > innerHeight ? c.top - h - 8 : c.bottom + 8}px`;
+    }, 250);
+  }
+  $("selMenu").addEventListener("mousedown", (e) => e.preventDefault());  // keep the selection in the editor
+  $("selMenu").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-ask]"); if (!b) return;
+    $("selMenu").hidden = true;
+    if (b.dataset.ask === "ask") { if (isSmall()) setPane("chat"); $("prompt").focus(); return; }
+    send(SEL_PROMPTS[b.dataset.ask]);
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("selMenu").hidden = true; });
+
   // hover a citation in the readable view: title, authors, year and venue from the project's .bib
   function showCiteCard(chip, keys) {
     const bib = ed.docinfo?.bib || {};
@@ -1614,6 +1647,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     b.innerHTML = on
       ? '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>'
       : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
+    if (on) $("selMenu").hidden = true;
     renderReview();
   }
 

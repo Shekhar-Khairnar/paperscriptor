@@ -49,6 +49,14 @@ new_part, n = pipeline._apply_fixes(part, issues, sources=src)
 assert n == 1 and "4.0 percentage points" in new_part, new_part
 issues = [{"text": "MarginRoute is accurate on Flip", "type": "overreach", "fix": "MarginRoute is accurate", "dropped": "no"}]
 assert pipeline._apply_fixes(part, issues, sources=src) == (part, 0)
+# style fixes reword only: every number stays and the sentence keeps most of its length
+sty = "Notably, MarginRoute reaches 81.4% on Flip, which does not establish general robustness.\n"
+ok_fix = "MarginRoute reaches 81.4% on Flip, the shifted test condition we evaluated."
+for fix_, applied_ in [("MarginRoute reaches 81.4% on Flip.", 0), ("MarginRoute does well on the shifted Flip test condition overall.", 0),
+                       (ok_fix, 1)]:
+    out_, n_ = pipeline._apply_fixes(sty, [{"text": sty.strip(), "type": "style", "fix": fix_}], sources=src)
+    assert n_ == applied_, (fix_, n_)
+assert ok_fix in out_
 
 
 class FakeLLM:
