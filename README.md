@@ -10,7 +10,7 @@ Built on Google Research's [PaperOrchestra](https://github.com/google-research/p
 
 </div>
 
-![Write a paper: your notes on the left, live progress on the right](docs/screenshots/home.png)
+![How PaperScriptor writes a paper: your materials go through six steps (outline, literature, sections, review, edit and fact check, package) to a LaTeX paper and PDF](docs/pipeline.png)
 
 ## Why PaperScriptor
 
@@ -21,6 +21,8 @@ Built on Google Research's [PaperOrchestra](https://github.com/google-research/p
 | 💬 **Edit by chatting** | "Shorten the abstract", "address reviewer 2", "add citations here": it edits several files at once and shows the diff. |
 | 📄 **A full LaTeX editor** | File tree, code editor, live PDF, double-click the PDF to jump to the source, versions and undo. |
 | 🔒 **Private by design** | Runs on `127.0.0.1`. Use local models through Ollama and your unpublished data never leaves your machine, or cloud models at about **$0.10** per paper. |
+
+![Write a paper: your notes on the left, live progress on the right](docs/screenshots/home.png)
 
 ![The editor: files, source, PDF and chat](docs/screenshots/editor.png)
 

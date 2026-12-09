@@ -1748,6 +1748,85 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   }
   new ResizeObserver(() => { clearTimeout(refitTimer); refitTimer = setTimeout(refitPdf, 250); }).observe($("panePdf"));
 
+  // ----- adjustable column widths: drag a border between panes, double-click it to reset -----
+  (function columnResizers() {
+    const grid = $("edGrid"); if (!grid) return;
+    const KEY = "ps.columns";
+    let saved = {};
+    try { saved = JSON.parse(store.get(KEY) || "{}") || {}; } catch { saved = {}; }
+    const sec = (cls) => grid.querySelector(`:scope > section.${cls}`);
+    const files = sec("files"), source = sec("source"), preview = sec("preview"), chat = sec("chat");
+    const shown = (el) => !!el && el.offsetWidth > 0;
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    function apply() {
+      const set = (name, v) => (v ? grid.style.setProperty(name, v) : grid.style.removeProperty(name));
+      set("--w-files", saved.files && saved.files + "px");
+      set("--w-chat", saved.chat && saved.chat + "px");
+      set("--fr-src", saved.split && saved.split + "fr");
+      set("--fr-pdf", saved.split && (1 - saved.split).toFixed(3) + "fr");
+    }
+    const handles = {};
+    for (const [k, label] of [["files", "Resize the Files column"], ["split", "Resize the source and PDF columns"], ["chat", "Resize the Chat column"]]) {
+      const h = document.createElement("div");
+      h.className = "col-handle"; h.dataset.col = k; h.tabIndex = 0;
+      h.setAttribute("role", "separator"); h.setAttribute("aria-orientation", "vertical");
+      h.setAttribute("aria-label", label); h.title = "Drag to resize. Double-click to reset.";
+      grid.prepend(h); handles[k] = h;
+    }
+    function place() {
+      const g = grid.getBoundingClientRect(); if (!g.width) return;
+      const at = (h, x, on) => {
+        h.hidden = !on; if (!on) return;
+        h.style.left = (x - g.left) + "px";
+        h.setAttribute("aria-valuenow", String(Math.round(((x - g.left) / g.width) * 100)));
+      };
+      at(handles.files, files.getBoundingClientRect().right, shown(files) && (shown(source) || shown(preview)));
+      at(handles.split, source.getBoundingClientRect().right, shown(source) && shown(preview));
+      at(handles.chat, chat.getBoundingClientRect().left, shown(chat) && (shown(source) || shown(preview)));
+    }
+    function setFromX(k, x) {
+      const g = grid.getBoundingClientRect();
+      const mid = shown(source) && shown(preview) ? 520 : 300;   // room the middle columns keep
+      if (k === "files") saved.files = Math.round(clamp(x - g.left, 150, Math.min(480, g.width - (shown(chat) ? chat.offsetWidth : 0) - mid)));
+      else if (k === "chat") saved.chat = Math.round(clamp(g.right - x, 280, Math.min(720, g.width - (shown(files) ? files.offsetWidth : 0) - mid)));
+      else {
+        const l = source.getBoundingClientRect().left, r = preview.getBoundingClientRect().right;
+        saved.split = +clamp((x - l) / (r - l), 0.2, 0.8).toFixed(3);
+      }
+      apply(); place();
+    }
+    function done() {
+      store.set(KEY, JSON.stringify(saved));
+      if (cm) cm.refresh();
+    }
+    let drag = null;
+    for (const h of Object.values(handles)) {
+      h.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault(); h.setPointerCapture(e.pointerId);
+        drag = h.dataset.col; h.classList.add("dragging"); document.body.classList.add("col-dragging");
+      });
+      h.addEventListener("pointermove", (e) => { if (drag) setFromX(drag, e.clientX); });
+      const end = () => {
+        if (!drag) return;
+        drag = null; h.classList.remove("dragging"); document.body.classList.remove("col-dragging"); done();
+      };
+      h.addEventListener("pointerup", end);
+      h.addEventListener("pointercancel", end);
+      h.addEventListener("lostpointercapture", end);
+      h.addEventListener("dblclick", () => { delete saved[h.dataset.col]; apply(); place(); done(); });
+      h.addEventListener("keydown", (e) => {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        e.preventDefault();
+        const step = (e.shiftKey ? 64 : 16) * (e.key === "ArrowLeft" ? -1 : 1);
+        setFromX(h.dataset.col, h.getBoundingClientRect().left + h.offsetWidth / 2 + step); done();
+      });
+    }
+    apply();
+    const ro = new ResizeObserver(place);
+    ro.observe(grid); [files, source, preview, chat].forEach((s) => s && ro.observe(s));
+  })();
+
   async function onPdfDblClick(e) {
     const pageDiv = e.target.closest(".pdfv-page"); if (!pageDiv) return;
     const p = ed.pdf.pages[Number(pageDiv.dataset.page) - 1];
