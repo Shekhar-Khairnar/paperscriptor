@@ -212,6 +212,12 @@ a.btn { display: inline-flex; align-items: center; gap: 6px; text-decoration: no
 a.btn:hover { background: var(--hover); }
 a.btn svg, button svg { width: 15px; height: 15px; flex: none; }
 /* Paper list on the home page */
+.papers-toggle { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: -6px -4px 6px; padding: 0 4px; width: calc(100% + 8px);
+  background: none; border: 0; border-radius: 10px; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.papers-count { color: var(--muted); font-weight: 400; font-size: .9rem; }
+.papers-toggle .chev { width: 18px; height: 18px; margin-left: auto; color: var(--muted); transition: transform .15s ease; }
+.papers-toggle[aria-expanded="false"] .chev { transform: rotate(-90deg); }
+@media (prefers-reduced-motion: reduce) { .papers-toggle .chev { transition: none; } }
 .papers { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 6px; min-width: 0; }
 .papers li { display: flex; align-items: stretch; gap: 4px; min-width: 0; background: var(--field); border-radius: 12px; }
 .papers .p-open { flex: 1; min-width: 0; justify-content: space-between; align-items: center; gap: 12px; border-radius: 12px;

@@ -218,4 +218,15 @@ try:
     raise AssertionError("expected LLMError")
 except llm.LLMError as e:
     assert "thinking" in str(e) and cut["n"] == 2, (e, cut)
+
+# Packages the text needs but the template doesn't load (ICLR has no booktabs or cleveref) are added, after hyperref
+ICLR = ("\\documentclass{article}\n\\usepackage{iclr2025_conference,times}\n\\usepackage{hyperref}\n\\begin{document}\n"
+        "See \\cref{tab:a}. \\begin{table}\\toprule a \\\\ \\midrule b \\\\ \\bottomrule\\end{table}\n"
+        "% \\multirow in a comment does not count\n\\end{document}\n")
+out, added = pipeline.add_missing_packages(ICLR)
+assert added == ["booktabs", "cleveref"], added
+assert out.index("\\usepackage{hyperref}") < out.index("\\usepackage[capitalize]{cleveref}") < out.index("\\begin{document}"), out
+assert pipeline.add_missing_packages(out) == (out, [])
+loaded = ICLR.replace("\\usepackage{hyperref}", "\\usepackage{hyperref,booktabs}\n\\usepackage[nameinlink]{cleveref}")
+assert pipeline.add_missing_packages(loaded) == (loaded, [])
 print("ALL PIPELINE TESTS PASSED")

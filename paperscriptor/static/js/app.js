@@ -559,8 +559,19 @@
     return `${(t.input || 0).toLocaleString()} input tokens, ${(t.output || 0).toLocaleString()} output tokens` +
       (t.reasoning ? `, of which ${t.reasoning.toLocaleString()} reasoning (billed as output)` : "");
   }
+  // The papers list is collapsed unless the user opened it last time
+  function showPapers(open) {
+    $("papersToggle").setAttribute("aria-expanded", String(open));
+    $("papers").hidden = $("papersSub").hidden = !open;
+  }
+  showPapers(store.get("papersOpen") === "1");
+  $("papersToggle").addEventListener("click", () => {
+    const open = $("papersToggle").getAttribute("aria-expanded") !== "true";
+    showPapers(open); store.set("papersOpen", open ? "1" : "0");
+  });
   async function loadPapers() {
     const d = await fetch("/api/projects").then(r => r.json()).catch(() => ({ projects: [] }));
+    $("papersCount").textContent = d.projects.length ? `(${d.projects.length})` : "";
     const ul = $("papers"); ul.innerHTML = "";
     if (!d.projects.length) {
       ul.innerHTML = `<li class="empty">No papers yet.</li>`;

@@ -78,6 +78,42 @@ def _brace_balance(code: str) -> int:
     return code.count("{") - code.count("}")
 
 
+# Standard packages the writers' commands need. The writing prompts ask for booktabs tables and \cref, but some
+# venue templates (ICLR) load neither, which leaves "Undefined control sequence" errors in the PDF.
+_NEEDED_PACKAGES = [  # (package, options, pattern of commands in the body that need it)
+    ("graphicx", "", r"\\includegraphics\b"),
+    ("booktabs", "", r"\\(?:top|mid|bottom|cmid)rule\b"),
+    ("multirow", "", r"\\multirow\b"),
+    ("amssymb", "", r"\\checkmark\b"),
+    ("amsfonts", "", r"\\mathbb\b"),
+    ("xcolor", "", r"\\(?:textcolor|colorbox)\b"),
+    ("url", "", r"\\url\b"),
+    ("subcaption", "", r"\\begin\{subfigure\}"),
+    ("xspace", "", r"\\xspace\b"),
+    ("cleveref", "capitalize", r"\\[cC]ref\b"),  # last, so it loads after hyperref
+]
+
+
+def add_missing_packages(tex: str) -> tuple[str, list[str]]:
+    """Load the standard packages whose commands the paper uses but the preamble doesn't load.
+    Returns (tex, added package names). Packages are inserted just before \\begin{document}."""
+    if "\\begin{document}" not in tex:
+        return tex, []
+    pre, body = tex.split("\\begin{document}", 1)
+    code = lambda part: "\n".join(_split_comment(line)[0] for line in part.split("\n"))
+    pre_code, body_code = code(pre), code(body)
+    loaded = set()
+    for m in re.finditer(r"\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{([^}]*)\}", pre_code):
+        loaded.update(p.strip() for p in m.group(1).split(","))
+    if "amssymb" in loaded:
+        loaded.add("amsfonts")
+    added = [(pkg, opt) for pkg, opt, rx in _NEEDED_PACKAGES if pkg not in loaded and re.search(rx, body_code)]
+    if not added:
+        return tex, []
+    lines = "\n".join(f"\\usepackage[{o}]{{{p}}}" if o else f"\\usepackage{{{p}}}" for p, o in added)
+    return pre.rstrip() + "\n% Packages that the text uses\n" + lines + "\n\n\\begin{document}" + body, [p for p, _ in added]
+
+
 def close_commented_braces(tex: str) -> str:
     """Models sometimes merge a closing brace into the comment line after it, writing
     '\\abstract{...text.%%% SUMMARY %%%' instead of '\\abstract{...text.}' + newline + '%%% SUMMARY %%%'.
@@ -1090,6 +1126,9 @@ INSTRUCTION:
     # ---------------- Step 6: Package ----------------
     job.step = "packaging"
     job.log("Step 6/6 · Packaging the LaTeX project")
+    current_tex, added = add_missing_packages(current_tex)
+    if added:
+        job.log(f"  Added the packages the text uses: {', '.join(added)}.")
     _write(os.path.join(paper_dir, "main.tex"), current_tex)
     bib_path = os.path.join(paper_dir, "references.bib")
     if os.path.exists(bib_path):

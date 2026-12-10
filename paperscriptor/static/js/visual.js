@@ -33,10 +33,16 @@
     return tex.replace(/(?<!\\)%.*$/gm, "")
       .replace(/\\(?:label|cite[a-zA-Z]*)\*?(?:\[[^\]]*\])*\{[^{}]*\}/g, "")
       .replace(/\\(?:[cC]ref|ref|autoref|eqref)\{([^{}]*)\}/g, "$1")
-      .replace(/\\([%&_#$])/g, "$1")
+      .replace(/\\([%&_#$])/g, "$1").replace(/\\,/g, " ").replace(/\\[;: ]/g, " ").replace(/\\[!@]/g, "")
       .replace(/---/g, "—").replace(/--/g, "–").replace(/``/g, "“").replace(/''/g, "”").replace(/~/g, " ")
       .replace(/\$([^$]*)\$/g, "$1")
       .replace(/\\[a-zA-Z]+\*?/g, "").replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
+  }
+
+  // only the symbol escapes, so commands and citations stay visible (live edits, review boxes)
+  function readable(tex) {
+    return tex.replace(/\\([%&_#$])/g, "$1").replace(/\\,/g, " ").replace(/\\[;: ]/g, " ").replace(/\\[!@]/g, "")
+      .replace(/---/g, "—").replace(/--/g, "–").replace(/~/g, " ");
   }
 
   // ---- KaTeX, loaded the first time Visual mode is used ----
@@ -68,7 +74,8 @@
   const HEADINGS = { section: "v-h1", subsection: "v-h2", subsubsection: "v-h3", paragraph: "v-h4", title: "v-title" };
   const INLINE = { textbf: "v-b", textit: "v-i", emph: "v-i", underline: "v-u", texttt: "v-tt", footnote: "v-fn" };
   const SYMBOLS = { "\\%": "%", "\\&": "&", "\\_": "_", "\\#": "#", "\\$": "$", "~": " ", "---": "—", "--": "–",
-                    "``": "“", "''": "”", "\\item": "•", "\\ldots": "…", "\\dots": "…" };
+                    "``": "“", "''": "”", "\\item": "•", "\\ldots": "…", "\\dots": "…",
+                    "\\,": " ", "\\;": " ", "\\:": " ", "\\ ": " " };
 
   window.PSVisual = function (cm, hooks) {
     let on = false, timer = 0, info = { labels: {}, bib: {} }, revealed = null;
@@ -155,10 +162,12 @@
         const rev = revealed && revealed.find();
         const revRange = rev ? [cm.indexFromPos(rev.from), cm.indexFromPos(rev.to)] : null;
         const overlaps = (a, b, [x, y]) => a < y && b > x;
-        const free = (a, b) => !taken.some(r => overlaps(a, b, r)) && !exclude.some(r => overlaps(a, b, r)) &&
-          !reviewRanges.some(r => overlaps(a, b, r)) && !(revRange && overlaps(a, b, revRange));
+        // inChange: a symbol may be drawn inside a live or reviewed change, which otherwise stays as LaTeX
+        const free = (a, b, inChange = false) => !taken.some(r => overlaps(a, b, r)) &&
+          (inChange || (!exclude.some(r => overlaps(a, b, r)) && !reviewRanges.some(r => overlaps(a, b, r)))) &&
+          !(revRange && overlaps(a, b, revRange));
         const replace = (a, b, node, opts = {}) => {
-          if (!free(a, b)) return false;
+          if (!free(a, b, !!opts.inChange)) return false;
           if (opts.reveal) {
             node.title = "Click to edit the LaTeX";
             node.addEventListener("mousedown", (e) => { e.preventDefault(); reveal(a, b); });
@@ -255,12 +264,13 @@
         }
 
         // simple symbols and list markers; other environment commands disappear
-        for (const m of text.matchAll(/\\[%&_#$]|~|---|--|``|''|\\item\b|\\l?dots\b|\\\\(?:\[[^\]]*\])?|\\(?:maketitle|noindent|centering|medskip|smallskip|bigskip|newpage|clearpage)\b|\\(begin|end)\{([a-zA-Z*]+)\}/g)) {
+        for (const m of text.matchAll(/\\[%&_#$,;: ]|\\[!@]|~|---|--|``|''|\\item\b|\\l?dots\b|\\\\(?:\[[^\]]*\])?|\\(?:maketitle|noindent|centering|medskip|smallskip|bigskip|newpage|clearpage)\b|\\(begin|end)\{([a-zA-Z*]+)\}/g)) {
           const a = m.index, b = a + m[0].length, tok = m[0];
           if (m[1]) {
             if (m[1] === "begin" && m[2] === "abstract") replace(a, b, noteEl("Abstract", "v-abstract-head"), { readOnly: true });
             else hide(a, b);
-          } else if (SYMBOLS[tok]) replace(a, b, el("span", "v-sym", SYMBOLS[tok]), { readOnly: tok.startsWith("\\") });
+          } else if (SYMBOLS[tok]) replace(a, b, el("span", "v-sym", SYMBOLS[tok]), { readOnly: tok.startsWith("\\"), inChange: true });
+          else if (tok === "\\!" || tok === "\\@") replace(a, b, el("span", "v-hidden"), { readOnly: true, inChange: true });
           else hide(a, b);
         }
       });
@@ -312,7 +322,7 @@
         const left = item.target.length - item.shown;
         if (left <= 0) { item.anim = 0; return; }
         item.shown += reducedMotion() ? left : Math.max(1, Math.ceil(left / 12));
-        item.node.textContent = item.target.slice(0, item.shown);
+        item.node.textContent = readable(item.target.slice(0, item.shown));
         item.anim = requestAnimationFrame(step);
       };
       if (!item.anim) item.anim = requestAnimationFrame(step);
@@ -398,7 +408,7 @@
           box.setAttribute("role", "group");
           box.setAttribute("aria-label", `Suggested change at line ${first + 1}`);
           const removed = c.removed ?? (c.old ? c.old.split("\n").length : 0);
-          if (removed && c.old) box.appendChild(el("div", "v-rev-old", c.old.length > 900 ? c.old.slice(0, 900) + "…" : c.old));
+          if (removed && c.old) box.appendChild(el("div", "v-rev-old", readable(c.old.length > 900 ? c.old.slice(0, 900) + "…" : c.old)));
           if (c.why) box.appendChild(el("div", "v-rev-why", c.why));
           if (c.numbers?.length) box.appendChild(el("div", "v-rev-warn", `Check: ${c.numbers.join(", ")} (not in your notes or results)`));
           const btns = el("div", "v-rev-btns");

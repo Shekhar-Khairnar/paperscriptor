@@ -276,9 +276,12 @@
         </div>
       </section>
       <section class="card" aria-labelledby="h-papers">
-        <h2 id="h-papers">Your papers</h2>
-        <p class="sub">Open a paper to see the PDF and ask for changes in a chat.</p>
-        <ul class="papers" id="papers"></ul>
+        <h2 id="h-papers"><button type="button" class="papers-toggle" id="papersToggle" aria-expanded="false" aria-controls="papers">
+          <span>Your papers</span><span class="papers-count" id="papersCount"></span>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+        </button></h2>
+        <p class="sub" id="papersSub" hidden>Open a paper to see the PDF and ask for changes in a chat.</p>
+        <ul class="papers" id="papers" hidden></ul>
         <button type="button" id="importBtn">Open a LaTeX project (.zip)</button>
         <input type="file" id="importFiles" multiple hidden accept=".zip,.tex,.bib,.cls,.sty,.bst,.png,.jpg,.jpeg,.pdf,.eps">
         <p class="hint">For example a project downloaded from Overleaf (Menu &gt; Download &gt; Source).</p>
