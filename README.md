@@ -10,6 +10,10 @@ Built on Google Research's [PaperOrchestra](https://github.com/google-research/p
 
 </div>
 
+https://github.com/user-attachments/assets/e772b7b1-b608-4e2d-9f3e-b306376f2d78
+
+<sub>Demo (2 minutes, made-up demo paper): from a study folder to a Nature-style paper, then chat edits in the editor.</sub>
+
 ![How PaperScriptor writes a paper: your materials go through six steps (outline, literature, sections, review, edit and fact check, package) to a LaTeX paper and PDF](docs/pipeline.png)
 
 ## Why PaperScriptor
