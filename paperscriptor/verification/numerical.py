@@ -1,0 +1,438 @@
+"""Checking the numbers of a scanned manuscript against the evidence store.
+
+A number becomes a claim when its unit names a measure (F1, recall, MAE...) or it counts something the evidence
+counts ("5-fold"). The claim's context (model, dataset, split, aggregation and any other dimension of the evidence)
+comes from the sentence, else the table cell's row and column header, else the caption. Observations are filtered
+by metric and context first; only then are values compared. More than one remaining observation means review, never a
+guess. Values are compared as Decimals at the precision the paper shows (ROUND_HALF_UP). The only calculations are
+fraction-to-percent conversion, differences in percentage points, relative change against a positive baseline, and
+comparisons ("outperforms") using the metric's direction, all between the two models the sentence names.
+
+Statuses: direct, derived, review, contradicted.
+"""
+
+import hashlib
+import re
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
+from ..evidence.mapping import INAPPLICABLE, UNKNOWN
+
+ALIASES_VERSION = 1
+FORMULA_VERSION = 1
+
+# phrase -> metric names it can mean (only those present in the evidence count)
+METRIC_ALIASES = [
+    (r"macro[- ]?(?:averaged? )?f[-_]?\$?_?\{?1\}?\$?(?:[- ]scores?)?", ("macro_f1", "macro-f1", "f1_macro")),
+    (r"micro[- ]?(?:averaged? )?f[-_]?\$?_?\{?1\}?\$?(?:[- ]scores?)?", ("micro_f1", "micro-f1", "f1_micro")),
+    (r"\bf[-_]?\$?_?\{?1\}?\$?(?:[- ]scores?)?(?![\w])|f-measure", ("f1", "f1_score")),
+    (r"\brecall\b|\bsensitivity\b|true positive rate|\btpr\b", ("recall", "sensitivity", "tpr")),
+    (r"\bprecision\b", ("precision",)),
+    (r"\baccuracy\b|\bacc\.", ("accuracy", "acc")),
+    (r"\bauroc\b|roc[- ]auc|\bauc\b", ("auc", "auroc", "roc_auc")),
+    (r"\bmae\b|mean absolute error", ("mae",)),
+    (r"\brmse\b|root mean squared? error", ("rmse",)),
+    (r"\bmse\b|(?<!root )mean squared? error", ("mse",)),
+    (r"\\rho\b|spearman(?:'s)?(?: rank)?(?: correlation)?|\bcorrelation\b", ("rho", "spearman", "pearson", "r")),
+    (r"\bbleu\b", ("bleu",)),
+    (r"\brouge[-_ ]?l\b", ("rouge_l", "rouge-l")),
+    (r"\bperplexity\b|\bppl\b", ("perplexity", "ppl")),
+    (r"\blatency\b", ("latency", "latency_ms")),
+    (r"\bthroughput\b", ("throughput",)),
+    (r"\bloss\b", ("loss",)),
+    (r"\bwer\b|word error rate", ("wer",)),
+    (r"\bexact match\b|\bem\b", ("em", "exact_match")),
+]
+LOWER_IS_BETTER = {"mae", "rmse", "mse", "loss", "perplexity", "ppl", "wer", "cer", "latency", "latency_ms"}
+COUNT_NOUNS = {"fold": "folds", "folds": "folds", "seed": "seeds", "seeds": "seeds", "run": "runs", "runs": "runs",
+               "repetition": "repetitions", "repetitions": "repetitions"}
+_COUNT_AFTER = re.compile(r"[- ]?(fold|folds|seeds?|runs?|repetitions?)\b", re.I)
+SPLIT_ALIASES = {"test": ("test", "testing", "held-out", "held out"), "validation": ("validation", "val", "dev",
+                 "development"), "train": ("train", "training")}
+AGGREGATION_WORDS = ("mean", "average", "averaged", "median", "pooled", "best", "maximum", "max")
+_BETTER = r"outperform(?:s|ed|ing)?|beats?|surpass(?:es|ed)?|exceeds?|exceeded|improves? (?:on|over|upon)|" \
+          r"is better than|better than|leads?|led|ahead of"
+_WORSE = r"underperform(?:s|ed)?|trails?|trailed|falls? behind|lags? behind|is worse than|worse than"
+_HIGHER = r"higher (?:[\w$\\{}-]+ ){0,3}than"
+_LOWER = r"lower (?:[\w$\\{}-]+ ){0,3}than"
+_COMPARE_RE = re.compile(rf"\b(?:(?P<better>{_BETTER})|(?P<worse>{_WORSE})|(?P<higher>{_HIGHER})|(?P<lower>{_LOWER}))\b",
+                         re.I)
+_DELTA_BEFORE = re.compile(r"(?:\bby|(?:improvement|gain|increase|reduction|decrease|drop|change|difference|"
+                           r"margin|lead|advantage)s?\s+(?:of\s+)?)\s*(?:about|approximately|roughly|nearly)?\s*\$?\s*$",
+                           re.I)
+_RELATIVE = re.compile(r"\brelative", re.I)
+_SIGNIFICANCE = re.compile(r"\bsignificant(?:ly)?\b|\bp\s*[<=≤]|\bp-value", re.I)
+
+
+def norm(s: str) -> str:
+    return re.sub(r"[\s_\-]+", " ", (s or "").strip().lower())
+
+
+def dec(s) -> Decimal | None:
+    try:
+        return None if s is None else Decimal(str(s))
+    except InvalidOperation:
+        return None
+
+
+def show(d: Decimal, places: int) -> Decimal:
+    return d.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+
+
+class Evidence:
+    """The active observations of a project, indexed for claim matching."""
+
+    def __init__(self, observations: list):
+        self.obs = [o for o in observations]
+        self.metrics = sorted({o["metric"] for o in self.obs})
+        self.dims: dict = {}
+        for o in self.obs:
+            for k, v in o["dims"].items():
+                if k != "metric" and v not in (UNKNOWN, INAPPLICABLE):
+                    self.dims.setdefault(k, set()).add(v)
+        self._dim_res = {}
+        for d, values in self.dims.items():
+            pats = []
+            for v in sorted(values, key=len, reverse=True):
+                words = SPLIT_ALIASES.get(v.lower(), (v,)) if d == "split" else (v,)
+                for w in words:
+                    pats.append((re.compile(r"(?<![\w-])" + re.escape(norm(w)).replace(r"\ ", r"[\s_\-]+") +
+                                            r"(?![\w-])", re.I), v))
+            if d == "aggregation":
+                for w in AGGREGATION_WORDS:
+                    if not any(norm(w) == norm(v) for v in values):
+                        pats.append((re.compile(rf"\b{w}\b", re.I), w))
+            self._dim_res[d] = pats
+        self._metric_res = []
+        have = {norm(m): m for m in self.metrics}
+        for pat, names in METRIC_ALIASES:
+            hits = tuple(have[norm(n)] for n in names if norm(n) in have)
+            # a measure the evidence lacks is still a claim: it needs review, never a silent pass
+            self._metric_res.append((re.compile(pat, re.I), hits or (names[0],)))
+        covered = {m for _, hits in self._metric_res for m in hits}
+        for m in self.metrics:  # any other metric of the evidence, by its own name
+            if m not in covered and len(m) > 1 and m not in COUNT_NOUNS.values():
+                self._metric_res.append((re.compile(r"(?<![\w-])" + re.escape(norm(m)).replace(r"\ ", r"[\s_\-]+")
+                                                    + r"(?![\w-])", re.I), (m,)))
+
+    def metric_mentions(self, text: str) -> list:
+        """[(start, end, (metric names))], longest first where they overlap."""
+        found = []
+        for rx, names in self._metric_res:
+            for m in rx.finditer(text):
+                found.append((m.start(), m.end(), names))
+        found.sort(key=lambda x: (x[0], -(x[1] - x[0])))
+        out, last = [], -1
+        for s, e, names in found:
+            if s >= last:
+                out.append((s, e, names))
+                last = e
+        return out
+
+    def dim_mentions(self, text: str) -> dict:
+        """{dimension: [(start, value)]} in order of appearance."""
+        out = {}
+        for d, pats in self._dim_res.items():
+            hits, used = [], []
+            for rx, v in pats:
+                for m in rx.finditer(text):
+                    if not any(a <= m.start() < b for a, b in used):
+                        hits.append((m.start(), v))
+                        used.append((m.start(), m.end()))
+            if hits:
+                out[d] = sorted(hits)
+        return out
+
+    def count_metric(self, noun: str) -> str | None:
+        target = COUNT_NOUNS.get(noun.lower())
+        for m in self.metrics:
+            if target and norm(m).replace(" ", "") in (target, target[:-1], "n" + target, "num" + target,
+                                                       "number of " + target):
+                return m
+        return None
+
+    def candidates(self, metric: str, context: dict) -> list:
+        out = []
+        for o in self.obs:
+            if o["metric"] != metric:
+                continue
+            if all(o["dims"].get(d) in allowed for d, allowed in context.items()):
+                out.append(o)
+        return out
+
+
+def _ordered_values(hits: list) -> list:
+    seen = []
+    for _, v in hits:
+        if v not in seen:
+            seen.append(v)
+    return seen
+
+
+def _context_for(ev: Evidence, unit, index: int, same_metric: list) -> tuple[dict, dict]:
+    """(context constraints {dim: set}, where each came from {dim: layer}) for the index-th of same_metric numbers."""
+    context, source = {}, {}
+    layers = [("sentence" if unit.kind == "sentence" else unit.kind, unit.text)] if unit.kind != "cell" else []
+    layers += list(unit.layers)
+    for name, text in layers:
+        mentions = ev.dim_mentions(text)
+        for d, hits in mentions.items():
+            if d in context:
+                continue
+            values = _ordered_values(hits)
+            if len(values) == 1:
+                context[d] = {values[0]}
+            elif name in ("sentence", "caption") and len(values) == len(same_metric) and index < len(values):
+                context[d] = {values[index]}   # "fusion ... 0.820, compared with 0.780 for the baseline"
+            else:
+                context[d] = set(values)
+            source[d] = name
+    return context, source
+
+
+def _evidence_ref(o: dict) -> dict:
+    ref = {"observation_id": o["id"], "snapshot_id": o["snapshot_id"], "source_id": o.get("source_id"),
+           "value": o["raw_value"], "decimal": o["decimal_value"], "unit": o["unit"], "dims": o["dims"]}
+    if o.get("pointer"):
+        ref["pointer"] = o["pointer"]
+    else:
+        ref.update(record=o["record"], column=o["column_name"], line_start=o["line_start"], line_end=o["line_end"])
+    return ref
+
+
+def _anchor(unit, start: int, end: int, files: dict) -> dict:
+    text = files[unit.path]
+    return {"path": unit.path, "start": start, "end": end, "line": text.count("\n", 0, start) + 1,
+            "text": text[start:end], "sentence": re.sub(r"\s+", " ", unit.raw).strip()[:400]}
+
+
+def _claim_id(unit, n_index: int, kind: str) -> str:
+    sentence = re.sub(r"\s+", " ", unit.raw).strip()
+    basis = f"{unit.path}|{sentence}|{kind}|{n_index}"
+    return "c_" + hashlib.sha256(basis.encode()).hexdigest()[:12]
+
+
+def context_hash(unit) -> str:
+    return hashlib.sha256(re.sub(r"\s+", " ", unit.raw).strip().encode()).hexdigest()[:16]
+
+
+def _compare_value(n, o) -> tuple[str, str, dict]:
+    """(status, reason, calculation) for a reported number against one observation."""
+    r = dec(n.value)
+    v = dec(o["decimal_value"])
+    calc = {"operation": "identity", "operands": [o["id"]], "formula_version": FORMULA_VERSION,
+            "rounding": f"ROUND_HALF_UP to {n.decimals} decimal(s)"}
+    unit = (o["unit"] or "").lower()
+    if n.percent and unit in ("fraction", "", "ratio", "proportion"):
+        v = v * 100
+        calc.update(operation="fraction_to_percent", expression=f"{o['decimal_value']} × 100 = {v.normalize():f}%")
+    elif n.percent and unit not in ("percent", "%", "pct"):
+        return "review", "unit_mismatch", calc
+    shown = show(v, n.decimals) if n.decimals < max(0, -v.as_tuple().exponent) else v
+    calc["result"] = f"{shown:f}"
+    if shown == r:
+        return "direct", "unique_context_match" if calc["operation"] == "identity" else "unit_conversion", calc
+    if n.approx:
+        return "review", "approximate_without_tolerance", calc
+    if shown == -r and r != 0:
+        return "contradicted", "sign_mismatch", calc
+    if unit == "count" or o["metric"] in COUNT_NOUNS.values():
+        return "contradicted", "count_mismatch", calc
+    return "contradicted", "value_mismatch", calc
+
+
+def _also_matches(ev: Evidence, n, metric: str, chosen: dict) -> list:
+    """Other observations the reported value equals: explains swapped metrics and wrong splits."""
+    out = []
+    r = dec(n.value)
+    for o in ev.obs:
+        if o is chosen or o["decimal_value"] is None:
+            continue
+        v = dec(o["decimal_value"])
+        if n.percent and (o["unit"] or "").lower() in ("fraction", ""):
+            v = v * 100
+        if (show(v, n.decimals) if n.decimals < max(0, -v.as_tuple().exponent) else v) == r:
+            diff = {k: o["dims"].get(k) for k in set(o["dims"]) | set(chosen["dims"])
+                    if o["dims"].get(k) != chosen["dims"].get(k)}
+            out.append({"observation_id": o["id"], "differs_in": diff})
+    return out[:5]
+
+
+def check_scan(scan, ev: Evidence) -> list:
+    """All claims of a scan with their status."""
+    claims = []
+    has_test = any(re.search(r"p.?val|p$", m) for m in ev.metrics)
+    for unit in scan.units:
+        mentions = ev.metric_mentions(unit.text)
+        layer_metrics = []
+        for _name, text in unit.layers:
+            mm = {names for _, _, names in ev.metric_mentions(text)}
+            if mm:
+                layer_metrics = list(mm)
+                break
+        values, deltas = [], []
+        for i, n in enumerate(unit.numbers):
+            local = n.start - unit.start
+            count = _COUNT_AFTER.match(unit.text[n.end - unit.start:]) if not n.percent else None
+            if count and ev.count_metric(count.group(1)):
+                values.append((i, n, (ev.count_metric(count.group(1)),)))
+                continue
+            before = unit.text[max(0, local - 40):local]
+            if n.pp or (n.percent and (_DELTA_BEFORE.search(before) or _RELATIVE.search(unit.text[local:local + 60]))):
+                deltas.append((i, n))
+                continue
+            names = None
+            prev = [m for m in mentions if m[1] <= local]
+            nxt = [m for m in mentions if m[0] >= n.end - unit.start]
+            if prev:
+                names = prev[-1][2]
+            elif nxt and len(unit.text[n.end - unit.start:nxt[0][0]].strip(" $~{}")) <= 8 \
+                    and not re.search(r"\d|[,;]|\b(?:and|or|vs|while|but|than|with)\b",
+                                      unit.text[n.end - unit.start:nxt[0][0]]):
+                names = nxt[0][2]  # "0.82 F1": the measure right after the number
+            elif len(layer_metrics) == 1:
+                names = layer_metrics[0]
+            if names:
+                values.append((i, n, names))
+        by_metric: dict = {}
+        for i, n, names in values:
+            by_metric.setdefault(names, []).append(n)
+        for i, n, names in values:
+            same = by_metric[names]
+            context, source = _context_for(ev, unit, same.index(n), same)
+            claim = {"claim_id": _claim_id(unit, i, "value"), "type": "value",
+                     "anchor": _anchor(unit, n.start, n.end, scan.files),
+                     "reported": {"value": n.value, "text": n.text, "percent": n.percent, "decimals": n.decimals,
+                                  "approximate": n.approx},
+                     "context": {d: sorted(v) if len(v) > 1 else next(iter(v)) for d, v in context.items()},
+                     "context_from": source, "context_hash": context_hash(unit), "evidence": [], "calculation": None}
+            if len(names) > 1:
+                claim["context"]["metric"] = list(names)
+                cands = [o for m in names for o in ev.candidates(m, context)]
+            else:
+                claim["context"]["metric"] = names[0]
+                cands = ev.candidates(names[0], context)
+            if unit.cited:
+                claim.update(status="review", reason="attributed_result")
+            elif not cands:
+                known = any(m in ev.metrics for m in names)
+                claim.update(status="review", reason="no_matching_observation" if known else "no_evidence_for_metric")
+            elif len(cands) > 1:
+                claim.update(status="review", reason="ambiguous_context")
+                claim["candidates"] = [_evidence_ref(o) for o in cands[:10]]
+            elif cands[0]["decimal_value"] is None:
+                claim.update(status="review", reason="unknown_value", evidence=[_evidence_ref(cands[0])])
+            else:
+                status, reason, calc = _compare_value(n, cands[0])
+                claim.update(status=status, reason=reason, evidence=[_evidence_ref(cands[0])], calculation=calc)
+                claim["implied"] = sorted(d for d in ev.dims if d not in context and d != "metric")
+                if status == "contradicted":
+                    claim["also_matches"] = _also_matches(ev, n, names[0], cands[0])
+            claims.append(claim)
+        claims += _comparisons(unit, ev, mentions, deltas, scan.files, has_test)
+    return claims
+
+
+def _comparisons(unit, ev: Evidence, mentions: list, deltas: list, files: dict, has_test: bool) -> list:
+    """Comparative statements ("fusion outperforms the baseline"), their margins and significance wording."""
+    out = []
+    m = _COMPARE_RE.search(unit.text)
+    models = ev.dim_mentions(unit.text).get("model", [])
+    metrics = {names for _, _, names in mentions}
+    pair = None
+    if m:
+        before = [v for p, v in models if p < m.start()]
+        after = [v for p, v in models if p >= m.end()]
+        if before and after and before[-1] != after[0]:
+            pair = (before[-1], after[0])
+    elif len(_ordered_values(models)) == 2 and deltas:
+        pair = tuple(_ordered_values(models))
+    if not m and not deltas:
+        return out
+    claim_base = {"context_hash": context_hash(unit), "evidence": [], "calculation": None}
+    if m:
+        kind = next(k for k in ("better", "worse", "higher", "lower") if m.group(k))
+        claim = dict(claim_base, claim_id=_claim_id(unit, 0, "comparison"), type="comparison",
+                     anchor=_anchor(unit, unit.start + m.start(), unit.start + m.end(), files),
+                     reported={"text": m.group(0), "direction": kind}, context={})
+        out.append(claim)
+    else:
+        claim = None
+    resolved = None
+    if pair and len(metrics) == 1 and len(next(iter(metrics))) == 1:
+        metric = next(iter(metrics))[0]
+        context, _ = _context_for(ev, unit, 0, [None])
+        context.pop("model", None)
+        a = ev.candidates(metric, dict(context, model={pair[0]}))
+        b = ev.candidates(metric, dict(context, model={pair[1]}))
+        if len(a) == 1 and len(b) == 1 and a[0]["decimal_value"] is not None and b[0]["decimal_value"] is not None:
+            resolved = (metric, a[0], b[0])
+        ctx = {d: sorted(v) if len(v) > 1 else next(iter(v)) for d, v in context.items()}
+        ctx.update(metric=metric, models=list(pair))
+    else:
+        ctx = {"models": list(pair) if pair else [], "metric": sorted({x for names in metrics for x in names})}
+    if claim is not None:
+        claim["context"] = ctx
+        if not resolved:
+            claim.update(status="review", reason="comparison_needs_context")
+        else:
+            metric, a, b = resolved
+            va, vb = dec(a["decimal_value"]), dec(b["decimal_value"])
+            lower_better = metric.lower() in LOWER_IS_BETTER
+            kind = claim["reported"]["direction"]
+            if kind in ("higher", "lower"):
+                holds = va > vb if kind == "higher" else va < vb
+            else:
+                better = va < vb if lower_better else va > vb
+                holds = better if kind == "better" else (va > vb if lower_better else va < vb)
+            claim["evidence"] = [_evidence_ref(a), _evidence_ref(b)]
+            claim["calculation"] = {"operation": "compare", "operands": [a["id"], b["id"]], "formula_version":
+                                    FORMULA_VERSION, "expression": f"{pair[0]} {a['decimal_value']} vs {pair[1]} "
+                                    f"{b['decimal_value']} ({'lower' if lower_better else 'higher'} is better)"}
+            claim.update(status="derived" if holds else "contradicted",
+                         reason="comparison_supported" if holds else "comparison_contradicted")
+        if _SIGNIFICANCE.search(unit.text) and not has_test:
+            claim.update(status="review" if claim["status"] != "contradicted" else "contradicted",
+                         reason="significance_without_test" if claim["status"] != "contradicted" else claim["reason"])
+    for i, n in deltas:
+        d = dict(claim_base, claim_id=_claim_id(unit, i, "delta"), type="difference",
+                 anchor=_anchor(unit, n.start, n.end, files), context=ctx,
+                 reported={"value": n.value, "text": n.text, "decimals": n.decimals,
+                           "kind": "percentage_points" if n.pp else "relative_percent"})
+        out.append(d)
+        if unit.cited:
+            d.update(status="review", reason="attributed_result")
+            continue
+        if not resolved:
+            d.update(status="review", reason="comparison_needs_context")
+            continue
+        metric, a, b = resolved
+        va, vb = dec(a["decimal_value"]), dec(b["decimal_value"])
+        d["evidence"] = [_evidence_ref(a), _evidence_ref(b)]
+        unit_a = (a["unit"] or "").lower()
+        if unit_a != (b["unit"] or "").lower():
+            d.update(status="review", reason="unit_mismatch")
+            continue
+        if n.pp:
+            scale = 100 if unit_a in ("fraction", "") else 1
+            if unit_a not in ("fraction", "", "percent", "%"):
+                d.update(status="review", reason="unit_mismatch")
+                continue
+            got = abs(va - vb) * scale
+            expr = f"|{a['decimal_value']} − {b['decimal_value']}|{' × 100' if scale == 100 else ''}"
+            op = "absolute_difference_pp"
+        else:
+            if vb <= 0:
+                d.update(status="review", reason="nonpositive_baseline")
+                continue
+            got = abs(va - vb) / vb * 100
+            expr = f"|{a['decimal_value']} − {b['decimal_value']}| / {b['decimal_value']} × 100"
+            op = "relative_change_percent"
+        shown = show(got, n.decimals)
+        d["calculation"] = {"operation": op, "operands": [a["id"], b["id"]], "order": list(pair),
+                            "formula_version": FORMULA_VERSION, "expression": f"{expr} = {got.normalize():f}",
+                            "rounding": f"ROUND_HALF_UP to {n.decimals} decimal(s)", "result": f"{shown:f}"}
+        ok = shown == abs(dec(n.value))
+        d.update(status="derived" if ok else ("review" if n.approx else "contradicted"),
+                 reason="calculation_matches" if ok else ("approximate_without_tolerance" if n.approx
+                                                          else "calculation_mismatch"))
+    return out

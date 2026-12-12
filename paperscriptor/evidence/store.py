@@ -324,6 +324,39 @@ class EvidenceStore:
                 con.close()
         return self._query("SELECT * FROM excerpts WHERE id = ?", (eid,))[0]
 
+    def save_claims(self, revision: str, claims: list) -> None:
+        """Replace this project's claims and links with those of a new check (one transaction)."""
+        with _lock(self.path):
+            con = self._con()
+            try:
+                con.execute("BEGIN IMMEDIATE")
+                con.execute("DELETE FROM links WHERE project_id = ?", (self.project_id,))
+                con.execute("DELETE FROM claims WHERE project_id = ?", (self.project_id,))
+                for c in claims:
+                    a = c["anchor"]
+                    con.execute("INSERT INTO claims (id, project_id, revision, path, span_start, span_end, context_hash,"
+                                " claim_type, reported_value, dims_json) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                (c["claim_id"], self.project_id, revision, a["path"], a["start"], a["end"],
+                                 c["context_hash"], c["type"], (c.get("reported") or {}).get("value"),
+                                 json.dumps(c.get("context") or {}, sort_keys=True)))
+                    con.execute("INSERT INTO links (project_id, claim_id, observation_ids, status, reason, "
+                                "calculation_json, precision_policy) VALUES (?,?,?,?,?,?,?)",
+                                (self.project_id, c["claim_id"],
+                                 json.dumps([e["observation_id"] for e in c.get("evidence") or []]), c["status"],
+                                 c["reason"], json.dumps(c.get("calculation")) if c.get("calculation") else None,
+                                 "ROUND_HALF_UP at displayed precision"))
+                con.execute("COMMIT")
+            except Exception:
+                con.execute("ROLLBACK")
+                raise
+            finally:
+                con.close()
+
+    def claims(self) -> list[dict]:
+        return self._query("SELECT c.*, l.status, l.reason, l.observation_ids FROM claims c JOIN links l ON "
+                           "l.claim_id = c.id AND l.project_id = c.project_id WHERE c.project_id = ? ORDER BY c.path, "
+                           "c.span_start", (self.project_id,))
+
     def excerpts(self) -> list[dict]:
         return self._query("SELECT * FROM excerpts WHERE project_id = ? ORDER BY created", (self.project_id,))
 

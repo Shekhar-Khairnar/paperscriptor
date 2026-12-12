@@ -22,6 +22,7 @@ Examples
   paperscriptor network                                                 # what is sent where
   paperscriptor evidence last import results.csv --mapping mapping.json  # keep a results file as evidence
   paperscriptor evidence last show results.csv                          # its values and where each one is
+  paperscriptor verify last                                             # check the paper's numbers against them
 
 PROJECT can be "last" (the most recently changed paper), a full id from `list`, or its start or end
 (e.g. the last 8 characters).
@@ -534,6 +535,25 @@ def cmd_evidence(args):
     return 0
 
 
+def cmd_verify(args):
+    """Check every measured number and comparison in the paper against the project's evidence. Exit code 0: no
+    blocking findings; 1: contradictions (with --strict also open reviews, incomplete coverage or no claims);
+    2: invalid input."""
+    from .verification import report as vreport
+    if args.verify_offline:
+        net.set_mode("offline", source="command line")
+    run = resolve(args.project)
+    rep = vreport.verify_project(run)
+    if args.format == "json":
+        print(json.dumps(rep, indent=1, ensure_ascii=False))
+    else:
+        print(vreport.render_text(rep))
+    problems = vreport.blocking(rep, strict=args.strict)
+    for p in problems:
+        print(f"Blocking: {p}", file=sys.stderr)
+    return 1 if problems else 0
+
+
 def cmd_serve(args):
     server.serve(port=args.port, open_browser=not args.no_browser)
     return 0
@@ -644,6 +664,17 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--name", help="import the file as this source, e.g. new results for results.csv")
     ev.add_argument("--json", action="store_true", help="print machine-readable JSON")
     ev.set_defaults(func=cmd_evidence)
+
+    vf = sub.add_parser("verify", help="check the paper's numbers and comparisons against your results",
+                        description="Exit codes: 0 no blocking findings; 1 contradictions (with --strict also claims "
+                                    "that need review, incomplete coverage or no claims found); 2 invalid input.")
+    vf.add_argument("project")
+    vf.add_argument("--format", choices=["text", "json"], default="text")
+    vf.add_argument("--strict", action="store_true",
+                    help="also fail on claims that need review, files or macros that couldn't be checked, or no claims")
+    vf.add_argument("--offline", dest="verify_offline", action="store_true",
+                    help="same as the global --offline (the check never uses the network)")
+    vf.set_defaults(func=cmd_verify)
 
     sub.add_parser("setup-latex", help="download the LaTeX engine used for PDFs (one time)").set_defaults(func=cmd_setup_latex)
 

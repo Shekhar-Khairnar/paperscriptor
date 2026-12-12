@@ -1,0 +1,246 @@
+"""M2 verification: claims in a LaTeX manuscript checked against the evidence by context (model, dataset, split,
+metric), never by matching digits alone. Uses tests/fixtures/evidence_demo. Offline.
+Run: python tests/test_verification.py"""
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import uuid
+from contextlib import redirect_stderr, redirect_stdout
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from paperscriptor import cli, config, evidence, workspace  # noqa: E402
+from paperscriptor.verification import report as vreport  # noqa: E402
+from paperscriptor.verification.extract import blank_latex, scan_project  # noqa: E402
+
+config.RUNS_DIR = tempfile.mkdtemp()
+FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "evidence_demo")
+EXPECTED = json.load(open(os.path.join(FIX, "expected.json"), encoding="utf-8"))
+MAPPING = json.load(open(os.path.join(FIX, "mapping.json"), encoding="utf-8"))
+_n = [0]
+
+
+def project(edits=None, files=None, results="results.csv", extra_csv=None):
+    """A project folder with the fixture paper (optionally edited) and its results imported as evidence."""
+    _n[0] += 1
+    pid = f"20990101-{_n[0]:06d}-{uuid.uuid4().hex[:8]}"
+    run = os.path.join(config.RUNS_DIR, pid)
+    shutil.copytree(os.path.join(FIX, "paper"), os.path.join(run, "paper"))
+    for path, pairs in (edits or {}).items():
+        full = os.path.join(run, "paper", *path.split("/"))
+        text = open(full, encoding="utf-8").read()
+        for old, new in pairs:
+            assert text.count(old) == 1, (path, old)
+            text = text.replace(old, new)
+        open(full, "w", encoding="utf-8", newline="").write(text)
+    for path, text in (files or {}).items():
+        full = os.path.join(run, "paper", *path.split("/"))
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        open(full, "w", encoding="utf-8", newline="").write(text)
+    os.makedirs(os.path.join(run, "workspace"), exist_ok=True)
+    workspace.load_state(run, "main.tex")
+    if results:
+        data = open(os.path.join(FIX, results), "rb").read() if results.endswith(".csv") else results
+        if extra_csv:
+            data += extra_csv
+        evidence.open_store(run).import_table("results.csv", data, MAPPING, confirm=True)
+    return run
+
+
+def claims(rep, status=None, path=None):
+    return [c for c in rep["claims"] if (status is None or c["status"] == status)
+            and (path is None or c["anchor"]["path"] == path)]
+
+
+def by_text(rep, text, kind=None):
+    out = [c for c in rep["claims"] if c["anchor"]["text"] == text and (kind is None or c["type"] == kind)]
+    return out
+
+
+# ---------------------------------------------------------------- 1. the correct control manuscript
+run = project()
+rep = vreport.verify_project(run)
+assert rep["summary"]["contradicted"] == 0, vreport.render_text(rep)
+assert rep["summary"]["direct"] == 12 and rep["summary"]["derived"] == 1, rep["summary"]
+assert rep["coverage"]["files"] == ["main.tex", "sections/results.tex"] and rep["coverage"]["complete"]
+f1 = [c for c in claims(rep, "direct") if c["reported"]["value"] == "0.820"]
+assert {(c["anchor"]["path"], c["anchor"]["line"]) for c in f1} == {
+    ("main.tex", 8), ("sections/results.tex", 4), ("sections/results.tex", 12), ("sections/results.tex", 19)}, f1
+ev0 = f1[0]["evidence"][0]
+assert ev0["record"] == 2 and ev0["column"] == "value" and ev0["value"] == "0.820" and ev0["line_start"] == 3
+assert f1[0]["context"] == {"dataset": "toy", "model": "fusion", "split": "test", "metric": "f1"}
+# "F1 was 0.82." names no model or split: review, both candidates and the validation row listed, never a pass
+amb = by_text(rep, "0.82")
+assert len(amb) == 1 and amb[0]["status"] == "review" and amb[0]["reason"] == "ambiguous_context"
+assert {c["decimal"] for c in amb[0]["candidates"]} == {"0.820", "0.780", "0.870"}
+# validation F1 is checked against the validation row
+val = by_text(rep, "0.870")[0]
+assert val["status"] == "direct" and val["context"]["split"] == "validation"
+# same digits in a version number, a label and a citation key are not claims
+assert not [c for c in rep["claims"] if c["anchor"]["path"] == "main.tex" and c["anchor"]["line"] == 13]
+assert all(c["anchor"]["text"] == open(os.path.join(run, "paper", c["anchor"]["path"]), encoding="utf-8").read()
+           [c["anchor"]["start"]:c["anchor"]["end"]] for c in rep["claims"])
+comp = [c for c in rep["claims"] if c["type"] == "comparison"]
+assert len(comp) == 1 and comp[0]["status"] == "derived" and comp[0]["anchor"]["text"] == "outperforms"
+assert vreport.blocking(rep) == [] and any("need review" in p for p in vreport.blocking(rep, strict=True))
+# the report and claims are saved beside the evidence, never in the paper
+assert os.path.exists(os.path.join(run, "evidence", "reports", "latest.json"))
+assert not any("report" in f for f in os.listdir(os.path.join(run, "paper")))
+saved = evidence.open_store(run).claims()
+assert len(saved) == len(rep["claims"]) and {s["status"] for s in saved} == {"direct", "derived", "review"}
+
+# ---------------------------------------------------------------- 2. the corrupted copies
+for name, case in EXPECTED["corruptions"].items():
+    run_c = project({case["replaces"]: case["edits"]})
+    r = vreport.verify_project(run_c)
+    bad = claims(r, "contradicted")
+    got = sorted(f"{c['context']['metric']} {c['reported']['value']}" for c in bad)
+    assert got == sorted(case["claims"]), (name, got, vreport.render_text(r))
+    reasons = {c["reason"] for c in bad}
+    want = {"swapped_metric": {"value_mismatch"}, "sign": {"sign_mismatch"}, "count": {"count_mismatch"},
+            "wrong_split": {"value_mismatch"}, "invented": {"value_mismatch"}}.get(case["kind"])
+    assert want is None or reasons == want, (name, reasons)
+    assert vreport.blocking(r), name
+    if case["kind"] == "swapped_metric":
+        hint = {json.dumps(m["differs_in"], sort_keys=True) for c in bad for m in c["also_matches"]}
+        assert '{"metric": "recall"}' in hint and '{"metric": "f1"}' in hint, hint
+    if case["kind"] == "wrong_split":
+        assert bad[0]["also_matches"][0]["differs_in"] == {"split": "validation"}, bad[0]
+        assert bad[0]["context"]["split"] == "test"
+
+# ---------------------------------------------------------------- 3. units, differences and comparisons
+R = "sections/results.tex"
+run = project({R: [("Fusion has a test recall of 0.910.",
+                    "Fusion has a test F1 of 82.0\\% on the toy test split. "
+                    "Fusion outperforms the baseline in test F1 by 4 percentage points. "
+                    "Fusion outperforms the baseline in test F1, an improvement of 4\\%. "
+                    "Fusion outperforms the baseline in test F1, a relative improvement of 5.13\\%. "
+                    "Fusion reaches a test F1 of about 0.83. "
+                    "The baseline outperforms fusion in test F1. "
+                    "Fusion significantly outperforms the baseline in test F1.")]})
+rep = vreport.verify_project(run)
+pct = by_text(rep, "82.0\\%")[0]
+assert pct["status"] == "direct" and pct["reason"] == "unit_conversion", pct
+assert pct["calculation"]["expression"].startswith("0.820 × 100"), pct["calculation"]
+pp = [c for c in rep["claims"] if c["type"] == "difference" and c["reported"]["kind"] == "percentage_points"][0]
+assert pp["status"] == "derived" and pp["calculation"]["result"] == "4", pp
+rel = [c for c in rep["claims"] if c["type"] == "difference" and c["reported"]["kind"] == "relative_percent"]
+assert sorted((c["reported"]["value"], c["status"]) for c in rel) == [("4", "contradicted"), ("5.13", "derived")], rel
+assert "0.040" in rel[0]["calculation"]["expression"] or "0.820" in rel[0]["calculation"]["expression"]
+approx = by_text(rep, "0.83")[0]
+assert approx["status"] == "review" and approx["reason"] == "approximate_without_tolerance", approx
+comps = {c["anchor"]["sentence"].split(" in ")[0]: c for c in rep["claims"] if c["type"] == "comparison"}
+assert comps["The baseline outperforms fusion"]["status"] == "contradicted"
+assert comps["Fusion significantly outperforms the baseline"]["reason"] == "significance_without_test"
+
+# lower is better for MAE; a duplicate identity is ambiguous and lists both rows
+extra = b"demo,toy,test,pooled,baseline,mae,3.100,points\ndemo,toy,test,pooled,fusion,recall,0.900,fraction\n"
+run = project({R: [("The test MAE of fusion is 2.733 points.",
+                    "The test MAE of fusion is 2.733 points. Fusion outperforms the baseline in test MAE. "
+                    "The baseline has a lower test MAE than fusion.")]}, extra_csv=extra)
+rep = vreport.verify_project(run)
+comps = sorted((c["anchor"]["text"], c["status"]) for c in rep["claims"] if c["type"] == "comparison")
+assert ("lower test MAE than", "contradicted") in comps and ("outperforms", "derived") in comps, comps
+dup = by_text(rep, "0.910")[0]
+assert dup["status"] == "review" and dup["reason"] == "ambiguous_context" and len(dup["candidates"]) == 2
+
+# ---------------------------------------------------------------- 4. after the refresh: every stale mention is found
+run = project(results="results_refreshed.csv")
+rep = vreport.verify_project(run)
+bad = claims(rep, "contradicted")
+values = sorted((c["anchor"]["path"], c["anchor"]["line"]) for c in bad if c["type"] == "value")
+assert values == [("main.tex", 8), (R, 4), (R, 12), (R, 19)], values
+assert [c["anchor"]["text"] for c in bad if c["type"] == "comparison"] == ["outperforms"]   # no digits, still flagged
+assert by_text(rep, "0.870")[0]["status"] == "direct"                                     # validation untouched
+assert all(c["status"] == "direct" for c in by_text(rep, "0.780"))
+
+# ---------------------------------------------------------------- 5. what is never a clean pass
+# no evidence at all: measured numbers need review; nothing is written for the old project
+run = project(results=None)
+rep = vreport.verify_project(run)
+assert rep["summary"]["direct"] == 0 and rep["summary"]["review"] >= 10 and "No evidence" in rep["message"]
+assert not os.path.exists(os.path.join(run, "evidence"))
+# zero claims
+run = project(files={"main.tex": "\\documentclass{article}\\begin{document}Nothing measured here.\\end{document}\n"})
+rep = vreport.verify_project(run)
+assert rep["message"] == "No claims checked." and "no claims checked" in vreport.blocking(rep, strict=True)
+# a number hidden in a macro, a missing \input and a cancelled check are incomplete coverage
+run = project({"main.tex": [("\\begin{document}", "\\newcommand{\\fusionFone}{0.910}\n\\begin{document}"),
+                            ("\\input{sections/results}", "\\input{sections/results}\n\\input{sections/missing}\n"
+                             "Fusion reaches \\fusionFone{} test F1.")]})
+rep = vreport.verify_project(run)
+cov = rep["coverage"]
+assert not cov["complete"] and cov["missing_inputs"] == ["sections/missing.tex"] and cov["hidden_numbers"] == ["\\fusionFone"]
+assert any("coverage is incomplete" in p for p in vreport.blocking(rep, strict=True))
+rep = vreport.verify_project(project(), cancelled=lambda: True, save=False)
+assert not rep["coverage"]["complete"] and not rep["claims"]
+# a result reported with a citation may be someone else's: review
+run = project({R: [("Fusion has a test recall of 0.910.", "Fusion has a test recall of 0.910 \\cite{toy2024data}.")]})
+cited = by_text(vreport.verify_project(run), "0.910")[0]
+assert cited["status"] == "review" and cited["reason"] == "attributed_result"
+
+# ---------------------------------------------------------------- 6. offsets: CRLF, non-ASCII, signs and ranges
+text = ("\\documentclass{article}\r\n\\begin{document}\r\n% F1 of 0.999 in a comment\r\n"
+        "Für 🙂 fusion, the test F1 is 0.820 and recall is 0.910.\r\nRange 0.1-0.3 and $\\rho = −0.420$ on test.\r\n"
+        "\\end{document}\r\n")
+run = project(files={"main.tex": text})
+rep = vreport.verify_project(run)
+content = open(os.path.join(run, "paper", "main.tex"), encoding="utf-8").read()
+for c in rep["claims"]:
+    assert content[c["anchor"]["start"]:c["anchor"]["end"]] == c["anchor"]["text"], c["anchor"]
+assert not by_text(rep, "0.999")
+assert by_text(rep, "0.820")[0]["anchor"]["line"] == 4 and by_text(rep, "0.820")[0]["status"] == "direct"
+assert by_text(rep, "−0.420")[0]["reported"]["value"] == "-0.420" and by_text(rep, "−0.420")[0]["status"] == "direct"
+scan = scan_project(os.path.join(run, "paper"), "main.tex")
+rng = [n for u in scan.units for n in u.numbers if n.text in ("0.1", "0.3")]
+assert [n.value for n in rng] == ["0.1", "0.3"], rng                  # a range separator is not a minus sign
+assert not by_text(rep, "0.1") and not by_text(rep, "0.3")            # no measure named before them: not claims
+run2 = project(files={"main.tex": "\\documentclass{article}\\begin{document}Fusion reaches 0.910 recall on the test "
+                                  "split.\\end{document}\n"})
+after = by_text(vreport.verify_project(run2), "0.910")
+assert after and after[0]["context"]["metric"] == "recall" and after[0]["status"] == "direct", after
+src = "See \\ref{tab:1} and \\cite[p.~3]{key2020} at 0.5\\textwidth; \\label{x9} 0.7"
+blank, _ = blank_latex(src)
+assert not any(ch.isdigit() for ch in blank.replace("0.7", "")) and "0.7" in blank and len(blank) == len(src)
+
+# ---------------------------------------------------------------- 7. freshness
+run = project()
+vreport.verify_project(run)
+assert vreport.latest_report(run)["freshness"] == "current"
+path = os.path.join(run, "paper", "sections", "results.tex")
+open(path, "a", encoding="utf-8").write("\n% a new comment\n")
+assert vreport.latest_report(run)["freshness"] == "stale"
+vreport.verify_project(run)
+evidence.open_store(run).import_table("results.csv", open(os.path.join(FIX, "results_refreshed.csv"), "rb").read(),
+                                      MAPPING)
+stale = vreport.latest_report(run)
+assert stale["freshness"] == "stale" and all(c["freshness"] == "stale" for c in stale["claims"])
+assert vreport.latest_report(project(results=None)) is None
+
+
+# ---------------------------------------------------------------- 8. CLI: stdout report, stderr diagnostics, exit codes
+def run_cli(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = cli.main(list(argv))
+    return code, out.getvalue(), err.getvalue()
+
+
+good = os.path.basename(project())
+code, out, err = run_cli("verify", good, "--offline")
+assert code == 0 and "12 direct, 1 derived, 1 review" in out and not err, (code, out, err)
+code, out, err = run_cli("verify", good, "--strict")
+assert code == 1 and "need review" in err, (code, err)
+bad = os.path.basename(project({R: EXPECTED["corruptions"]["swapped_f1_recall"]["edits"]}))
+code, out, err = run_cli("verify", bad, "--format", "json")
+data = json.loads(out)
+assert code == 1 and data["summary"]["contradicted"] == 2 and "contradict" in err
+assert data["schema_version"] == 1 and data["claims"][0]["anchor"]["path"]
+code, out, err = run_cli("verify", bad)
+assert "[CONTRADICTED]" in out and "the value written matches a result with metric=recall" in out, out
+code, out, err = run_cli("verify", "nope-no-such-project")
+assert code == 2 and "No paper matches" in err
+
+print("ALL VERIFICATION TESTS PASSED")
