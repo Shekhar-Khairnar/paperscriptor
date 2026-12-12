@@ -22,6 +22,8 @@ Examples
   paperscriptor network                                                 # what is sent where
   paperscriptor evidence last import results.csv --mapping mapping.json  # keep a results file as evidence
   paperscriptor evidence last show results.csv                          # its values and where each one is
+  paperscriptor evidence last refresh rerun.csv --name results.csv      # new results: what they change in the paper
+  paperscriptor evidence last apply r_1a2b3c4d5e --accept i1,i2         # write those replacements (undo RID: back)
   paperscriptor verify last                                             # check the paper's numbers against them
 
 PROJECT can be "last" (the most recently changed paper), a full id from `list`, or its start or end
@@ -46,6 +48,7 @@ import time
 import json
 
 from . import config, evidence, ingest, latex, llm, net, pipeline, server, workspace
+from .verification import refresh as vrefresh
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -437,6 +440,37 @@ def _dims(o: dict) -> str:
     return ", ".join(f"{k}={v}" for k, v in sorted(o["dims"].items()) if k != "metric")
 
 
+def _print_refresh(p: dict) -> None:
+    if p["status"] == "unchanged":
+        print(f"The new file gives the same results as {p['source']}. Nothing to refresh.")
+        return
+    d = p["diff"]
+    print(f"New results for {p['source']}: " + ", ".join(f"{d[k]} {k.replace('_', ' ')}" for k in
+                                                         ("changed", "unit_changed", "added", "removed", "duplicate",
+                                                          "unchanged") if d.get(k)) + ".")
+    for e in d["entries"]:
+        print(f"    {e['kind'].replace('_', ' ')}: {e['dims'].get('metric')} ({_dims({'dims': e['dims']})}): "
+              f"{', '.join(e['old']) or '-'} -> "
+              f"{', '.join(e['new']) or '-'}")
+    for e in p["errors"][:10]:
+        print(f"  problem in the new file: {e['message']}" + (f" (line {e['line']})" if e.get("line") else ""))
+    patches = [i for i in p["items"] if i["patch"]]
+    other = [i for i in p["items"] if not i["patch"]]
+    print(f"Replacements ({len(patches)}):")
+    for i in patches:
+        print(f"  {i['id']}  {i['anchor']['path']}:{i['anchor']['line']}  {i['patch']['old']} -> {i['patch']['new']}")
+    if other:
+        print(f"Rewrite or check these yourself ({len(other)}):")
+        for i in other:
+            print(f"  {i['id']}  {i['anchor']['path']}:{i['anchor']['line']}  {i['why']}")
+    for x in p["possible"]:
+        print(f"  check  {x['anchor']['path']}:{x['anchor']['line']}  {x['why']}")
+    for f in p["figures"]:
+        print(f"  figure {f['path']}:{f['line']}  {', '.join(f['images'])}: {f['why']}")
+    print(f"Nothing has changed yet. Apply with: paperscriptor evidence PROJECT apply {p['id']} "
+          "[--accept i1,i2] (or cancel it).")
+
+
 def cmd_evidence(args):
     """Results files kept as evidence: list, preview, import, show values, diff snapshots, rebuild."""
     run = resolve(args.project)
@@ -525,6 +559,39 @@ def cmd_evidence(args):
                 if k != "unchanged":
                     for d in v:
                         print(f"    {d['key']}")
+    elif args.action == "refresh":
+        if not rest:
+            raise CliError("Name the new results file: paperscriptor evidence PROJECT refresh rerun.csv "
+                           "[--name results.csv]")
+        with open(rest[0], "rb") as f:
+            data = f.read()
+        mapping = None
+        if args.mapping:
+            with open(args.mapping, encoding="utf-8") as f:
+                mapping = json.load(f)
+        out = vrefresh._public(vrefresh.stage(run, args.name or os.path.basename(rest[0]), data, mapping,
+                                              origin="cli-file"))
+        if not args.json:
+            _print_refresh(out)
+    elif args.action in ("apply", "cancel", "undo"):
+        if not rest:
+            raise CliError(f"Give the refresh id: paperscriptor evidence PROJECT {args.action} r_...")
+        if args.action == "apply":
+            accept = [x.strip() for x in args.accept.split(",") if x.strip()] if args.accept else None
+            out = vrefresh.apply(run, rest[0], accept)
+            if not args.json:
+                n = len(out["refresh"]["applied"])
+                print(f"Updated {n} number{'' if n == 1 else 's'} and switched to the new results (version "
+                      f"{out['version']}). {out['report']['message']}")
+                print(f"Undo both with: paperscriptor evidence PROJECT undo {rest[0]}")
+        elif args.action == "cancel":
+            out = vrefresh.cancel(run, rest[0])
+            if not args.json:
+                print("Cancelled. The paper and the active results are unchanged.")
+        else:
+            out = vrefresh.undo(run, rest[0])
+            if not args.json:
+                print(f"Text and results are back as they were before the refresh (version {out['version']}).")
     elif args.action == "rebuild":
         n = evidence.open_store(run).rebuild()
         out = {"observations": n}
@@ -655,13 +722,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     ev = sub.add_parser("evidence", help="keep results files (CSV, TSV, JSON) as evidence and look at their values",
                         description="Actions: list (default); preview FILE; import FILE; show [SOURCE]; "
-                                    "diff OLD NEW (snapshot ids); rebuild")
+                                    "diff OLD NEW (snapshot ids); rebuild; refresh FILE (new results for a file "
+                                    "already kept: lists what they change in the paper, changes nothing); apply RID "
+                                    "(write the replacements and use the new results, as one version); cancel RID; "
+                                    "undo RID (text and results back together)")
     ev.add_argument("project")
-    ev.add_argument("action", nargs="?", choices=["list", "preview", "import", "show", "diff", "rebuild"])
+    ev.add_argument("action", nargs="?", choices=["list", "preview", "import", "show", "diff", "rebuild", "refresh",
+                                                  "apply", "cancel", "undo"])
     ev.add_argument("args", nargs="*")
     ev.add_argument("--mapping", metavar="FILE", help="column mapping JSON (see tests/fixtures/evidence_demo/mapping.json)")
     ev.add_argument("--confirm", action="store_true", help="mark the mapping as checked by you")
-    ev.add_argument("--name", help="import the file as this source, e.g. new results for results.csv")
+    ev.add_argument("--name", help="import or refresh the file as this source, e.g. new results for results.csv")
+    ev.add_argument("--accept", metavar="IDS", help="apply: only these replacements, e.g. i1,i3 (default: all)")
     ev.add_argument("--json", action="store_true", help="print machine-readable JSON")
     ev.set_defaults(func=cmd_evidence)
 
@@ -709,7 +781,8 @@ def main(argv=None) -> int:
         return 2
     try:
         return args.func(args) or 0
-    except (CliError, workspace.WorkspaceError, ingest.InputError, evidence.EvidenceError, FileNotFoundError) as e:
+    except (CliError, workspace.WorkspaceError, ingest.InputError, evidence.EvidenceError, vrefresh.RefreshError,
+            FileNotFoundError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 2
 

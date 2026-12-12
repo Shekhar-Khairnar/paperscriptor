@@ -2,15 +2,17 @@
 where they are safe, and nothing changes until the author applies; text and results change together, as one
 version, and undo restores both. Uses tests/fixtures/evidence_demo. Offline.
 Run: python tests/test_refresh.py"""
+import io
 import json
 import os
 import shutil
 import sys
 import tempfile
 import uuid
+from contextlib import redirect_stderr, redirect_stdout
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from paperscriptor import config, evidence, server, workspace  # noqa: E402
+from paperscriptor import cli, config, evidence, server, workspace  # noqa: E402
 from paperscriptor.verification import refresh  # noqa: E402
 from paperscriptor.verification import report as vreport  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -235,5 +237,41 @@ assert "0.820, compared" in read(run, "main.tex")
 d2 = c.post(base, files={"file": ("results.csv", NEW)}).json()
 assert c.post(f"{base}/{d2['id']}/cancel").json()["status"] == "cancelled"
 assert c.post(f"/api/projects/{pid}/evidence/refresh/{d2['id']}/apply", json={}).status_code == 409
+
+# ---------------------------------------------------------------- 9. the CLI
+
+
+def run_cli(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = cli.main(list(argv))
+    return code, out.getvalue() + err.getvalue()
+
+
+pid, run = project()
+rerun = os.path.join(config.RUNS_DIR, "rerun.csv")
+open(rerun, "wb").write(NEW)
+code, out = run_cli("evidence", pid, "refresh", rerun, "--name", "results.csv")
+assert code == 0 and "1 changed, 6 unchanged" in out and "fusion" in out and "0.820 -> 0.760" in out, out
+assert out.count("0.820 -> 0.760") == 5 and "Rewrite or check these yourself (1)" in out and "Nothing has changed" in out
+rid = out.split("apply ")[-1].split()[0]
+assert rid.startswith("r_") and "0.820, compared" in read(run, "main.tex")
+code, out = run_cli("evidence", pid, "refresh", rerun, "--name", "results.csv", "--json")
+assert code == 0 and json.loads(out)["status"] == "open"
+code, out = run_cli("evidence", pid, "apply", rid, "--accept", "i1")
+assert code == 0 and "Updated 1 number" in out and f"undo {rid}" in out, out
+assert "0.760, compared" in read(run, "main.tex")
+code, out = run_cli("evidence", pid, "apply", rid)
+assert code == 2 and "can't be applied again" in out, out
+code, out = run_cli("evidence", pid, "undo", rid)
+assert code == 0 and "back as they were" in out and "0.820, compared" in read(run, "main.tex"), out
+code, out = run_cli("evidence", pid, "refresh", os.path.join(FIX, "results.csv"))
+assert code == 0 and "same results" in out, out
+code, out = run_cli("evidence", pid, "refresh", rerun)               # rerun.csv isn't a kept source
+assert code == 2 and "isn't one of this project's results files" in out, out
+code, out = run_cli("evidence", pid, "apply")
+assert code == 2 and "refresh id" in out
+code, out = run_cli("evidence", pid, "cancel", "r_0000000000")
+assert code == 2 and "Unknown refresh" in out
 
 print("ALL REFRESH TESTS PASSED")

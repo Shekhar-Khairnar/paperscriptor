@@ -839,7 +839,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
 
   // ----- Evidence: every measured number checked against the project's results (verification/) -----
   const ev = { report: null, claims: [], filter: "problems", open: null, seq: 0, version: null, marks: [], timer: null,
-               hasEvidence: false, preview: null, job: null, sources: [] };
+               hasEvidence: false, preview: null, job: null, sources: [], refresh: null, refreshDone: null, refreshFor: "", refreshSeq: 0 };
   const EV_LABEL = { contradicted: "Contradicted", review: "Needs review", direct: "Verified", derived: "Verified" };
   const EV_ICON = { contradicted: "✕", review: "?", direct: "✓", derived: "✓" };
   const evFilters = [
@@ -853,7 +853,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   // a statement that disagrees with another part of the paper, not with the results file
   function evLabel(c) { return c.type === "consistency" && c.status === "contradicted" ? "Disagrees" : EV_LABEL[c.status]; }
   function evReset() {
-    ev.report = null; ev.claims = []; ev.open = null; ev.seq++; ev.version = null; ev.preview = null; ev.job = null; ev.sources = [];
+    ev.report = null; ev.claims = []; ev.open = null; ev.seq++; ev.version = null; ev.preview = null; ev.job = null; ev.sources = []; ev.refresh = null; ev.refreshDone = null;
     $("evStop").hidden = true;
     evClearMarks(); evBadge();
   }
@@ -934,6 +934,8 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (r) $("evExport").href = `/api/projects/${ed.id}/evidence/export?format=md`;
     if (!(ev.preview && $("evPreview").contains(document.activeElement))) renderEvPreview();  // keep the form being edited
     renderSources();
+    if (!(ev.refresh && $("evRefresh").contains(document.activeElement))) renderRefresh();
+    renderRefreshDone();
     if (!r) { $("evSummary").textContent = ""; $("evFilters").innerHTML = ""; return; }
     const s = r.summary, verified = s.direct + s.derived;
     const between = s.consistency || 0, statements = s.claims - between;
@@ -1145,7 +1147,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   function renderSources() {
     const box = $("evSources"); box.innerHTML = "";
     const list = ev.sources || [];
-    box.hidden = !list.length || !!ev.preview;
+    box.hidden = !list.length || !!ev.preview || !!ev.refresh;
     for (const s of list) {
       const row = document.createElement("div"); row.className = "ev-source";
       const name = document.createElement("span"); name.className = "ev-source-name"; name.textContent = s.display_name;
@@ -1155,7 +1157,12 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       const b = document.createElement("button"); b.type = "button"; b.className = "btn-sm"; b.textContent = "Columns";
       b.setAttribute("aria-label", `Columns of ${s.display_name}`);
       b.addEventListener("click", () => evOpenSource(s.display_name));
-      row.append(name, info, b); box.appendChild(row);
+      const rb = document.createElement("button"); rb.type = "button"; rb.className = "btn-sm"; rb.textContent = "Refresh";
+      rb.setAttribute("aria-label", `New results for ${s.display_name}`);
+      rb.title = "Choose the rerun's file: see what it changes in the paper before anything is changed";
+      rb.addEventListener("click", () => evRefreshPick(s.display_name));
+      const btns = document.createElement("span"); btns.className = "ev-source-btns"; btns.append(b, rb);
+      row.append(name, info, btns); box.appendChild(row);
     }
   }
   async function evOpenSource(name) {
@@ -1372,6 +1379,185 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     } catch (err) { p.error = err.message; renderEvMapStatus(); return; }
     ev.preview = null; renderEvidence(); await loadSources(); await evScan();
   }
+  // ----- refresh results: a rerun's file replaces a kept one after the author reviewed what it changes -----
+  // The server stages the file and lists every affected statement (verification/refresh.py). Only exact number
+  // replacements can be applied here; conclusions and reversed differences are for the author to rewrite.
+  function evRefreshPick(source) {
+    ev.refreshFor = source; $("evRefreshInput").value = ""; $("evRefreshInput").click();
+  }
+  async function evRefreshStage(file, source) {
+    if (ed.dirty && !(await saveFile(false))) return;
+    const seq = ++ev.refreshSeq;
+    $("evSummary").textContent = `Comparing ${file.name} with ${source}…`;
+    const fd = new FormData(); fd.append("file", file, file.name); fd.append("source", source);
+    const r = await fetch(`/api/projects/${ed.id}/evidence/refresh`, { method: "POST", body: fd });
+    const d = await r.json().catch(() => ({}));
+    if (seq !== ev.refreshSeq) {           // another file was chosen meanwhile: drop this one
+      if (r.ok && d.id) api(`/evidence/refresh/${d.id}/cancel`).catch(() => {});
+      return;
+    }
+    if (!r.ok) { $("evSummary").textContent = typeof d.detail === "string" ? d.detail : "Couldn't read that file."; return; }
+    ev.preview = null; ev.refreshDone = null;
+    ev.refresh = { prop: d, file, source, accept: new Set(d.items.filter(i => i.patch).map(i => i.id)), error: "", busy: false };
+    renderEvidence();
+    $("evRefresh").querySelector("h3, button")?.focus();
+  }
+  function evEl(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+  function evJump(a) {
+    const b = evEl("button", "ev-rf-where", `${a.path}, line ${a.line}`); b.type = "button";
+    b.title = "Show it in the source";
+    b.addEventListener("click", () => openFile(a.path, { line: a.line }));
+    return b;
+  }
+  // the sentence with the old number struck through and the new one after it (text only, never HTML)
+  function evSentence(a, patch) {
+    const p = evEl("p", "ev-rf-sentence"); const s = a.sentence || a.text;
+    const k = patch ? s.indexOf(patch.old) : -1;
+    if (k < 0) { p.textContent = s; return p; }
+    p.append(s.slice(0, k), evEl("del", "", patch.old), " ", evEl("ins", "", patch.new), s.slice(k + patch.old.length));
+    return p;
+  }
+  const EV_RF_KIND = { conclusion: "Conclusion no longer holds", reversed: "Difference now goes the other way", review: "Check this", patch: "Replacement" };
+  function renderRefresh() {
+    const box = $("evRefresh"); box.innerHTML = ""; box.hidden = !ev.refresh;
+    if (!ev.refresh) return;
+    const rf = ev.refresh, p = rf.prop;
+    const h = evEl("h3", "ev-map-title", `New results for ${p.source}`); h.tabIndex = -1; box.appendChild(h);
+    box.appendChild(evEl("p", "ev-note", `From ${rf.file.name}. Nothing changes until you apply.`));
+    const close = (label, solid) => { const b = evEl("button", "btn-sm" + (solid ? " btn-solid" : ""), label); b.type = "button"; return b; };
+    if (p.status === "unchanged") {
+      box.appendChild(evEl("p", "ev-map-count", "This file gives the same results. There is nothing to change."));
+      const b = close("Close", true); b.addEventListener("click", () => { ev.refresh = null; renderEvidence(); });
+      const row = evEl("div", "ev-actions-row"); row.appendChild(b); box.appendChild(row); return;
+    }
+    // what changed in the results, by identity (row order doesn't count)
+    const d = p.diff;
+    const counts = [["changed", "changed"], ["unit_changed", "changed unit"], ["added", "added"], ["removed", "removed"], ["duplicate", "duplicated"], ["unchanged", "unchanged"]]
+      .filter(([k]) => d[k]).map(([k, t]) => `${d[k]} ${t}`).join(", ");
+    box.appendChild(evEl("p", "ev-map-count", `Results: ${counts}.`));
+    const ul = evEl("ul", "ev-map-obs"); ul.setAttribute("aria-label", "Changed results");
+    const order = ["model", "dataset", "split", "metric"];
+    for (const e of d.entries.filter(e => e.kind !== "unchanged").slice(0, 8)) {
+      const ctx = order.filter(k => e.dims[k]).map(k => e.dims[k]).join(" · ");
+      ul.appendChild(evEl("li", "", `${ctx}: ${e.old.join(", ") || "none"} → ${e.new.join(", ") || "none"}${e.kind === "duplicate" ? " (several rows)" : ""}`));
+    }
+    if (ul.children.length) box.appendChild(ul);
+    for (const e of (p.errors || []).slice(0, 3)) box.appendChild(evEl("p", "ev-map-err", e.message + (e.line ? ` (line ${e.line})` : "")));
+    // exact replacements, by file
+    const patches = p.items.filter(i => i.patch), other = p.items.filter(i => !i.patch);
+    if (patches.length) {
+      const fs = evEl("fieldset", "ev-map-set ev-rf-set");
+      const lg = evEl("legend", "", `Number replacements (${patches.length})`); fs.appendChild(lg);
+      const tools = evEl("div", "ev-actions-row");
+      for (const [t, on] of [["Select all", true], ["Select none", false]]) {
+        const b = close(t); b.addEventListener("click", () => { rf.accept = new Set(on ? patches.map(i => i.id) : []); renderRefresh(); $("evRefresh").querySelector(`[data-rf-tool="${t}"]`)?.focus(); });
+        b.dataset.rfTool = t; tools.appendChild(b);
+      }
+      fs.appendChild(tools);
+      let file = "";
+      for (const it of patches) {
+        if (it.anchor.path !== file) { file = it.anchor.path; fs.appendChild(evEl("p", "ev-rf-file", file)); }
+        const row = evEl("div", "ev-rf-item");
+        const id = `evRf-${it.id}`;
+        const c = document.createElement("input"); c.type = "checkbox"; c.id = id; c.checked = rf.accept.has(it.id);
+        c.addEventListener("change", () => { c.checked ? rf.accept.add(it.id) : rf.accept.delete(it.id); renderRefreshFoot(); });
+        const lab = document.createElement("label"); lab.htmlFor = id; lab.className = "ev-rf-label";
+        lab.append(evEl("span", "ev-rf-change", `${it.patch.old} → ${it.patch.new}`));
+        if (it.related?.length) lab.append(evEl("span", "ev-rf-rel", " · same sentence as a statement to rewrite"));
+        const body = evEl("div", "ev-rf-body"); body.append(lab, evSentence(it.anchor, it.patch), evJump(it.anchor));
+        row.append(c, body); fs.appendChild(row);
+      }
+      box.appendChild(fs);
+    }
+    // what the author has to rewrite or look at
+    const checks = [...other.map(i => ({ kind: EV_RF_KIND[i.kind] || "Check this", anchor: i.anchor, why: i.why })),
+                    ...p.possible.map(x => ({ kind: "Not linked, may be the old value", anchor: x.anchor, why: x.why })),
+                    ...p.figures.map(f => ({ kind: "Figure may show old results", anchor: { path: f.path, line: f.line, sentence: f.images.join(", ") }, why: f.why }))];
+    if (checks.length) {
+      const sec = evEl("div", "ev-rf-set");
+      sec.appendChild(evEl("p", "ev-rf-head", `Rewrite or check yourself (${checks.length})`));
+      for (const x of checks) {
+        const row = evEl("div", "ev-rf-item ev-rf-check");
+        const body = evEl("div", "ev-rf-body");
+        body.append(evEl("span", "ev-rf-kind", x.kind), evSentence(x.anchor, null), evEl("p", "ev-note", x.why), evJump(x.anchor));
+        row.appendChild(body); sec.appendChild(row);
+      }
+      box.appendChild(sec);
+    }
+    if (!p.items.length && !checks.length) box.appendChild(evEl("p", "ev-note", "No statement in the paper uses the changed results."));
+    const st = evEl("div", "ev-map-status"); st.id = "evRfStatus"; st.setAttribute("role", "status"); box.appendChild(st);
+    const row = evEl("div", "ev-actions-row");
+    const ok = close("", true); ok.id = "evRfApply"; ok.addEventListener("click", evRefreshApply);
+    const no = close("Cancel"); no.addEventListener("click", evRefreshCancel);
+    row.append(ok, no); box.appendChild(row);
+    renderRefreshFoot();
+  }
+  function renderRefreshFoot() {
+    const rf = ev.refresh; if (!rf) return;
+    const n = rf.accept.size, ok = $("evRfApply"), st = $("evRfStatus");
+    ok.textContent = n ? `Apply ${n} replacement${n === 1 ? "" : "s"}` : "Use the new results, change no text";
+    ok.disabled = rf.busy;
+    st.innerHTML = "";
+    if (rf.error) {
+      st.appendChild(evEl("p", "ev-map-err", rf.error));
+      if (rf.stale) { const b = evEl("button", "btn-sm", "Prepare again"); b.type = "button"; b.addEventListener("click", () => evRefreshStage(rf.file, rf.source)); st.appendChild(b); }
+    } else {
+      const left = rf.prop.items.length - n;
+      st.appendChild(evEl("p", "ev-note", `Applying switches to the new results and saves one version you can undo.${left ? ` ${left} statement${left === 1 ? "" : "s"} will stay flagged in the list below until you fix them.` : ""}`));
+    }
+  }
+  async function evRefreshApply() {
+    const rf = ev.refresh; if (!rf || rf.busy) return;
+    if (ed.dirty && !(await saveFile(false))) return;
+    rf.busy = true; rf.error = ""; renderRefreshFoot();
+    try {
+      const r = await fetch(`/api/projects/${ed.id}/evidence/refresh/${rf.prop.id}/apply`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accept: [...rf.accept] }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { rf.busy = false; rf.error = typeof d.detail === "string" ? d.detail : "Couldn't apply the refresh."; rf.stale = r.status === 409; renderRefreshFoot(); return; }
+      ev.refresh = null;
+      ev.refreshDone = { id: rf.prop.id, version: d.version, source: rf.prop.source, n: d.refresh.applied.length };
+      await evReloadProject();
+    } catch (err) { rf.busy = false; rf.error = err.message; renderRefreshFoot(); }
+  }
+  async function evRefreshCancel() {
+    const rf = ev.refresh; if (!rf) return;
+    try { await api(`/evidence/refresh/${rf.prop.id}/cancel`); } catch { /* already gone: nothing to keep */ }
+    ev.refresh = null; renderEvidence(); $("evScan").focus();
+  }
+  async function evRefreshUndo() {
+    const done = ev.refreshDone; if (!done) return;
+    if (ed.dirty && !(await saveFile(false))) return;
+    try { await api(`/evidence/refresh/${done.id}/undo`); }
+    catch (err) { done.error = err.message; renderRefreshDone(); return; }
+    ev.refreshDone = { ...done, undone: true };
+    await evReloadProject();
+  }
+  // text and results changed on the server: reload the project, the open file, the PDF and the check
+  async function evReloadProject() {
+    ed.data = await apiGet("");
+    renderEditor();
+    await refreshOpen();
+    if (ed.data.latex?.engine) compile();
+    await loadSources();
+    await evScan();
+    renderRefreshDone();
+  }
+  function renderRefreshDone() {
+    const box = $("evRefreshDone"), done = ev.refreshDone;
+    box.innerHTML = ""; box.hidden = !done;
+    if (!done) return;
+    const text = done.undone ? `Refresh of ${done.source} undone: text and results are as before.`
+      : `Switched to the new ${done.source} and updated ${done.n} number${done.n === 1 ? "" : "s"} (version ${done.version}).`;
+    box.appendChild(evEl("span", "", text));
+    if (done.error) box.appendChild(evEl("span", "ev-map-err", " " + done.error));
+    if (!done.undone && !done.error) { const b = evEl("button", "btn-sm", "Undo"); b.type = "button"; b.addEventListener("click", evRefreshUndo); box.appendChild(b); }
+    const x = evEl("button", "btn-sm", "Dismiss"); x.type = "button"; x.addEventListener("click", () => { ev.refreshDone = null; renderRefreshDone(); });
+    box.appendChild(x);
+  }
+  $("evRefreshInput").addEventListener("change", () => {
+    const f = $("evRefreshInput").files[0]; if (f && ev.refreshFor) evRefreshStage(f, ev.refreshFor);
+  });
   $("evImport").addEventListener("click", () => { $("evImportInput").value = ""; $("evImportInput").click(); });
   $("evImportInput").addEventListener("change", async () => {
     const f = $("evImportInput").files[0]; if (!f) return;
