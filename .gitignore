@@ -8,3 +8,7 @@ build/
 *.synctex.gz
 .DS_Store
 Thumbs.db
+
+# Python packaging leftovers (pip install -e, wheel builds)
+*.egg-info/
+dist/
