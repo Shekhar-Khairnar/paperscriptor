@@ -744,8 +744,12 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       openFile: (p) => { if (fileInfo(p)) openFile(p); else flashPill(`${p} is not in the project.`); },
     });
     cm.on("change", () => { if (!settingText) onEdited(); });
-    cm.on("cursorActivity", () => { const s = cm.getSelection().trim(); if (s) setSelection(s, ed.open); placeSelMenu(); });
+    cm.on("cursorActivity", () => {
+      if (ev.jumping) { $("selMenu").hidden = true; return; }   // a jump from the Evidence tab is not a selection for the chat
+      const s = cm.getSelection().trim(); if (s) setSelection(s, ed.open); placeSelMenu();
+    });
     cm.on("scroll", () => { $("selMenu").hidden = true; });
+    cm.on("cursorActivity", () => evAtCursor());
     // Take over from the plain textarea (the scripts may arrive after a file was opened)
     const ta = $("texEdit");
     settingText = true; cm.setValue(ta.value); cm.clearHistory(); settingText = false;
@@ -787,8 +791,11 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     document.querySelectorAll("#leftSeg [data-left]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.left === which)));
     $("tree").hidden = which !== "files"; $("filesFoot").hidden = which !== "files";
     $("outline").hidden = which !== "outline";
+    $("evidencePane").hidden = which !== "evidence";
+    $("edGrid").dataset.left = which;
     $("newFileBtn").hidden = $("uploadBtn").hidden = which !== "files";
     if (which === "outline") loadOutline();
+    if (which === "evidence") loadEvidence();
   }
   document.querySelectorAll("#leftSeg [data-left]").forEach(b => b.addEventListener("click", () => setLeft(b.dataset.left)));
   async function loadOutline() {
@@ -828,6 +835,303 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     }
     if (!o.items.length) ul.innerHTML = '<li class="ol-empty">No sections yet.</li>';
   }
+
+
+  // ----- Evidence: every measured number checked against the project's results (verification/) -----
+  const ev = { report: null, claims: [], filter: "problems", open: null, seq: 0, version: null, marks: [], timer: null,
+               hasEvidence: false, preview: null };
+  const EV_LABEL = { contradicted: "Contradicted", review: "Needs review", direct: "Verified", derived: "Verified" };
+  const EV_ICON = { contradicted: "✕", review: "?", direct: "✓", derived: "✓" };
+  const evFilters = [
+    ["problems", "Problems", c => c.status === "contradicted" || c.status === "review"],
+    ["contradicted", "Contradicted", c => c.status === "contradicted"],
+    ["review", "Review", c => c.status === "review"],
+    ["verified", "Verified", c => c.status === "direct" || c.status === "derived"],
+    ["all", "All", () => true],
+  ];
+  function evReset() {
+    ev.report = null; ev.claims = []; ev.open = null; ev.seq++; ev.version = null; ev.preview = null;
+    evClearMarks(); evBadge();
+  }
+  async function loadEvidence() {
+    if (!ed.id) return;
+    const seq = ++ev.seq;
+    let d;
+    try { d = await apiGet("/evidence/claims"); } catch (err) { $("evSummary").textContent = err.message; return; }
+    if (seq !== ev.seq) return;
+    ev.hasEvidence = d.has_evidence;
+    if (!d.report || d.report.freshness === "stale") return evScan();
+    evTake(d);
+  }
+  async function evScan() {
+    if (!ed.id) return;
+    const seq = ++ev.seq;
+    $("evScan").disabled = true; $("evSummary").textContent = "Checking…";
+    try {
+      const d = await api("/evidence/scan", {});
+      if (seq !== ev.seq) return;          // a newer check was started: drop this one
+      ev.hasEvidence = d.saved;
+      evTake(d);
+    } catch (err) { if (seq === ev.seq) $("evSummary").textContent = err.message; }
+    finally { $("evScan").disabled = false; }
+  }
+  function evTake(d) {
+    ev.report = d.report; ev.claims = d.claims || []; ev.version = ed.data?.version ?? null;
+    if (ev.open && !ev.claims.some(c => c.claim_id === ev.open)) ev.open = null;
+    renderEvidence(); evMarks(); evBadge();
+  }
+  // a new version (a save, a chat edit, undo or restore): check again, a little later so typing bursts merge
+  function evAfterChange() {
+    if (!ev.report || ed.data?.version === ev.version) return;
+    clearTimeout(ev.timer);
+    ev.timer = setTimeout(() => { if (ed.left === "evidence") evScan(); else { ev.report.freshness = "stale"; renderEvidence(); evBadge(); } }, 600);
+  }
+  function evBadge() {
+    const b = $("evBadge"), n = ev.report?.summary?.contradicted || 0;
+    b.hidden = !n; b.textContent = n ? String(n) : "";
+    b.title = n ? `${n} statement${n > 1 ? "s" : ""} your results contradict` : "";
+    $("evTabSr").textContent = n ? `, ${n} contradicted` : "";
+  }
+  function renderEvidence() {
+    const list = $("evList"); list.innerHTML = "";
+    const r = ev.report;
+    $("evStale").hidden = !(r && r.freshness === "stale");
+    $("evExport").hidden = !(r && ev.hasEvidence);
+    if (ev.hasEvidence) $("evExport").href = `/api/projects/${ed.id}/evidence/export?format=md`;
+    renderEvPreview();
+    if (!r) { $("evSummary").textContent = ""; $("evFilters").innerHTML = ""; return; }
+    const s = r.summary, verified = s.direct + s.derived;
+    if (!ev.hasEvidence) {
+      $("evSummary").textContent = "No results in this project yet. Add your results file (CSV, TSV or JSON) to check the paper's numbers against it.";
+    } else if (!s.claims) {
+      $("evSummary").textContent = "No claims checked. The paper has no measured numbers this check can read.";
+    } else {
+      $("evSummary").textContent = `${s.claims} statement${s.claims > 1 ? "s" : ""} checked: ${verified} verified, ${s.review} need${s.review === 1 ? "s" : ""} review, ${s.contradicted} contradicted.`;
+    }
+    const cov = r.coverage;
+    if (cov && !cov.complete) {
+      const p = document.createElement("span"); p.className = "ev-cov";
+      const bits = [];
+      if (cov.missing_inputs?.length) bits.push(`not found: ${cov.missing_inputs.join(", ")}`);
+      if (cov.hidden_numbers?.length) bits.push(`numbers inside macros not checked: ${cov.hidden_numbers.join(", ")}`);
+      p.textContent = ` Incomplete: ${bits.join("; ") || "part of the paper was not checked"}.`;
+      $("evSummary").appendChild(p);
+    }
+    const fbox = $("evFilters"); fbox.innerHTML = "";
+    for (const [id, label, test] of evFilters) {
+      const n = ev.claims.filter(test).length;
+      const b = document.createElement("button"); b.type = "button"; b.className = "ev-chip";
+      b.setAttribute("aria-pressed", String(ev.filter === id));
+      const t = document.createElement("span"); t.textContent = label;
+      const c = document.createElement("span"); c.className = "ev-count"; c.textContent = n;
+      b.append(t, c);
+      b.addEventListener("click", () => { ev.filter = id; renderEvidence(); });
+      fbox.appendChild(b);
+    }
+    const test = evFilters.find(f => f[0] === ev.filter)[2];
+    const shown = ev.claims.filter(test);
+    if (!shown.length) {
+      const li = document.createElement("li"); li.className = "ev-empty";
+      li.textContent = ev.filter === "problems" && ev.claims.length ? "No problems found." : "Nothing here.";
+      list.appendChild(li); return;
+    }
+    for (const c of shown) list.appendChild(evItem(c));
+  }
+  function evItem(c) {
+    const li = document.createElement("li"); li.className = `ev-item ev-${c.status}`;
+    const b = document.createElement("button"); b.type = "button"; b.className = "ev-row";
+    b.setAttribute("aria-expanded", String(ev.open === c.claim_id));
+    const icon = document.createElement("span"); icon.className = "ev-icon"; icon.setAttribute("aria-hidden", "true"); icon.textContent = EV_ICON[c.status];
+    const main = document.createElement("span"); main.className = "ev-main";
+    const top = document.createElement("span"); top.className = "ev-top";
+    const st = document.createElement("span"); st.className = "ev-status"; st.textContent = EV_LABEL[c.status];
+    const where = document.createElement("span"); where.className = "ev-where"; where.textContent = `${c.anchor.path}:${c.anchor.line}`;
+    top.append(st, where);
+    const q = document.createElement("span"); q.className = "ev-quote"; q.textContent = c.type === "comparison" ? `“${c.anchor.text}”` : c.anchor.text;
+    const ex = document.createElement("span"); ex.className = "ev-expl"; ex.textContent = c.explanation + (c.exception ? ` · Your note: ${c.exception}` : "");
+    main.append(top, q, ex);
+    b.append(icon, main);
+    b.addEventListener("click", () => evSelect(c.claim_id, true));
+    li.appendChild(b);
+    if (ev.open === c.claim_id) { const box = document.createElement("div"); box.className = "ev-detail"; box.id = "evDetail"; box.textContent = "Loading…"; li.appendChild(box); evDetail(c.claim_id, box); }
+    return li;
+  }
+  async function evSelect(id, jump) {
+    const c = ev.claims.find(x => x.claim_id === id); if (!c) return;
+    ev.open = ev.open === id && jump ? null : id;
+    renderEvidence();
+    if (jump && ev.open) await evJump(c.anchor);
+    const el = $("evDetail"); if (el) el.parentElement.scrollIntoView({ block: "nearest" });
+  }
+  async function evJump(a) {
+    if (ed.open !== a.path) await openFile(a.path, { quiet: isSmall() });
+    setTimeout(() => { ev.jumping = true; try { editor.select(a.line, a.ch, a.len16); } finally { ev.jumping = false; } }, 40);
+  }
+  async function evDetail(id, box) {
+    let d;
+    try { d = await apiGet(`/evidence/claims/${encodeURIComponent(id)}`); } catch (err) { box.textContent = err.message; return; }
+    if (ev.open !== id) return;
+    box.innerHTML = "";
+    const add = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; box.appendChild(e); return e; };
+    add("p", "ev-sentence", d.anchor.sentence);
+    const ctx = Object.entries(d.context || {}).filter(([, v]) => v !== "" && v != null && !(Array.isArray(v) && !v.length));
+    if (ctx.length) {
+      const dl = add("dl", "ev-ctx");
+      for (const [k, v] of ctx) { const dt = document.createElement("dt"); dt.textContent = k.replace("_", " "); const dd = document.createElement("dd"); dd.textContent = Array.isArray(v) ? v.join(" or ") : v; dl.append(dt, dd); }
+    }
+    if (d.implied?.length) add("p", "ev-note", `Not named in the sentence, taken as the only match: ${d.implied.join(", ")}.`);
+    for (const s of d.sources || []) box.appendChild(evSourceTable(s));
+    if (d.calculation?.expression) add("p", "ev-calc", `Calculation: ${d.calculation.expression}` + (d.calculation.rounding ? ` (${d.calculation.rounding})` : ""));
+    for (const m of d.also_matches || []) add("p", "ev-note", "The value written matches a result with " + Object.entries(m.differs_in).map(([k, v]) => `${k} = ${v}`).join(", ") + ".");
+    const actions = add("div", "ev-actions-row");
+    if (d.proposal) {
+      const p = document.createElement("button"); p.type = "button"; p.className = "btn-sm btn-solid";
+      p.textContent = `Change to ${d.proposal.new}`;
+      p.title = "Puts your result's value into the source. Save to keep it.";
+      p.addEventListener("click", () => evApplyProposal(d.proposal));
+      actions.appendChild(p);
+    }
+    if (d.type === "value" && (d.candidate_sources?.length || d.linked_by_author)) {
+      const rl = document.createElement("button"); rl.type = "button"; rl.className = "btn-sm"; rl.textContent = d.linked_by_author ? "Change link" : "Link to a result";
+      rl.addEventListener("click", () => evRelink(d, box));
+      actions.appendChild(rl);
+    }
+    const exb = document.createElement("button"); exb.type = "button"; exb.className = "btn-sm"; exb.textContent = d.exception ? "Edit note" : "Explain exception";
+    exb.addEventListener("click", () => evException(d, box));
+    actions.appendChild(exb);
+    if ((d.history || []).length) {
+      const h = add("p", "ev-note", "History: " + d.history.map(x => `${x.action}${x.action === "exception" ? ` (“${x.reason}”)` : ""}, ${new Date(x.time * 1000).toLocaleString()}`).join("; "));
+      h.classList.add("ev-hist");
+    }
+  }
+  function evSourceTable(s) {
+    const wrap = document.createElement("div"); wrap.className = "ev-src";
+    const cap = document.createElement("p"); cap.className = "ev-src-cap";
+    cap.textContent = s.pointer ? `${s.source} · ${s.pointer}` : `${s.source} · record ${s.record}${s.line_start ? `, line ${s.line_start}${s.line_end && s.line_end !== s.line_start ? "–" + s.line_end : ""}` : ""}`;
+    wrap.appendChild(cap);
+    if (s.header?.length) {
+      const scroll = document.createElement("div"); scroll.className = "ev-table-wrap";
+      const t = document.createElement("table"); t.className = "ev-table";
+      const hr = document.createElement("tr"), dr = document.createElement("tr");
+      s.header.forEach((h, i) => {
+        const th = document.createElement("th"); th.scope = "col"; th.textContent = h;
+        const td = document.createElement("td"); td.textContent = s.row[i] ?? "";
+        if (i === s.column) { th.className = td.className = "ev-cell"; td.setAttribute("aria-label", `${h}: ${s.row[i]} (the value used)`); }
+        hr.appendChild(th); dr.appendChild(td);
+      });
+      t.append(hr, dr); scroll.appendChild(t); wrap.appendChild(scroll);
+    } else {
+      const v = document.createElement("p"); v.className = "ev-calc"; v.textContent = `Value: ${s.value} ${s.unit || ""}`; wrap.appendChild(v);
+    }
+    return wrap;
+  }
+  async function evApplyProposal(p) {
+    if (ed.open !== p.path) await openFile(p.path, { quiet: isSmall() });
+    if (!editor.replaceAt(p.line, p.ch, p.len16, p.old, p.new)) {
+      alert("That text has changed since the check. Rescan and try again."); return;
+    }
+    $("evSummary").textContent = `Changed ${p.old} to ${p.new} in ${p.path}. Save to keep it; the check runs again after saving.`;
+  }
+  function evRelink(d, box) {
+    box.querySelector(".ev-form")?.remove();
+    const f = document.createElement("form"); f.className = "ev-form";
+    const lg = document.createElement("fieldset"); const leg = document.createElement("legend"); leg.textContent = "Which result does this number report?"; lg.appendChild(leg);
+    (d.candidate_sources || []).forEach((s, i) => {
+      const lab = document.createElement("label"); const r = document.createElement("input"); r.type = "radio"; r.name = "evlink"; r.value = s.logical_key; if (!i) r.checked = true;
+      const dims = s.logical_key.split("|").slice(1).map(x => x.replace("=", " ")).join(", ");
+      lab.append(r, ` ${s.value} ${s.unit || ""} (${dims})`); lg.appendChild(lab);
+    });
+    if (d.linked_by_author) { const lab = document.createElement("label"); const r = document.createElement("input"); r.type = "radio"; r.name = "evlink"; r.value = ""; if (!d.candidate_sources?.length) r.checked = true; lab.append(r, " Remove my link"); lg.appendChild(lab); }
+    const ok = document.createElement("button"); ok.type = "submit"; ok.className = "btn-sm btn-solid"; ok.textContent = "Link";
+    const cancel = document.createElement("button"); cancel.type = "button"; cancel.className = "btn-sm"; cancel.textContent = "Cancel"; cancel.addEventListener("click", () => f.remove());
+    f.append(lg, ok, cancel);
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const key = (f.querySelector("input[name=evlink]:checked") || {}).value ?? "";
+      try { await api("/evidence/links", { claim_id: d.claim_id, logical_key: key, expected_revision: ev.report?.revision || "" }); }
+      catch (err) { alert(err.message); return; }
+      await loadEvidence();
+    });
+    box.appendChild(f);
+  }
+  function evException(d, box) {
+    box.querySelector(".ev-form")?.remove();
+    const f = document.createElement("form"); f.className = "ev-form";
+    const lab = document.createElement("label"); lab.textContent = "Why is this acceptable? (kept with the finding; its status stays)";
+    const ta = document.createElement("textarea"); ta.rows = 2; ta.value = d.exception || ""; ta.required = true; lab.appendChild(ta);
+    const ok = document.createElement("button"); ok.type = "submit"; ok.className = "btn-sm btn-solid"; ok.textContent = "Save note";
+    const cancel = document.createElement("button"); cancel.type = "button"; cancel.className = "btn-sm"; cancel.textContent = "Cancel"; cancel.addEventListener("click", () => f.remove());
+    f.append(lab, ok, cancel);
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try { await api("/evidence/decisions", { claim_id: d.claim_id, action: "exception", reason: ta.value }); }
+      catch (err) { alert(err.message); return; }
+      await loadEvidence();
+    });
+    box.appendChild(f); ta.focus();
+  }
+  // add a results file: preview the guessed column mapping, then import it as shown
+  $("evImport").addEventListener("click", () => { $("evImportInput").value = ""; $("evImportInput").click(); });
+  $("evImportInput").addEventListener("change", async () => {
+    const f = $("evImportInput").files[0]; if (!f) return;
+    const fd = new FormData(); fd.append("file", f, f.name);
+    const r = await fetch(`/api/projects/${ed.id}/evidence/preview`, { method: "POST", body: fd });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { alert(d.detail || "Couldn't read that file."); return; }
+    ev.preview = { file: f, data: d }; renderEvidence();
+  });
+  function renderEvPreview() {
+    const box = $("evPreview"); box.innerHTML = ""; box.hidden = !ev.preview;
+    if (!ev.preview) return;
+    const d = ev.preview.data, m = d.mapping;
+    const h = document.createElement("p"); h.className = "ev-src-cap"; h.textContent = `${d.name}: ${d.n_records} rows, ${d.n_observations} values`;
+    const dl = document.createElement("dl"); dl.className = "ev-ctx";
+    const roles = { ...m.columns };
+    if (m.layout === "wide") roles["metrics"] = Object.values(m.metrics).join(", ");
+    for (const [k, v] of Object.entries(m.constants || {})) roles[k] = `“${v}” (whole file)`;
+    for (const [k, v] of Object.entries(roles)) { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = v; dl.append(dt, dd); }
+    box.append(h, dl);
+    for (const n of [...(d.notes || []), ...(d.errors || []).map(e => e.message + (e.line ? ` (line ${e.line})` : ""))]) {
+      const p = document.createElement("p"); p.className = "ev-note"; p.textContent = n; box.appendChild(p);
+    }
+    const row = document.createElement("div"); row.className = "ev-actions-row";
+    const ok = document.createElement("button"); ok.type = "button"; ok.className = "btn-sm btn-solid"; ok.textContent = "Import as shown";
+    const no = document.createElement("button"); no.type = "button"; no.className = "btn-sm"; no.textContent = "Cancel";
+    no.addEventListener("click", () => { ev.preview = null; renderEvidence(); });
+    ok.addEventListener("click", async () => {
+      const fd = new FormData(); fd.append("file", ev.preview.file, ev.preview.file.name);
+      fd.append("mapping", JSON.stringify(m)); fd.append("confirm", "true");
+      const r = await fetch(`/api/projects/${ed.id}/evidence/import`, { method: "POST", body: fd });
+      const res = await r.json().catch(() => ({}));
+      if (!r.ok) { alert(res.detail || "Import failed."); return; }
+      ev.preview = null; await evScan();
+    });
+    row.append(ok, no); box.appendChild(row);
+  }
+  // underline the checked numbers of the open file; selecting one shows its evidence
+  function evClearMarks() { for (const m of ev.marks) m.clear(); ev.marks = []; }
+  function evMarks() {
+    evClearMarks();
+    if (!cm || !ed.open || !ev.report || ev.report.freshness === "stale") return;
+    for (const c of ev.claims) {
+      if (c.anchor.path !== ed.open) continue;
+      const from = { line: c.anchor.line - 1, ch: c.anchor.ch }, to = { line: c.anchor.line - 1, ch: c.anchor.ch + c.anchor.len16 };
+      if (cm.getRange(from, to) !== c.anchor.text) continue;   // the text moved: wait for the next check
+      ev.marks.push(cm.markText(from, to, { className: `ev-mark ev-m-${c.status}`, attributes: { title: `${EV_LABEL[c.status]}: ${c.explanation}` } }));
+    }
+  }
+  function evAtCursor() {
+    if (!cm || ed.left !== "evidence" || !ev.report) return;
+    const cur = cm.getCursor();
+    const hit = ev.claims.find(c => c.anchor.path === ed.open && c.anchor.line - 1 === cur.line && cur.ch >= c.anchor.ch && cur.ch <= c.anchor.ch + c.anchor.len16);
+    if (hit && hit.claim_id !== ev.open) {
+      const test = evFilters.find(f => f[0] === ev.filter)[2];
+      if (!test(hit)) ev.filter = "all";
+      evSelect(hit.claim_id, false);
+    }
+  }
+  $("evScan").addEventListener("click", evScan);
+  $("evStaleScan").addEventListener("click", evScan);
 
   // ----- compare two versions in readable text, and bring back single parts -----
   function wordDiff(a, b) {   // [[op, text]] with op "=", "-" or "+", on words
@@ -1095,6 +1399,33 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       }
     },
     refresh: () => { if (cm) cm.refresh(); },
+    // ch and len are UTF-16 units, the way the server reports them (see verification/numerical.py)
+    select(line, ch, len) {
+      const n = Math.max(0, (line || 1) - 1);
+      if (cm) {
+        const from = { line: n, ch }, to = { line: n, ch: ch + len };
+        cm.scrollIntoView({ from: { line: Math.max(0, n - 3), ch: 0 }, to: { line: n + 6, ch: 0 } });
+        cm.setSelection(from, to); cm.focus();
+      } else {
+        const ta = $("texEdit"), lines = ta.value.split("\n");
+        const pos = lines.slice(0, n).reduce((a, l) => a + l.length + 1, 0) + ch;
+        ta.focus(); ta.setSelectionRange(pos, pos + len); ta.scrollTop = Math.max(0, n - 5) * 20;
+      }
+    },
+    replaceAt(line, ch, len, expect, text) {
+      const n = Math.max(0, (line || 1) - 1);
+      if (cm) {
+        const from = { line: n, ch }, to = { line: n, ch: ch + len };
+        if (cm.getRange(from, to) !== expect) return false;
+        cm.replaceRange(text, from, to); cm.setSelection(from, { line: n, ch: ch + text.length }); cm.focus();
+        return true;
+      }
+      const ta = $("texEdit"), lines = ta.value.split("\n");
+      const pos = lines.slice(0, n).reduce((a, l) => a + l.length + 1, 0) + ch;
+      if (ta.value.slice(pos, pos + len) !== expect) return false;
+      ta.setRangeText(text, pos, pos + len, "select"); ta.dispatchEvent(new Event("input")); ta.focus();
+      return true;
+    },
   };
 
   function route() {
@@ -1113,7 +1444,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       ed.pdf = { doc: null, scale: "fit", pages: [], token: 0, url: null, failed: false };
       ed.collapsed.clear();
       $("panePdf").innerHTML = ""; editor.set(""); $("msgs").innerHTML = ""; $("tree").innerHTML = "";
-      renderAttachments();
+      renderAttachments(); evReset();
     }
     $("edModel").value = store.get("editor_model") || store.get("writer_model") || defaultModel;
     $("edReasoning").value = store.get("editor_reasoning") ?? store.get("reasoning") ?? "";
@@ -1175,6 +1506,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
 
   function renderEditor() {
     const d = ed.data; if (!d) return;
+    evAfterChange();
     $("edTitle").textContent = d.title;
     document.title = `${d.title} · PaperScriptor`;
     const tk = d.tokens || {};
@@ -1272,7 +1604,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
         try {
           const d = await apiGet(`/file?path=${encodeURIComponent(path)}`);
           if (ed.open !== path) return;
-          ed.openText = d.text; editor.mode(path); editor.set(d.text, false);
+          ed.openText = d.text; editor.mode(path); editor.set(d.text, false); evMarks();
         } catch (err) { editor.show(false); viewer.hidden = false; viewer.textContent = err.message; return; }
       }
       editor.show(true); viewer.hidden = true;
@@ -1297,7 +1629,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (ed.dirty || !fileInfo(ed.open).editable) return;
     try {
       const d = await apiGet(`/file?path=${encodeURIComponent(ed.open)}`);
-      if (d.text !== ed.openText && !ed.dirty) { ed.openText = d.text; editor.set(d.text, true); }
+      if (d.text !== ed.openText && !ed.dirty) { ed.openText = d.text; editor.set(d.text, true); evMarks(); }
     } catch {}
     renderReview();
   }

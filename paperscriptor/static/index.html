@@ -317,6 +317,7 @@
         <div class="seg" id="leftSeg" role="tablist" aria-label="Left pane">
           <button type="button" role="tab" data-left="files" aria-selected="true">Files</button>
           <button type="button" role="tab" data-left="outline" aria-selected="false">Outline</button>
+          <button type="button" role="tab" data-left="evidence" aria-selected="false" title="Check the paper's numbers against your results">Evidence<span class="sr-only" id="evTabSr"></span><span class="ev-badge" id="evBadge" aria-hidden="true" hidden></span></button>
         </div>
         <span class="spacer"></span>
         <button type="button" class="icon-btn" id="newFileBtn" aria-label="New file" title="New file">
@@ -331,6 +332,23 @@
       <div class="outline" id="outline" hidden>
         <p class="outline-meter" id="outlineMeter" aria-live="polite"></p>
         <ul id="outlineList" aria-label="Sections, figures and tables"></ul>
+      </div>
+      <div class="evidence" id="evidencePane" hidden>
+        <div class="ev-head">
+          <p class="ev-summary" id="evSummary" role="status" aria-live="polite"></p>
+          <div class="ev-actions-row">
+            <button type="button" class="btn-sm" id="evScan">Check again</button>
+            <button type="button" class="btn-sm" id="evImport">Add results</button>
+            <a class="btn-sm" id="evExport" href="#" download hidden>Export</a>
+          </div>
+          <input type="file" id="evImportInput" accept=".csv,.tsv,.json" hidden>
+        </div>
+        <div class="ev-preview" id="evPreview" hidden></div>
+        <div class="ev-stale" id="evStale" role="status" hidden>
+          The paper or the results changed since this check. <button type="button" class="btn-sm" id="evStaleScan">Check again</button>
+        </div>
+        <div class="ev-filters" id="evFilters" role="group" aria-label="Show findings"></div>
+        <ul class="ev-list" id="evList" aria-label="Findings"></ul>
       </div>
       <p class="files-foot" id="filesFoot">The file marked <b>MAIN</b> is the one that gets compiled. Drop files here to upload them.</p>
     </section>
