@@ -128,7 +128,8 @@ Set `WHISPER_MODEL` in `.env` to use a model you already have (a faster-whisper 
   single parts.
 - **Evidence** tab: every number checked against your results, sorted into contradicted, needs review and
   verified, plus the places where the paper disagrees with itself ("Between parts", with links to the other places). Click one to jump to it in the source and see the result row it was compared with; apply the
-  suggested value, link it to another result, or explain an exception. Saving checks the paper again. Export a
+  suggested value, link it to another result, or explain an exception. Saving checks the paper again; long papers
+  are checked in the background, with a Stop button. Export a
   short report (Markdown or JSON) without file contents or local paths.
 - See every file; choose which `.tex` to compile (main paper or supplementary).
 - Multi-file AI edits with diffs, **verified citations**, file attachments ("address these reviews").
