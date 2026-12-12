@@ -33,24 +33,24 @@
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --bg: #212121;
-    --card: #212121;
+    --bg: #000000;   /* dark backgrounds are pure black; panels are near-black greys */
+    --card: #0E0E0E;
     --fg: #ECECEC;
     --muted: #B4B4B4;
-    --border: #3A3A3A;
-    --border-strong: #565656;
-    --field: #303030;
-    --hover: #383838;
+    --border: #2A2A2A;
+    --border-strong: #474747;
+    --field: #1C1C1C;
+    --hover: #242424;
     --primary: #ECECEC;
     --primary-hover: #FFFFFF;
     --on-primary: #0D0D0D;
     --danger: #FF8A80;
-    --danger-soft: #3B1F1E;
+    --danger-soft: #2A1514;
     --success: #4ADE80;
-  --warn: #F2C25C;
-    --log-bg: #181818;
+    --warn: #F2C25C;
+    --log-bg: #0A0A0A;
     --ring: #ECECEC;
-    --topbar: rgba(33, 33, 33, .85);
+    --topbar: rgba(0, 0, 0, .85);
     --sel: rgba(236, 236, 236, .16);
     --syn-cmd: #7DB6FF;
     --syn-env: #C9A6F2;
