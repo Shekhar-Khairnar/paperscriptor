@@ -23,6 +23,7 @@ from .config import DEFAULT_SEARCH, DEFAULT_WRITER, TEMPLATE_LABELS
 from . import evidence
 from .evidence import capture
 from .verification import jobs as vjobs
+from .verification import refresh as vrefresh
 from .verification import report as vreport
 
 
@@ -914,6 +915,55 @@ def evidence_decision(pid: str, body: DecisionBody):
                                               body.reason.strip()[:1000])
     new = vreport.verify_project(run)
     return {"decision": d, "claim": vreport.find_claim(new, body.claim_id)}
+
+
+# ----- results refresh: a rerun's file replaces a source after the author reviewed what it changes in the paper -----
+def _rf(fn, *args, **kw):
+    try:
+        return fn(*args, **kw)
+    except vrefresh.RefreshError as e:
+        raise HTTPException(e.code, str(e))
+    except workspace.WorkspaceError as e:
+        raise HTTPException(e.code, str(e))
+
+
+@app.post("/api/projects/{pid}/evidence/refresh")
+async def evidence_refresh(pid: str, file: UploadFile = File(...), source: str = Form(""), mapping: str = Form("")):
+    """Stage the new version of a results file (source: the file it replaces; default: the same name) and list every
+    statement it affects, with exact replacements where they are safe. Nothing changes until apply."""
+    run = _run(pid)
+    name = source.strip() or os.path.basename((file.filename or "").replace("\\", "/"))
+    prop = _rf(vrefresh.stage, run, name, await file.read(), _ev_mapping(mapping))
+    return vrefresh._public(prop)
+
+
+@app.get("/api/projects/{pid}/evidence/refresh/{rid}")
+def evidence_refresh_get(pid: str, rid: str):
+    return _rf(vrefresh.public, _run(pid), rid)
+
+
+class RefreshApplyBody(BaseModel):
+    accept: list[str] | None = None   # replacement ids to write; None: all of them
+
+
+@app.post("/api/projects/{pid}/evidence/refresh/{rid}/apply")
+def evidence_refresh_apply(pid: str, rid: str, body: RefreshApplyBody | None = None):
+    """Write the accepted replacements and make the new results active, as one version (409 when the paper or the
+    results changed since the refresh was prepared)."""
+    vjobs.cancel_run(_run(pid))
+    return _rf(vrefresh.apply, _run(pid), rid, body.accept if body else None)
+
+
+@app.post("/api/projects/{pid}/evidence/refresh/{rid}/cancel")
+def evidence_refresh_cancel(pid: str, rid: str):
+    return _rf(vrefresh.cancel, _run(pid), rid)
+
+
+@app.post("/api/projects/{pid}/evidence/refresh/{rid}/undo")
+def evidence_refresh_undo(pid: str, rid: str):
+    """Put back the paper's text and the previous results together."""
+    vjobs.cancel_run(_run(pid))
+    return _rf(vrefresh.undo, _run(pid), rid)
 
 
 @app.get("/api/projects/{pid}/evidence/export")

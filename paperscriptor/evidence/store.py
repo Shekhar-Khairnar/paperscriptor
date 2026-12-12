@@ -132,9 +132,11 @@ class EvidenceStore:
 
     # ------------------------------------------------------------------ imports
     def import_table(self, name: str, data, mapping=None, *, origin: str = "api", complete: bool = True,
-                     confirm: bool = False) -> dict:
+                     confirm: bool = False, activate: bool = True) -> dict:
         """Import a CSV / TSV / JSON results file as a snapshot of the source called name. mapping: a Mapping or its
-        JSON; without one, the source's saved mapping is used, else a guessed one (marked unconfirmed)."""
+        JSON; without one, the source's saved mapping is used, else a guessed one (marked unconfirmed).
+        activate=False stages the snapshot: it is kept, but the source's active results stay as they were until
+        activate() (a results refresh waits for the author's review)."""
         fmt = format_of(name)
         if fmt not in TABLE_FORMATS:
             raise EvidenceError(f"'{name}' is not a CSV, TSV or JSON results file.")
@@ -143,14 +145,15 @@ class EvidenceStore:
             m, confirmed = Mapping.from_json(pv["mapping"]), pv["mapping_confirmed"]
         else:
             m, confirmed = (mapping if isinstance(mapping, Mapping) else _mapping(mapping)), confirm
-        return self._import(name, "table", fmt, data, m, origin, complete, confirmed or confirm)
+        return self._import(name, "table", fmt, data, m, origin, complete, confirmed or confirm, activate)
 
     def import_text(self, name: str, data, *, origin: str = "api", complete: bool = True) -> dict:
         """Keep a notes or log document as textual evidence. Nothing is parsed from it: a passage can only be linked
         by hand (add_excerpt), and such a link always needs the author's review."""
         return self._import(name, "text", "text", data, None, origin, complete, False)
 
-    def _import(self, name, kind, fmt, data, m: Mapping | None, origin, complete, confirmed) -> dict:
+    def _import(self, name, kind, fmt, data, m: Mapping | None, origin, complete, confirmed,
+                activate: bool = True) -> dict:
         sha, basis = _sha(data)
         sid = self.source_id(name)
         mv = m.version() if m else ""
@@ -186,8 +189,9 @@ class EvidenceStore:
                          res.n_records if res else 0, json.dumps(res.errors if res else []), rel, origin, now))
                     if res:
                         self._insert_observations(con, snap_id, sid, res.observations)
-                con.execute("UPDATE sources SET active_snapshot_id = ? WHERE id = ?", (snap_id, sid))
-                if m:
+                if activate:
+                    con.execute("UPDATE sources SET active_snapshot_id = ? WHERE id = ?", (snap_id, sid))
+                if m and activate:
                     con.execute("UPDATE sources SET mapping_json = ?, mapping_confirmed = ? WHERE id = ?",
                                 (json.dumps(m.to_json()), int(bool(confirmed)), sid))
                 con.execute("COMMIT")
@@ -220,6 +224,29 @@ class EvidenceStore:
         data = raw if snap["hash_basis"] == "raw_bytes" else raw.decode("utf-8")
         return self._import(src["display_name"], "table", snap["format"], data, _mapping(mapping), snap["origin"],
                             bool(snap["complete"]), confirmed)
+
+    def activate(self, ref: str, snapshot_id: str) -> dict:
+        """Make one of a source's snapshots its active results (a reviewed refresh, or undoing one). The source's
+        mapping follows the snapshot's. Returns the source."""
+        src = self.get_source(ref)
+        snap = self.snapshot(snapshot_id)
+        if snap["source_id"] != src["id"]:
+            raise EvidenceError(f"Snapshot '{snapshot_id}' doesn't belong to '{src['display_name']}'.")
+        with _lock(self.path):
+            con = self._con()
+            try:
+                con.execute("BEGIN IMMEDIATE")
+                con.execute("UPDATE sources SET active_snapshot_id = ? WHERE id = ?", (snapshot_id, src["id"]))
+                if snap.get("mapping"):
+                    con.execute("UPDATE sources SET mapping_json = ? WHERE id = ?",
+                                (json.dumps(snap["mapping"]), src["id"]))
+                con.execute("COMMIT")
+            except Exception:
+                con.execute("ROLLBACK")
+                raise
+            finally:
+                con.close()
+        return self.get_source(src["id"])
 
     def rebuild(self) -> int:
         """Re-parse every table snapshot from its preserved content (after a parser change or a damaged index).

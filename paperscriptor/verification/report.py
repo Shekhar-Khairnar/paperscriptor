@@ -71,9 +71,11 @@ def _report_path(run: str) -> str:
     return os.path.join(run, evidence.store.EVIDENCE_DIR, "reports", "latest.json")
 
 
-def verify_project(run: str, cancelled=None, save: bool = True, main: str | None = None, progress=None) -> dict:
+def verify_project(run: str, cancelled=None, save: bool = True, main: str | None = None, progress=None,
+                   observations: list | None = None) -> dict:
     """main: the main file, when the editor state doesn't exist yet (the end of a pipeline run). progress(phase) is
-    called before each phase; it may raise to stop the check (a background job does that when it is cancelled)."""
+    called before each phase; it may raise to stop the check (a background job does that when it is cancelled).
+    observations: check against these instead of the active evidence (a staged results refresh; not saved)."""
     state = {"main": main} if main else workspace.load_state(run)
     paper = os.path.join(run, "paper")
     if progress:
@@ -82,12 +84,14 @@ def verify_project(run: str, cancelled=None, save: bool = True, main: str | None
     store = evidence.open_store(run) if evidence.has_store(run) else None
     if progress:
         progress("checking numbers")
-    ev = Evidence(store.observations() if store else [])
+    if observations is None:
+        observations = store.observations() if store else []
+    ev = Evidence(observations)
     claims = check_scan(scan, ev)
     if progress:
         progress("comparing parts of the paper")
     claims = check_consistency(scan, ev, claims) + claims
-    _apply_decisions(claims, store)
+    _apply_decisions(claims, store, observations)
     seen: dict = {}
     for c in claims:  # the same sentence twice in one file: keep ids unique and stable
         n = seen.get(c["claim_id"], 0)
@@ -146,7 +150,7 @@ def current_revision(run: str, main: str | None = None) -> tuple[str, int]:
     return manuscript_revision(files), sum(len(t) for t in files.values())
 
 
-def _apply_decisions(claims: list, store) -> None:
+def _apply_decisions(claims: list, store, observations: list | None = None) -> None:
     """Author decisions: a link picks the observation for a claim (by logical key, so it survives new snapshots); an
     exception records why a finding is acceptable without changing its status."""
     if store is None:
@@ -166,7 +170,8 @@ def _apply_decisions(claims: list, store) -> None:
         if not links or links[-1]["action"] != "link" or c["type"] != "value":
             continue
         key = json.loads(links[-1]["reason"]).get("logical_key", "")
-        obs = store.observations(key=key)
+        obs = [o for o in observations if o["logical_key"] == key] if observations is not None else \
+            store.observations(key=key)
         c["linked_by_author"] = True
         if len(obs) != 1 or obs[0]["decimal_value"] is None:
             c.update(status="review", reason="link_missing", evidence=[], calculation=None)
