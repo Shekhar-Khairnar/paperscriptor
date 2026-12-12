@@ -299,4 +299,84 @@ same = guards.hunks({R: before}, {R: before.replace("Fusion has", "Fusion reache
 assert wchat._evidence_note(run, same, {R: before}, {R: before.replace("Fusion has", "Fusion reaches")}, [R]) == ""
 assert wchat._evidence_note(project(results=None), changes, {R: before}, {R: after}, [R]) == ""
 
+# ---------------------------------------------------------------- 10. editor API: scan, detail, links, notes, export
+import subprocess  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from paperscriptor import server  # noqa: E402
+
+client = TestClient(server.app)
+run = project({R: [("Fusion has a test recall of 0.910.", "Fusion 🙂 has a test recall of 0.820.")]})
+pid = os.path.basename(run)
+base = f"/api/projects/{pid}/evidence"
+assert client.get(f"{base}/claims").json()["report"] is None             # not checked yet
+d = client.post(f"{base}/scan", json={}).json()
+assert d["saved"] and d["report"]["summary"]["contradicted"] == 1 and not d["superseded"]
+assert client.post(f"{base}/scan", json={"expected_revision": "old"}).json()["superseded"]
+listed = client.get(f"{base}/claims", params={"status": "contradicted,review"}).json()
+assert listed["has_evidence"] and {c["status"] for c in listed["claims"]} == {"contradicted", "review"}
+assert len(client.get(f"{base}/claims", params={"file": "main.tex"}).json()["claims"]) == 3
+bad = [c for c in listed["claims"] if c["status"] == "contradicted"][0]
+# UTF-16 columns: the emoji is 1 code point but 2 UTF-16 units, so ch is one more than the code point column
+line = open(os.path.join(run, "paper", R), encoding="utf-8").read().split("\n")[bad["anchor"]["line"] - 1]
+assert bad["anchor"]["ch"] == line.index("0.820") + 1 and bad["anchor"]["len16"] == 5
+node = shutil.which("node")
+if node:
+    js = ("const [t, a] = [process.argv[1], JSON.parse(process.argv[2])];"
+          "const l = t.split('\\n')[a.line - 1]; process.stdout.write(l.slice(a.ch, a.ch + a.len16));")
+    out = subprocess.run([node, "-e", js, open(os.path.join(run, "paper", R), encoding="utf-8").read(),
+                          json.dumps(bad["anchor"])], capture_output=True, text=True, encoding="utf-8")
+    assert out.stdout == "0.820", out
+# detail: the evidence row with the cell used, and the exact correction
+det = client.get(f"{base}/claims/{bad['claim_id']}").json()
+src = det["sources"][0]
+assert src["source"] == "results.csv" and src["header"][src["column"]] == "value" and src["row"][src["column"]] == "0.910"
+assert src["row"][5] == "recall" and src["record"] == 3
+assert det["proposal"]["old"] == "0.820" and det["proposal"]["new"] == "0.910" and det["proposal"]["ch"] == bad["anchor"]["ch"]
+assert client.get(f"{base}/claims/c_nothing").status_code == 404
+# link the ambiguous "F1 was 0.82." to the fusion test result: it becomes verified by the author's link
+amb = [c for c in listed["claims"] if c["anchor"]["text"] == "0.82"][0]
+ad = client.get(f"{base}/claims/{amb['claim_id']}").json()
+assert len(ad["candidate_sources"]) == 3 and ad["proposal"] is None
+key = [s_["logical_key"] for s_ in ad["candidate_sources"] if "model=fusion" in s_["logical_key"]
+       and "split=test" in s_["logical_key"]][0]
+assert client.post(f"{base}/links", json={"claim_id": amb["claim_id"], "logical_key": "src|nope"}).status_code == 400
+assert client.post(f"{base}/links", json={"claim_id": amb["claim_id"], "logical_key": key,
+                                         "expected_revision": "older"}).status_code == 409
+lk = client.post(f"{base}/links", json={"claim_id": amb["claim_id"], "logical_key": key}).json()
+assert lk["claim"]["status"] == "direct" and lk["claim"]["reason"] == "linked_by_author", lk["claim"]
+wrong_metric = client.post(f"{base}/links", json={"claim_id": bad["claim_id"], "logical_key": key})
+assert wrong_metric.status_code == 400 and "f1" in wrong_metric.json()["detail"]   # recall can't link to an F1 result
+# a link survives new snapshots of the same file (it uses the result's identity)
+evidence.open_store(run).import_table("results.csv", open(os.path.join(FIX, "results_reordered.csv"), "rb").read(),
+                                      MAPPING)
+again = client.post(f"{base}/scan", json={}).json()
+assert [c for c in again["claims"] if c["claim_id"] == amb["claim_id"]][0]["reason"] == "linked_by_author"
+# unlink: back to review
+client.post(f"{base}/links", json={"claim_id": amb["claim_id"], "logical_key": ""})
+assert [c for c in client.get(f"{base}/claims").json()["claims"] if c["claim_id"] == amb["claim_id"]][0]["status"] == "review"
+# an exception note keeps the status and is shown with the finding
+assert client.post(f"{base}/decisions", json={"claim_id": bad["claim_id"], "reason": " "}).status_code == 400
+assert client.post(f"{base}/decisions", json={"claim_id": bad["claim_id"], "action": "hide", "reason": "x"}).status_code == 400
+nd = client.post(f"{base}/decisions", json={"claim_id": bad["claim_id"], "reason": "Recall from the rerun."}).json()
+assert nd["claim"]["exception"] == "Recall from the rerun." and nd["claim"]["status"] in ("contradicted", "review")
+hist = client.get(f"{base}/claims/{bad['claim_id']}").json()["history"]
+assert [h["action"] for h in hist][-1] == "exception" and hist[-1]["revision"]
+# export: shareable, no absolute paths or source file contents
+md = client.get(f"{base}/export").text
+js_ = client.get(f"{base}/export", params={"format": "json"}).json()
+assert md.startswith("# Results check") and "Recall from the rerun." in md and config.RUNS_DIR not in md
+assert js_["summary"]["claims"] == len(js_["claims"]) and "study,dataset" not in json.dumps(js_)
+# stale after an edit; the editor's scan replaces it
+with open(os.path.join(run, "paper", R), "a", encoding="utf-8") as f:
+    f.write("\n")
+assert client.get(f"{base}/claims").json()["report"]["freshness"] == "stale"
+assert client.post(f"{base}/links", json={"claim_id": amb["claim_id"], "logical_key": key}).status_code == 409
+# a project without evidence: checked, nothing saved, the page offers to add results
+old = os.path.basename(project(results=None))
+d = client.post(f"/api/projects/{old}/evidence/scan", json={}).json()
+assert d["saved"] is False and d["report"]["summary"]["review"] >= 10
+assert client.get(f"/api/projects/{old}/evidence/claims").json() == {"report": None, "has_evidence": False}
+assert client.get(f"/api/projects/{old}/evidence/export").status_code == 404
+assert not os.path.exists(os.path.join(config.RUNS_DIR, old, "evidence"))
+
 print("ALL VERIFICATION TESTS PASSED")

@@ -22,6 +22,7 @@ from . import config, ingest, latex, llm, net, pipeline, voice, workspace
 from .config import DEFAULT_SEARCH, DEFAULT_WRITER, TEMPLATE_LABELS
 from . import evidence
 from .evidence import capture
+from .verification import report as vreport
 
 
 def _code_stamp() -> str:
@@ -745,6 +746,118 @@ class ExcerptBody(BaseModel):
 @app.post("/api/projects/{pid}/evidence/excerpts")
 def evidence_excerpt(pid: str, body: ExcerptBody):
     return _ev(evidence.open_store(_run(pid)).add_excerpt, body.source, body.start, body.end, body.text, body.note)
+
+
+# ----- verification: claims in the paper checked against the evidence (paperscriptor/verification) -----
+def _claims_view(rep: dict | None, status: str = "", file: str = "") -> dict:
+    if rep is None:
+        return {"report": None}
+    claims = [c for c in rep["claims"] if (not status or c["status"] in status.split(","))
+              and (not file or c["anchor"]["path"] == file)]
+    head = {k: rep[k] for k in ("revision", "evidence_version", "freshness", "summary", "message", "coverage",
+                                "created", "main")}
+    return {"report": head, "claims": claims}
+
+
+class ScanBody(BaseModel):
+    expected_revision: str = ""
+
+
+@app.post("/api/projects/{pid}/evidence/scan")
+def evidence_scan(pid: str, body: ScanBody | None = None):
+    """Check the paper against the evidence now (fast; no model). The response says whether the files changed after
+    the caller's expected revision, so a page can drop results computed for older text."""
+    run = _run(pid)
+    rep = _ws(vreport.verify_project, run)
+    view = _claims_view(rep)
+    view["saved"] = evidence.has_store(run)
+    view["superseded"] = bool(body and body.expected_revision and body.expected_revision != rep["revision"])
+    return view
+
+
+@app.get("/api/projects/{pid}/evidence/claims")
+def evidence_claims(pid: str, status: str = "", file: str = ""):
+    run = _run(pid)
+    view = _claims_view(vreport.latest_report(run), status, file)
+    view["has_evidence"] = evidence.has_store(run) and bool(evidence.open_store(run).list_sources())
+    return view
+
+
+@app.get("/api/projects/{pid}/evidence/claims/{claim_id}")
+def evidence_claim(pid: str, claim_id: str):
+    detail = vreport.claim_detail(_run(pid), claim_id)
+    if detail is None:
+        raise HTTPException(404, "This finding is no longer in the latest check. Rescan.")
+    return detail
+
+
+class LinkBody(BaseModel):
+    claim_id: str
+    logical_key: str = ""          # empty: remove the author's link
+    expected_revision: str = ""
+
+
+@app.post("/api/projects/{pid}/evidence/links")
+def evidence_link(pid: str, body: LinkBody):
+    """Link a claim to one result (by its identity, so the link survives new snapshots of the same file)."""
+    run = _run(pid)
+    rep = vreport.latest_report(run)
+    claim = vreport.find_claim(rep, body.claim_id) if rep else None
+    if claim is None:
+        raise HTTPException(404, "This finding is no longer in the latest check. Rescan.")
+    if rep["freshness"] != "current" or (body.expected_revision and body.expected_revision != rep["revision"]):
+        raise HTTPException(409, "The paper or the results changed since this check. Rescan, then link again.")
+    if claim["type"] != "value":
+        raise HTTPException(400, "Only a single reported value can be linked to a result.")
+    store = evidence.open_store(run)
+    if body.logical_key:
+        obs = store.observations(key=body.logical_key)
+        if not obs:
+            raise HTTPException(400, "That result isn't in this project's current evidence.")
+        wanted = claim["context"].get("metric")
+        wanted = set(wanted) if isinstance(wanted, list) else {wanted}
+        if obs[0]["metric"] not in wanted:
+            raise HTTPException(400, f"That result is {obs[0]['metric']}, but the sentence reports "
+                                     f"{' or '.join(sorted(map(str, wanted)))}.")
+    store.add_decision(body.claim_id, rep["revision"], rep["evidence_version"],
+                       "link" if body.logical_key else "unlink", json.dumps({"logical_key": body.logical_key}))
+    new = vreport.verify_project(run)
+    return {"claim": vreport.find_claim(new, body.claim_id), "report": _claims_view(new)["report"]}
+
+
+class DecisionBody(BaseModel):
+    claim_id: str
+    action: str = "exception"
+    reason: str
+
+
+@app.post("/api/projects/{pid}/evidence/decisions")
+def evidence_decision(pid: str, body: DecisionBody):
+    """Explain why a finding is acceptable. It is recorded with the paper and evidence versions and shown with the
+    finding; the finding keeps its status."""
+    run = _run(pid)
+    rep = vreport.latest_report(run)
+    if body.action != "exception":
+        raise HTTPException(400, "Unknown action.")
+    if not body.reason.strip():
+        raise HTTPException(400, "Write a short reason.")
+    if not rep or not vreport.find_claim(rep, body.claim_id):
+        raise HTTPException(404, "This finding is no longer in the latest check. Rescan.")
+    d = evidence.open_store(run).add_decision(body.claim_id, rep["revision"], rep["evidence_version"], "exception",
+                                              body.reason.strip()[:1000])
+    new = vreport.verify_project(run)
+    return {"decision": d, "claim": vreport.find_claim(new, body.claim_id)}
+
+
+@app.get("/api/projects/{pid}/evidence/export")
+def evidence_export(pid: str, format: str = "md"):
+    from fastapi.responses import Response
+    rep = vreport.latest_report(_run(pid))
+    if rep is None:
+        raise HTTPException(404, "Check the paper first.")
+    fmt = "json" if format == "json" else "md"
+    return Response(vreport.export(rep, fmt), media_type="application/json" if fmt == "json" else "text/markdown",
+                    headers={"Content-Disposition": f'attachment; filename="results-check.{fmt}"'})
 
 
 class CommentBody(BaseModel):

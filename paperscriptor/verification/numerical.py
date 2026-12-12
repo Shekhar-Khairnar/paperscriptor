@@ -199,9 +199,17 @@ def _evidence_ref(o: dict) -> dict:
     return ref
 
 
+def utf16_len(s: str) -> int:
+    return len(s.encode("utf-16-le")) // 2
+
+
 def _anchor(unit, start: int, end: int, files: dict) -> dict:
+    """start/end: code point offsets in the file (Python). ch/len16: the column in its line and the length in UTF-16
+    code units, as browser editors count them (an emoji is one code point but two UTF-16 units)."""
     text = files[unit.path]
+    line_start = text.rfind("\n", 0, start) + 1
     return {"path": unit.path, "start": start, "end": end, "line": text.count("\n", 0, start) + 1,
+            "ch": utf16_len(text[line_start:start]), "len16": utf16_len(text[start:end]),
             "text": text[start:end], "sentence": re.sub(r"\s+", " ", unit.raw).strip()[:400]}
 
 

@@ -6,14 +6,17 @@ latest_report() marks every claim "stale" until the project is checked again. Pr
 checked too (every measured number then needs review), but nothing is written for them.
 """
 
+import csv
 import hashlib
+import io
 import json
 import os
 import time
+from types import SimpleNamespace
 
 from .. import evidence, workspace
 from .extract import scan_project
-from .numerical import ALIASES_VERSION, FORMULA_VERSION, Evidence, check_scan
+from .numerical import ALIASES_VERSION, FORMULA_VERSION, Evidence, _compare_value, _evidence_ref, check_scan, dec, show
 
 SCHEMA_VERSION = 1
 STATUSES = ("direct", "derived", "review", "contradicted")
@@ -37,6 +40,8 @@ REASON_TEXT = {
     "count_mismatch": "your results give a different count",
     "calculation_mismatch": "the calculation from your results gives a different value",
     "comparison_contradicted": "your results show the opposite",
+    "linked_by_author": "matches the result you linked",
+    "link_missing": "the result you linked is no longer in your evidence; link it again",
 }
 
 
@@ -70,6 +75,7 @@ def verify_project(run: str, cancelled=None, save: bool = True, main: str | None
     store = evidence.open_store(run) if evidence.has_store(run) else None
     ev = Evidence(store.observations() if store else [])
     claims = check_scan(scan, ev)
+    _apply_decisions(claims, store)
     seen: dict = {}
     for c in claims:  # the same sentence twice in one file: keep ids unique and stable
         n = seen.get(c["claim_id"], 0)
@@ -109,6 +115,40 @@ def verify_project(run: str, cancelled=None, save: bool = True, main: str | None
         os.replace(tmp, path)
         store.save_claims(report["revision"], claims)
     return report
+
+
+def _apply_decisions(claims: list, store) -> None:
+    """Author decisions: a link picks the observation for a claim (by logical key, so it survives new snapshots); an
+    exception records why a finding is acceptable without changing its status."""
+    if store is None:
+        return
+    by_claim: dict = {}
+    for d in store.decisions():
+        by_claim.setdefault(d["claim_id"], []).append(d)
+    for c in claims:
+        history = by_claim.get(c["claim_id"], [])
+        if not history:
+            continue
+        c["decisions"] = [{"action": d["action"], "reason": d["reason"], "time": d["time"]} for d in history]
+        exceptions = [d for d in history if d["action"] == "exception"]
+        if exceptions:
+            c["exception"] = exceptions[-1]["reason"]
+        links = [d for d in history if d["action"] in ("link", "unlink")]
+        if not links or links[-1]["action"] != "link" or c["type"] != "value":
+            continue
+        key = json.loads(links[-1]["reason"]).get("logical_key", "")
+        obs = store.observations(key=key)
+        c["linked_by_author"] = True
+        if len(obs) != 1 or obs[0]["decimal_value"] is None:
+            c.update(status="review", reason="link_missing", evidence=[], calculation=None)
+            continue
+        r = c["reported"]
+        n = SimpleNamespace(value=r["value"], percent=r.get("percent", False), decimals=r.get("decimals", 0),
+                            approx=r.get("approximate", False))
+        status, reason, calc = _compare_value(n, obs[0])
+        c.update(status=status, reason="linked_by_author" if status == "direct" else reason,
+                 evidence=[_evidence_ref(obs[0])], calculation=calc)
+        c.pop("candidates", None)
 
 
 def latest_report(run: str) -> dict | None:
@@ -176,3 +216,108 @@ def render_text(report: dict) -> str:
     if cov["hidden_numbers"]:
         lines.append("Not checked (numbers inside macros): " + ", ".join(cov["hidden_numbers"]))
     return "\n".join(lines)
+
+
+def find_claim(report: dict, claim_id: str) -> dict | None:
+    return next((c for c in report["claims"] if c["claim_id"] == claim_id), None)
+
+
+def source_row(store, ref: dict) -> dict:
+    """The evidence cell in its file: the header and the row (CSV/TSV), or the JSON pointer and value."""
+    snap = store.snapshot(ref["snapshot_id"])
+    src = next((s for s in store.list_sources() if s["id"] == snap["source_id"]), {})
+    out = {"source": src.get("display_name", ""), "snapshot_id": snap["id"], "sha256": snap["sha256"],
+           "format": snap["format"], "value": ref["value"], "unit": ref["unit"]}
+    if ref.get("pointer"):
+        out["pointer"] = ref["pointer"]
+        return out
+    text = store.content(snap["id"]).replace("\r\n", "\n").replace("\r", "\n")
+    delim = "\t" if snap["format"] == "tsv" else ","
+    rows = list(csv.reader(io.StringIO(text, newline=""), delimiter=delim))
+    header = rows[0] if rows else []
+    data = [r for r in rows[1:] if any(c.strip() for c in r)]
+    rec = ref.get("record") or 0
+    row = data[rec - 1] if 0 < rec <= len(data) else []
+    col = header.index(ref["column"]) if ref.get("column") in header else -1
+    out.update(header=header, row=row, column=col, record=rec, line_start=ref.get("line_start"),
+               line_end=ref.get("line_end"))
+    return out
+
+
+def claim_detail(run: str, claim_id: str) -> dict | None:
+    """A claim of the latest report with its evidence cells, candidates and decision history."""
+    report = latest_report(run)
+    claim = find_claim(report, claim_id) if report else None
+    if claim is None:
+        return None
+    store = evidence.open_store(run)
+    claim = dict(claim)
+    claim["sources"] = [source_row(store, e) for e in claim.get("evidence") or []]
+    claim["candidate_sources"] = [dict(source_row(store, e), logical_key=_key_of(store, e))
+                                  for e in claim.get("candidates") or []]
+    claim["history"] = store.decisions(claim_id)
+    claim["proposal"] = proposal(claim)
+    claim["report_freshness"] = report["freshness"]
+    return claim
+
+
+def _key_of(store, ref: dict) -> str:
+    obs = [o for o in store.observations(snapshot_id=ref["snapshot_id"], active_only=False)
+           if o["id"] == ref["observation_id"]]
+    return obs[0]["logical_key"] if obs else ""
+
+
+def proposal(claim: dict) -> dict | None:
+    """The exact replacement for a contradicted value: the evidence value at the precision and in the form the paper
+    used (percent stays percent, the original suffix is kept). None when there is nothing safe to propose."""
+    if claim["type"] != "value" or claim["status"] != "contradicted" or len(claim.get("evidence") or []) != 1:
+        return None
+    ref, r = claim["evidence"][0], claim["reported"]
+    v = dec(ref["decimal"])
+    if v is None:
+        return None
+    if r.get("percent") and (ref["unit"] or "").lower() in ("fraction", "", "ratio", "proportion"):
+        v = v * 100
+    places = r.get("decimals", 0)
+    shown = show(v, places) if places < max(0, -v.as_tuple().exponent) else v
+    old = claim["anchor"]["text"]
+    digits = old.lstrip("+-−").split("\\")[0].rstrip("% ")
+    tail = old[old.find(digits) + len(digits):] if digits and digits in old else ""
+    new = f"{shown:f}" + tail
+    if old.startswith("−") and new.startswith("-"):
+        new = "−" + new[1:]
+    a = claim["anchor"]
+    return {"path": a["path"], "line": a["line"], "ch": a["ch"], "len16": a["len16"], "start": a["start"],
+            "end": a["end"], "old": old, "new": new}
+
+
+def export(report: dict, fmt: str = "md") -> str:
+    """A shareable summary: claims, statuses, reasons and values. No source file contents, absolute paths, hashes of
+    private files or secrets."""
+    rows = [{"path": c["anchor"]["path"], "line": c["anchor"]["line"], "text": c["anchor"]["text"],
+             "status": c["status"], "reason": c["reason"], "explanation": c["explanation"],
+             "context": c.get("context") or {}, "evidence_values": [e["value"] for e in c.get("evidence") or []],
+             "exception": c.get("exception")} for c in report["claims"]]
+    if fmt == "json":
+        return json.dumps({"schema_version": SCHEMA_VERSION, "summary": report["summary"],
+                           "freshness": report["freshness"], "claims": rows}, indent=1, ensure_ascii=False)
+    s = report["summary"]
+    out = ["# Results check", "", f"{report['message']}." + (" This report is out of date." if
+                                                            report["freshness"] == "stale" else ""), "",
+           "| Status | Count |", "|---|---|"] + [f"| {k} | {s[k]} |" for k in STATUSES] + [""]
+    for status in ("contradicted", "review"):
+        part = [r for r in rows if r["status"] == status]
+        if part:
+            out += [f"## {status.capitalize()}", ""]
+            for r in part:
+                ctx = ", ".join(f"{k}={v}" for k, v in r["context"].items() if v not in (None, "", []))
+                line = f"- {r['path']}:{r['line']} `{r['text']}`: {r['explanation']}"
+                if ctx:
+                    line += f" ({ctx})"
+                if r["evidence_values"]:
+                    line += f"; results: {', '.join(r['evidence_values'])}"
+                if r["exception"]:
+                    line += f". Author's note: {r['exception']}"
+                out.append(line)
+            out.append("")
+    return "\n".join(out)

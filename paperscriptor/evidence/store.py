@@ -357,6 +357,26 @@ class EvidenceStore:
                            "l.claim_id = c.id AND l.project_id = c.project_id WHERE c.project_id = ? ORDER BY c.path, "
                            "c.span_start", (self.project_id,))
 
+    def add_decision(self, claim_id: str, revision: str, evidence_version: str, action: str, reason: str = "") -> dict:
+        """Record an author's decision about a claim (exception, link, unlink). It never changes the evidence status."""
+        with _lock(self.path):
+            con = self._con()
+            try:
+                cur = con.execute("INSERT INTO review_decisions (project_id, claim_id, revision, evidence_version, action,"
+                                  " reason, time) VALUES (?,?,?,?,?,?,?)",
+                                  (self.project_id, claim_id, revision, evidence_version, action, reason, time.time()))
+                rid = cur.lastrowid
+            finally:
+                con.close()
+        return self._query("SELECT * FROM review_decisions WHERE id = ?", (rid,))[0]
+
+    def decisions(self, claim_id: str | None = None) -> list[dict]:
+        sql, args = "SELECT * FROM review_decisions WHERE project_id = ?", [self.project_id]
+        if claim_id:
+            sql += " AND claim_id = ?"
+            args.append(claim_id)
+        return self._query(sql + " ORDER BY time, id", args)
+
     def excerpts(self) -> list[dict]:
         return self._query("SELECT * FROM excerpts WHERE project_id = ? ORDER BY created", (self.project_id,))
 
