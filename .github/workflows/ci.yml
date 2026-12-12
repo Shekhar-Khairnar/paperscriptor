@@ -36,7 +36,7 @@ jobs:
         run: python -m pyflakes paperscriptor
       - name: Ruff and mypy on the new modules
         run: |
-          python -m ruff check paperscriptor/net.py paperscriptor/evidence paperscriptor/verification tests/test_evidence.py tests/test_verification.py tests/test_consistency.py tests/test_network.py tests/test_measures.py tests/smoke_package.py tests/smoke_latex.py
+          python -m ruff check paperscriptor/net.py paperscriptor/evidence paperscriptor/verification tests/test_evidence.py tests/test_verification.py tests/test_consistency.py tests/test_scan_jobs.py tests/test_network.py tests/test_measures.py tests/smoke_package.py tests/smoke_latex.py
           python -m mypy paperscriptor/net.py paperscriptor/evidence paperscriptor/verification
       - name: Package smoke test (wheel installed outside the repository)
         run: python tests/smoke_package.py --install

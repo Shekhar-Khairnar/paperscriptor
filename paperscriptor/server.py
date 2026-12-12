@@ -14,7 +14,7 @@ import webbrowser
 import requests
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -22,6 +22,7 @@ from . import config, ingest, latex, llm, net, pipeline, voice, workspace
 from .config import DEFAULT_SEARCH, DEFAULT_WRITER, TEMPLATE_LABELS
 from . import evidence
 from .evidence import capture
+from .verification import jobs as vjobs
 from .verification import report as vreport
 
 
@@ -761,18 +762,56 @@ def _claims_view(rep: dict | None, status: str = "", file: str = "") -> dict:
 
 class ScanBody(BaseModel):
     expected_revision: str = ""
+    background: bool | None = None   # None: in the background when the paper is long (vjobs.BACKGROUND_CHARS)
 
 
 @app.post("/api/projects/{pid}/evidence/scan")
 def evidence_scan(pid: str, body: ScanBody | None = None):
-    """Check the paper against the evidence now (fast; no model). The response says whether the files changed after
-    the caller's expected revision, so a page can drop results computed for older text."""
+    """Check the paper against the evidence (no model). A short paper is checked in the request; a long one (or
+    background=true) in a job: the answer is then 202 {"job": ...}, to poll at /evidence/scan/{job_id}. The
+    response says whether the files changed after the caller's expected revision, so a page can drop results
+    computed for older text."""
     run = _run(pid)
+    body = body or ScanBody()
+    background = body.background
+    if background is None:
+        background = _ws(vreport.current_revision, run)[1] > vjobs.BACKGROUND_CHARS
+    if background:
+        job = vjobs.start(run, body.expected_revision)
+        return JSONResponse({"job": job.view()}, status_code=202)
+    vjobs.cancel_run(run)   # this check is newer than any background one
     rep = _ws(vreport.verify_project, run)
     view = _claims_view(rep)
     view["saved"] = evidence.has_store(run)
-    view["superseded"] = bool(body and body.expected_revision and body.expected_revision != rep["revision"])
+    view["superseded"] = bool(body.expected_revision and body.expected_revision != rep["revision"])
     return view
+
+
+def _scan_job(pid: str, job_id: str) -> vjobs.ScanJob:
+    job = vjobs.get(job_id)
+    if job is None or job.run != _run(pid):
+        raise HTTPException(404, "This check is no longer known. Check again.")
+    return job
+
+
+@app.get("/api/projects/{pid}/evidence/scan/{job_id}")
+def evidence_scan_job(pid: str, job_id: str):
+    """A background check: its phase while it runs; the findings once it is done."""
+    job = _scan_job(pid, job_id)
+    out: dict = {"job": job.view()}
+    if job.status == "done" and job.result is not None:
+        out.update(_claims_view(job.result))
+        out["saved"] = evidence.has_store(job.run)
+        out["superseded"] = job.superseded or bool(job.expected_revision and
+                                                    job.expected_revision != job.result["revision"])
+    return out
+
+
+@app.post("/api/projects/{pid}/evidence/scan/{job_id}/cancel")
+def evidence_scan_cancel(pid: str, job_id: str):
+    """Stop a background check. It saves nothing; the last saved report stays."""
+    _scan_job(pid, job_id)
+    return {"job": vjobs.cancel(job_id).view()}
 
 
 @app.get("/api/projects/{pid}/evidence/claims")

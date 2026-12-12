@@ -839,7 +839,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
 
   // ----- Evidence: every measured number checked against the project's results (verification/) -----
   const ev = { report: null, claims: [], filter: "problems", open: null, seq: 0, version: null, marks: [], timer: null,
-               hasEvidence: false, preview: null };
+               hasEvidence: false, preview: null, job: null };
   const EV_LABEL = { contradicted: "Contradicted", review: "Needs review", direct: "Verified", derived: "Verified" };
   const EV_ICON = { contradicted: "✕", review: "?", direct: "✓", derived: "✓" };
   const evFilters = [
@@ -853,7 +853,8 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   // a statement that disagrees with another part of the paper, not with the results file
   function evLabel(c) { return c.type === "consistency" && c.status === "contradicted" ? "Disagrees" : EV_LABEL[c.status]; }
   function evReset() {
-    ev.report = null; ev.claims = []; ev.open = null; ev.seq++; ev.version = null; ev.preview = null;
+    ev.report = null; ev.claims = []; ev.open = null; ev.seq++; ev.version = null; ev.preview = null; ev.job = null;
+    $("evStop").hidden = true;
     evClearMarks(); evBadge();
   }
   async function loadEvidence() {
@@ -866,17 +867,44 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (!d.report || d.report.freshness === "stale") return evScan();
     evTake(d);
   }
+  // a long paper is checked in the background (202 + job): poll it, and let the author stop it
   async function evScan() {
     if (!ed.id) return;
     const seq = ++ev.seq;
     $("evScan").disabled = true; $("evSummary").textContent = "Checking…";
     try {
-      const d = await api("/evidence/scan", {});
+      let d = await api("/evidence/scan", {});
       if (seq !== ev.seq) return;          // a newer check was started: drop this one
+      if (d.job) {
+        ev.job = d.job.id; $("evStop").hidden = false; $("evStop").disabled = false;
+        while (d.job.status === "running") {
+          $("evSummary").textContent = `Checking a long paper: ${d.job.phase}… (${Math.round(d.job.seconds)} s)`;
+          await new Promise(res => setTimeout(res, 500));
+          if (seq !== ev.seq) return;
+          d = await apiGet(`/evidence/scan/${d.job.id}`);
+          if (seq !== ev.seq) return;
+        }
+        if (d.job.status === "error") throw new Error(d.job.error || "The check failed.");
+        if (d.job.status === "cancelled") {
+          renderEvidence();                // the last saved findings stay
+          $("evSummary").textContent = "Check stopped. Nothing was saved" + (ev.report ? "; the findings below are from the last check." : ".");
+          return;
+        }
+      }
       ev.hasEvidence = d.saved;
       evTake(d);
+      if (d.superseded && ev.report) { ev.report.freshness = "stale"; renderEvidence(); }  // the paper changed meanwhile
     } catch (err) { if (seq === ev.seq) $("evSummary").textContent = err.message; }
-    finally { $("evScan").disabled = false; }
+    finally {
+      if (seq === ev.seq) { ev.job = null; $("evStop").hidden = true; }
+      $("evScan").disabled = false;
+    }
+  }
+  async function evStopScan() {
+    if (!ev.job) return;
+    $("evStop").disabled = true;
+    try { await api(`/evidence/scan/${ev.job}/cancel`); }
+    catch (err) { $("evSummary").textContent = err.message; }
   }
   function evTake(d) {
     ev.report = d.report; ev.claims = d.claims || []; ev.version = ed.data?.version ?? null;
@@ -1160,6 +1188,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     }
   }
   $("evScan").addEventListener("click", evScan);
+  $("evStop").addEventListener("click", evStopScan);
   $("evStaleScan").addEventListener("click", evScan);
 
   // ----- compare two versions in readable text, and bring back single parts -----

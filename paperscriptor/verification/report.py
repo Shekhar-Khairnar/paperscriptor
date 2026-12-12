@@ -71,14 +71,21 @@ def _report_path(run: str) -> str:
     return os.path.join(run, evidence.store.EVIDENCE_DIR, "reports", "latest.json")
 
 
-def verify_project(run: str, cancelled=None, save: bool = True, main: str | None = None) -> dict:
-    """main: the main file, when the editor state doesn't exist yet (the end of a pipeline run)."""
+def verify_project(run: str, cancelled=None, save: bool = True, main: str | None = None, progress=None) -> dict:
+    """main: the main file, when the editor state doesn't exist yet (the end of a pipeline run). progress(phase) is
+    called before each phase; it may raise to stop the check (a background job does that when it is cancelled)."""
     state = {"main": main} if main else workspace.load_state(run)
     paper = os.path.join(run, "paper")
+    if progress:
+        progress("reading the paper")
     scan = scan_project(paper, state["main"], cancelled)
     store = evidence.open_store(run) if evidence.has_store(run) else None
+    if progress:
+        progress("checking numbers")
     ev = Evidence(store.observations() if store else [])
     claims = check_scan(scan, ev)
+    if progress:
+        progress("comparing parts of the paper")
     claims = check_consistency(scan, ev, claims) + claims
     _apply_decisions(claims, store)
     seen: dict = {}
@@ -116,15 +123,27 @@ def verify_project(run: str, cancelled=None, save: bool = True, main: str | None
               "summary": dict(counts, claims=len(claims), consistency=between), "message": message, "coverage": coverage,
               "claims": claims}
     if save:
-        path = _report_path(run)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = path + ".part"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(report, f, indent=1)
-        os.replace(tmp, path)
-        if store is not None:
-            store.save_claims(report["revision"], claims)
+        save_report(run, report)
     return report
+
+
+def save_report(run: str, report: dict) -> None:
+    """Keep a report as the project's latest (a background check saves only when it finished and wasn't cancelled)."""
+    path = _report_path(run)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".part"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=1)
+    os.replace(tmp, path)
+    if evidence.has_store(run):
+        evidence.open_store(run).save_claims(report["revision"], report["claims"])
+
+
+def current_revision(run: str, main: str | None = None) -> tuple[str, int]:
+    """The manuscript revision now and its size in characters (the files the main file includes)."""
+    from .extract import reachable_files
+    files, _ = reachable_files(os.path.join(run, "paper"), main or workspace.load_state(run)["main"])
+    return manuscript_revision(files), sum(len(t) for t in files.values())
 
 
 def _apply_decisions(claims: list, store) -> None:
