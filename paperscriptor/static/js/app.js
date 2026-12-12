@@ -839,7 +839,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
 
   // ----- Evidence: every measured number checked against the project's results (verification/) -----
   const ev = { report: null, claims: [], filter: "problems", open: null, seq: 0, version: null, marks: [], timer: null,
-               hasEvidence: false, preview: null, job: null };
+               hasEvidence: false, preview: null, job: null, sources: [] };
   const EV_LABEL = { contradicted: "Contradicted", review: "Needs review", direct: "Verified", derived: "Verified" };
   const EV_ICON = { contradicted: "✕", review: "?", direct: "✓", derived: "✓" };
   const evFilters = [
@@ -853,7 +853,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   // a statement that disagrees with another part of the paper, not with the results file
   function evLabel(c) { return c.type === "consistency" && c.status === "contradicted" ? "Disagrees" : EV_LABEL[c.status]; }
   function evReset() {
-    ev.report = null; ev.claims = []; ev.open = null; ev.seq++; ev.version = null; ev.preview = null; ev.job = null;
+    ev.report = null; ev.claims = []; ev.open = null; ev.seq++; ev.version = null; ev.preview = null; ev.job = null; ev.sources = [];
     $("evStop").hidden = true;
     evClearMarks(); evBadge();
   }
@@ -864,6 +864,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     try { d = await apiGet("/evidence/claims"); } catch (err) { $("evSummary").textContent = err.message; return; }
     if (seq !== ev.seq) return;
     ev.hasEvidence = d.has_evidence;
+    loadSources();
     if (!d.report || d.report.freshness === "stale") return evScan();
     evTake(d);
   }
@@ -931,7 +932,8 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     $("evStale").hidden = !(r && r.freshness === "stale");
     $("evExport").hidden = !r;
     if (r) $("evExport").href = `/api/projects/${ed.id}/evidence/export?format=md`;
-    renderEvPreview();
+    if (!(ev.preview && $("evPreview").contains(document.activeElement))) renderEvPreview();  // keep the form being edited
+    renderSources();
     if (!r) { $("evSummary").textContent = ""; $("evFilters").innerHTML = ""; return; }
     const s = r.summary, verified = s.direct + s.derived;
     const between = s.consistency || 0, statements = s.claims - between;
@@ -1127,44 +1129,258 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     });
     box.appendChild(f); ta.focus();
   }
-  // add a results file: preview the guessed column mapping, then import it as shown
+  // ----- results files and their columns: which column holds the dataset, model, measure, value... -----
+  // A new upload and a file already in the project use the same editor. Every change is previewed on the server
+  // (nothing saved) so the author sees how many values are read and what is still missing before saving.
+  const EV_ROLES = [["dataset", "Dataset"], ["model", "Model"], ["metric", "Measure"], ["split", "Split"],
+                    ["aggregation", "Aggregation"], ["value", "Value"], ["unit", "Unit"]];
+  const EV_MORE = [["seed", "Seed"], ["fold", "Fold"], ["cohort", "Cohort"], ["run", "Run"], ["time_point", "Time point"],
+                   ["hardware", "Hardware"]];
+  const evNorm = h => String(h || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  async function loadSources() {
+    try { ev.sources = (await apiGet("/evidence")).sources.filter(s => s.kind === "table"); }
+    catch { ev.sources = []; }
+    renderSources();
+  }
+  function renderSources() {
+    const box = $("evSources"); box.innerHTML = "";
+    const list = ev.sources || [];
+    box.hidden = !list.length || !!ev.preview;
+    for (const s of list) {
+      const row = document.createElement("div"); row.className = "ev-source";
+      const name = document.createElement("span"); name.className = "ev-source-name"; name.textContent = s.display_name;
+      const info = document.createElement("span"); info.className = "ev-source-info";
+      info.textContent = `${s.active?.n_records ?? 0} rows · ` + (s.mapping_confirmed ? "columns checked" : "columns guessed");
+      if (!s.mapping_confirmed) info.classList.add("ev-guessed");
+      const b = document.createElement("button"); b.type = "button"; b.className = "btn-sm"; b.textContent = "Columns";
+      b.setAttribute("aria-label", `Columns of ${s.display_name}`);
+      b.addEventListener("click", () => evOpenSource(s.display_name));
+      row.append(name, info, b); box.appendChild(row);
+    }
+  }
+  async function evOpenSource(name) {
+    let d;
+    try { d = await api(`/evidence/sources/${encodeURIComponent(name)}/preview`, {}); }
+    catch (err) { $("evSummary").textContent = err.message; return; }
+    evOpenEditor({ mode: "source", source: name, data: d });
+  }
+  function evOpenEditor(p) {
+    p.mapping = JSON.parse(JSON.stringify(p.data.mapping)); p.seq = 0; p.error = "";
+    ev.preview = p; renderEvidence();
+    $("evPreview").querySelector("select, input")?.focus();
+  }
+  // the role a dimension has now: a column, a constant, "doesn't apply" or absent
+  function evRoleValue(m, r) {
+    if (m.columns[r] !== undefined) return "col:" + m.columns[r];
+    if (m.constants[r] !== undefined) return "const";
+    if ((m.inapplicable || []).includes(r)) return "na";
+    return "";
+  }
+  function evSetRole(m, r, v) {
+    delete m.columns[r]; delete m.constants[r]; m.inapplicable = (m.inapplicable || []).filter(x => x !== r);
+    if (v.startsWith("col:")) {
+      const h = v.slice(4);
+      m.columns[r] = h;
+      for (const [k, col] of Object.entries(m.metrics)) if (col === h) delete m.metrics[k];
+      for (const [k, col] of Object.entries(m.extra_dimensions)) if (col === h) delete m.extra_dimensions[k];
+    } else if (v === "const") m.constants[r] = "";
+    else if (v === "na") m.inapplicable.push(r);
+  }
+  function evSample(d, h) {
+    const j = d.headers.indexOf(h);
+    const vals = [...new Set(d.sample_rows.map(r => r[j]).filter(x => x !== undefined && String(x).trim() !== ""))];
+    return vals.slice(0, 2).join(", ");
+  }
+  function evRoleField(p, r, label) {
+    const m = p.mapping, d = p.data, id = `evRole-${r}`;
+    const wrap = document.createElement("div"); wrap.className = "ev-map-row";
+    const l = document.createElement("label"); l.htmlFor = id; l.textContent = label;
+    const sel = document.createElement("select"); sel.id = id; sel.dataset.key = r;
+    const opts = [["", "Not in this file"]];
+    for (const h of d.headers) { const s = evSample(d, h); opts.push(["col:" + h, s ? `${h} (e.g. ${s})` : h]); }
+    opts.push(["const", "Same for every row…"]);
+    if (!["value", "unit", "metric"].includes(r)) opts.push(["na", "Doesn't apply"]);
+    const cur = evRoleValue(m, r);
+    for (const [v, t] of opts) { const o = document.createElement("option"); o.value = v; o.textContent = t; o.selected = v === cur; sel.appendChild(o); }
+    sel.addEventListener("change", () => { evSetRole(m, r, sel.value); renderEvPreview(r); evRepreview(); });
+    wrap.append(l, sel);
+    if (cur === "const") {
+      const cid = `evConst-${r}`;
+      const cl = document.createElement("label"); cl.htmlFor = cid; cl.className = "ev-map-sub"; cl.textContent = `${label} of every row`;
+      const inp = document.createElement("input"); inp.type = "text"; inp.id = cid; inp.dataset.key = "const-" + r;
+      inp.value = m.constants[r] || ""; inp.spellcheck = false;
+      inp.addEventListener("input", () => { m.constants[r] = inp.value.trim(); evRepreview(); });
+      wrap.append(cl, inp);
+    }
+    return wrap;
+  }
+  function evCheckList(p, legend, help, items, isOn, toggle) {
+    const fs = document.createElement("fieldset"); fs.className = "ev-map-set";
+    const lg = document.createElement("legend"); lg.textContent = legend; fs.appendChild(lg);
+    if (help) { const hp = document.createElement("p"); hp.className = "ev-note"; hp.textContent = help; fs.appendChild(hp); }
+    for (const h of items) {
+      const l = document.createElement("label"); l.className = "ev-map-check";
+      const c = document.createElement("input"); c.type = "checkbox"; c.checked = isOn(h); c.dataset.key = "chk-" + legend + "-" + h;
+      c.addEventListener("change", () => { toggle(h, c.checked); renderEvPreview(c.dataset.key); evRepreview(); });
+      const t = document.createElement("span"); const s = evSample(p.data, h);
+      t.textContent = s ? `${h} (e.g. ${s})` : h;
+      l.append(c, t); fs.appendChild(l);
+    }
+    return fs;
+  }
+  function renderEvPreview(focusKey) {
+    const box = $("evPreview"); box.innerHTML = ""; box.hidden = !ev.preview;
+    if (!ev.preview) return;
+    const p = ev.preview, d = p.data, m = p.mapping;
+    const h = document.createElement("p"); h.className = "ev-map-title";
+    h.textContent = `${d.name}: ${d.n_records} rows, ${d.headers.length} columns`;
+    box.appendChild(h);
+    if (p.mode === "source" && !d.mapping_confirmed) {
+      const g = document.createElement("p"); g.className = "ev-note"; g.textContent = "These columns were guessed from the header names. Check them, then save.";
+      box.appendChild(g);
+    }
+    // the table's shape
+    const shape = document.createElement("fieldset"); shape.className = "ev-map-set ev-map-shape";
+    const lg = document.createElement("legend"); lg.textContent = "Each row holds"; shape.appendChild(lg);
+    for (const [v, t] of [["long", "one value (a measure column and a value column)"], ["wide", "several measures, one column each"]]) {
+      const l = document.createElement("label"); l.className = "ev-map-check";
+      const rb = document.createElement("input"); rb.type = "radio"; rb.name = "evLayout"; rb.value = v; rb.checked = m.layout === v; rb.dataset.key = "layout-" + v;
+      rb.addEventListener("change", () => {
+        m.layout = v;
+        if (v === "wide") { delete m.columns.value; delete m.columns.metric; delete m.constants.metric; }
+        else m.metrics = {};
+        renderEvPreview(rb.dataset.key); evRepreview();
+      });
+      const s = document.createElement("span"); s.textContent = t; l.append(rb, s); shape.appendChild(l);
+    }
+    box.appendChild(shape);
+    // one row per dimension the check needs
+    const fields = document.createElement("div"); fields.className = "ev-map-fields";
+    for (const [r, label] of EV_ROLES) {
+      if (m.layout === "wide" && (r === "value" || r === "metric")) continue;
+      fields.appendChild(evRoleField(p, r, label));
+    }
+    box.appendChild(fields);
+    const more = document.createElement("details"); more.className = "ev-map-more";
+    more.open = EV_MORE.some(([r]) => evRoleValue(m, r) !== "") || !!p.moreOpen;
+    more.addEventListener("toggle", () => { p.moreOpen = more.open; });
+    const sm = document.createElement("summary"); sm.textContent = "More: seed, fold, cohort, run, time point, hardware";
+    more.appendChild(sm);
+    for (const [r, label] of EV_MORE) more.appendChild(evRoleField(p, r, label));
+    box.appendChild(more);
+    // the columns no role uses: measures (wide tables) and columns that tell results apart
+    const used = new Set(Object.values(m.columns));
+    if (m.layout === "wide") {
+      const free = d.headers.filter(c => !used.has(c));
+      box.appendChild(evCheckList(p, "Measure columns", "Tick each column that holds the values of one measure.", free,
+        c => Object.values(m.metrics).includes(c),
+        (c, on) => {
+          for (const [k, col] of Object.entries(m.metrics)) if (col === c) delete m.metrics[k];
+          if (on) { m.metrics[evNorm(c)] = c; for (const [k, col] of Object.entries(m.extra_dimensions)) if (col === c) delete m.extra_dimensions[k]; }
+        }));
+    }
+    const rest = d.headers.filter(c => !used.has(c) && !Object.values(m.metrics).includes(c));
+    if (rest.length) {
+      box.appendChild(evCheckList(p, "Other columns", "Tick the ones that tell results apart (a study or task column, for example). The others are ignored.", rest,
+        c => Object.values(m.extra_dimensions).includes(c),
+        (c, on) => {
+          for (const [k, col] of Object.entries(m.extra_dimensions)) if (col === c) delete m.extra_dimensions[k];
+          if (on) m.extra_dimensions[evNorm(c)] = c;
+        }));
+    }
+    // what the server read with these columns
+    const st = document.createElement("div"); st.className = "ev-map-status"; st.id = "evMapStatus"; st.setAttribute("role", "status");
+    box.appendChild(st);
+    const row = document.createElement("div"); row.className = "ev-actions-row";
+    const ok = document.createElement("button"); ok.type = "button"; ok.className = "btn-sm btn-solid"; ok.id = "evMapSave";
+    ok.textContent = p.mode === "source" ? "Save columns" : "Import";
+    const no = document.createElement("button"); no.type = "button"; no.className = "btn-sm"; no.textContent = "Cancel";
+    no.addEventListener("click", () => { ev.preview = null; renderEvidence(); });
+    ok.addEventListener("click", evSaveMapping);
+    row.append(ok, no); box.appendChild(row);
+    renderEvMapStatus();
+    if (focusKey) box.querySelector(`[data-key="${CSS.escape(focusKey)}"]`)?.focus();
+  }
+  function renderEvMapStatus() {
+    const st = $("evMapStatus"), p = ev.preview; if (!st || !p) return;
+    st.innerHTML = ""; const d = p.data;
+    const line = (text, cls) => { const e = document.createElement("p"); e.className = cls || "ev-note"; e.textContent = text; st.appendChild(e); };
+    if (p.pending) line("Reading the file with these columns…");
+    else if (p.error) line(p.error, "ev-map-err");
+    else {
+      line(`${d.n_observations} value${d.n_observations === 1 ? "" : "s"} read from ${d.n_records} rows.`, "ev-map-count");
+      const names = Object.fromEntries([...EV_ROLES, ...EV_MORE]);
+      for (const r of d.missing_dimensions || []) line(`No ${names[r].toLowerCase()} yet: pick its column, give one for every row, or say it doesn't apply.`, "ev-map-warn");
+      for (const e of (d.errors || []).slice(0, 3)) line(e.message + (e.line ? ` (line ${e.line})` : ""), "ev-map-err");
+      if ((d.errors || []).length > 3) line(`${d.errors.length - 3} more problems.`, "ev-map-err");
+      const obs = (d.observations || []).slice(0, 3);
+      if (obs.length) {
+        const ul = document.createElement("ul"); ul.className = "ev-map-obs"; ul.setAttribute("aria-label", "First values read");
+        for (const o of obs) {
+          const li = document.createElement("li");
+          const order = ["model", "dataset", "split", "aggregation"];   // then the rest, as the file has them
+          const keys = Object.keys(o.dims).filter(k => k !== "metric").sort((a, b) => ((order.indexOf(a) + 1) || 99) - ((order.indexOf(b) + 1) || 99));
+          const ctx = keys.map(k => o.dims[k] || "?").join(" · ");
+          li.textContent = `${ctx}: ${o.metric} = ${o.raw_value}${o.unit ? " " + o.unit : ""}`;
+          ul.appendChild(li);
+        }
+        st.appendChild(ul);
+      }
+    }
+    const empty = Object.entries(p.mapping.constants).filter(([, v]) => !v).map(([k]) => k);
+    if (empty.length && !p.pending) {
+      const names = Object.fromEntries([...EV_ROLES, ...EV_MORE]);
+      line(`Type the ${empty.map(k => names[k].toLowerCase()).join(" and ")} of every row.`, "ev-map-warn");
+    }
+    const save = $("evMapSave");
+    if (save) save.disabled = !!(p.pending || p.error || !d.n_observations || empty.length);
+  }
+  function evRepreview() {
+    const p = ev.preview; if (!p) return;
+    p.pending = true; renderEvMapStatus();
+    clearTimeout(p.timer);
+    p.timer = setTimeout(async () => {
+      const seq = ++p.seq;
+      let d = null, error = "";
+      try {
+        if (p.mode === "source") d = await api(`/evidence/sources/${encodeURIComponent(p.source)}/preview`, { mapping: p.mapping });
+        else {
+          const fd = new FormData(); fd.append("file", p.file, p.file.name); fd.append("mapping", JSON.stringify(p.mapping));
+          const r = await fetch(`/api/projects/${ed.id}/evidence/preview`, { method: "POST", body: fd });
+          d = await r.json().catch(() => ({}));
+          if (!r.ok) { error = typeof d.detail === "string" ? d.detail : "Couldn't read the file with these columns."; d = null; }
+        }
+      } catch (err) { error = err.message; }
+      if (ev.preview !== p || seq !== p.seq) return;     // closed, or a newer change is on its way
+      p.pending = false; p.error = error;
+      if (d) p.data = { ...d, headers: p.data.headers, sample_rows: p.data.sample_rows };
+      renderEvMapStatus();
+    }, 250);
+  }
+  async function evSaveMapping() {
+    const p = ev.preview; if (!p || p.pending || p.error) return;
+    $("evMapSave").disabled = true;
+    try {
+      if (p.mode === "source") await api("/evidence/mapping", { source: p.source, mapping: p.mapping, confirmed: true });
+      else {
+        const fd = new FormData(); fd.append("file", p.file, p.file.name);
+        fd.append("mapping", JSON.stringify(p.mapping)); fd.append("confirm", "true");
+        const r = await fetch(`/api/projects/${ed.id}/evidence/import`, { method: "POST", body: fd });
+        const res = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(typeof res.detail === "string" ? res.detail : "Import failed.");
+      }
+    } catch (err) { p.error = err.message; renderEvMapStatus(); return; }
+    ev.preview = null; renderEvidence(); await loadSources(); await evScan();
+  }
   $("evImport").addEventListener("click", () => { $("evImportInput").value = ""; $("evImportInput").click(); });
   $("evImportInput").addEventListener("change", async () => {
     const f = $("evImportInput").files[0]; if (!f) return;
     const fd = new FormData(); fd.append("file", f, f.name);
     const r = await fetch(`/api/projects/${ed.id}/evidence/preview`, { method: "POST", body: fd });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) { alert(d.detail || "Couldn't read that file."); return; }
-    ev.preview = { file: f, data: d }; renderEvidence();
+    if (!r.ok) { $("evSummary").textContent = typeof d.detail === "string" ? d.detail : "Couldn't read that file."; return; }
+    evOpenEditor({ mode: "new", file: f, data: d });
   });
-  function renderEvPreview() {
-    const box = $("evPreview"); box.innerHTML = ""; box.hidden = !ev.preview;
-    if (!ev.preview) return;
-    const d = ev.preview.data, m = d.mapping;
-    const h = document.createElement("p"); h.className = "ev-src-cap"; h.textContent = `${d.name}: ${d.n_records} rows, ${d.n_observations} values`;
-    const dl = document.createElement("dl"); dl.className = "ev-ctx";
-    const roles = { ...m.columns };
-    if (m.layout === "wide") roles["metrics"] = Object.values(m.metrics).join(", ");
-    for (const [k, v] of Object.entries(m.constants || {})) roles[k] = `“${v}” (whole file)`;
-    for (const [k, v] of Object.entries(roles)) { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = v; dl.append(dt, dd); }
-    box.append(h, dl);
-    for (const n of [...(d.notes || []), ...(d.errors || []).map(e => e.message + (e.line ? ` (line ${e.line})` : ""))]) {
-      const p = document.createElement("p"); p.className = "ev-note"; p.textContent = n; box.appendChild(p);
-    }
-    const row = document.createElement("div"); row.className = "ev-actions-row";
-    const ok = document.createElement("button"); ok.type = "button"; ok.className = "btn-sm btn-solid"; ok.textContent = "Import as shown";
-    const no = document.createElement("button"); no.type = "button"; no.className = "btn-sm"; no.textContent = "Cancel";
-    no.addEventListener("click", () => { ev.preview = null; renderEvidence(); });
-    ok.addEventListener("click", async () => {
-      const fd = new FormData(); fd.append("file", ev.preview.file, ev.preview.file.name);
-      fd.append("mapping", JSON.stringify(m)); fd.append("confirm", "true");
-      const r = await fetch(`/api/projects/${ed.id}/evidence/import`, { method: "POST", body: fd });
-      const res = await r.json().catch(() => ({}));
-      if (!r.ok) { alert(res.detail || "Import failed."); return; }
-      ev.preview = null; await evScan();
-    });
-    row.append(ok, no); box.appendChild(row);
-  }
   // underline the checked numbers of the open file; selecting one shows its evidence
   function evClearMarks() { for (const m of ev.marks) m.clear(); ev.marks = []; }
   function evMarks() {

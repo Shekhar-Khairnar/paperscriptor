@@ -719,7 +719,35 @@ class EvidenceMappingBody(BaseModel):
 
 @app.post("/api/projects/{pid}/evidence/mapping")
 def evidence_mapping(pid: str, body: EvidenceMappingBody):
-    return _ev(evidence.open_store(_run(pid)).set_mapping, body.source, body.mapping, body.confirmed)
+    """Save the author's columns for a source: its content is read again with them (a new snapshot). The diff says
+    which results changed, appeared or disappeared, by identity."""
+    store = _table_store(pid)
+    previous = _ev(store.get_source, body.source)["active_snapshot_id"]
+    snap = _ev(store.set_mapping, body.source, body.mapping, body.confirmed)
+    diff = store.diff(previous, snap["id"]) if previous and previous != snap["id"] else None
+    return {"snapshot": snap, "diff": diff}
+
+
+class SourcePreviewBody(BaseModel):
+    mapping: dict | None = None    # None: the source's saved mapping
+
+
+@app.post("/api/projects/{pid}/evidence/sources/{ref}/preview")
+def evidence_source_preview(pid: str, ref: str, body: SourcePreviewBody | None = None):
+    """What a results file already in the project gives with other columns, without saving anything."""
+    store = _table_store(pid)
+    src = _ev(store.get_source, ref)
+    if src["kind"] != "table" or not src["active_snapshot_id"]:
+        raise HTTPException(400, f"'{src['display_name']}' is not a results table.")
+    content = store.content(src["active_snapshot_id"])
+    return _ev(store.preview, src["display_name"], content, body.mapping if body else None)
+
+
+def _table_store(pid: str):
+    run = _run(pid)
+    if not evidence.has_store(run):    # don't create a store just to say there is nothing in it
+        raise HTTPException(404, "This project has no results files yet.")
+    return evidence.open_store(run)
 
 
 @app.get("/api/projects/{pid}/evidence/observations")

@@ -422,14 +422,32 @@ ok = c.post(f"{base}/excerpts", json={"source": "notes.md", "start": k, "end": k
 assert ok.status_code == 200 and ok.json()["status"] == "review", ok.text
 assert c.post(f"{base}/excerpts", json={"source": "notes.md", "start": k, "end": k + 10, "text": "ten folds"}
               ).status_code == 400
+# the column editor: preview a file already in the project with other columns (nothing saved), then save them
+spv = c.post(f"{base}/sources/results.csv/preview", json={}).json()       # the saved mapping
+assert spv["mapping"] == Mapping.from_json(MAPPING).to_json() and spv["n_observations"] == 7 and spv["headers"]
+narrow = dict(MAPPING, columns={k: v for k, v in MAPPING["columns"].items() if k != "split"}, constants={"split": "test"})
+spv = c.post(f"{base}/sources/results.csv/preview", json={"mapping": narrow}).json()
+assert spv["n_observations"] == 7 and not spv["missing_dimensions"] and spv["mapping_confirmed"] is False
+assert {o["dims"]["split"] for o in spv["observations"]} == {"test"}
+gap = dict(MAPPING, columns={k: v for k, v in MAPPING["columns"].items() if k != "split"})
+assert c.post(f"{base}/sources/results.csv/preview", json={"mapping": gap}).json()["missing_dimensions"] == ["split"]
+bad = c.post(f"{base}/sources/results.csv/preview", json={"mapping": {"layout": "long", "columns": {}}})
+assert bad.status_code == 400 and "value column" in bad.json()["detail"]
+assert c.post(f"{base}/sources/nope.csv/preview", json={}).status_code == 404
+assert c.post(f"{base}/sources/notes.md/preview", json={}).status_code == 400              # notes aren't a table
+assert len(c.get(f"{base}/observations", params={"source": "results.csv"}).json()["observations"]) == 7
 mp = c.post(f"{base}/mapping", json={"source": "results.csv", "mapping": dict(MAPPING, extra_dimensions={})}).json()
-assert mp["source"]["mapping_confirmed"] == 1 and mp["mapping_version"] != LONG.version()
+assert mp["snapshot"]["source"]["mapping_confirmed"] == 1 and mp["snapshot"]["mapping_version"] != LONG.version()
+assert mp["diff"] and len(mp["diff"]["added"]) == 7 and len(mp["diff"]["removed"]) == 7   # "study" left the identity
+assert c.post(f"{base}/mapping", json={"source": "nope.csv", "mapping": MAPPING}).status_code == 404
+assert c.post(f"{base}/mapping", json={"source": "results.csv", "mapping": {"layout": "wide"}}).status_code == 400
 assert c.get("/api/projects/..%2Fx/evidence").status_code == 404
 # an older project without evidence opens without creating a store
 imp = c.post("/api/projects/import", files=[("files", ("main.tex", b"\\documentclass{article}\\begin{document}x"
                                                                    b"\\end{document}"))]).json()
 old_run = os.path.join(config.RUNS_DIR, imp["id"])
 assert c.get(f"/api/projects/{imp['id']}/evidence").json() == {"sources": [], "excerpts": []}
+assert c.post(f"/api/projects/{imp['id']}/evidence/sources/results.csv/preview", json={}).status_code == 404
 assert not os.path.exists(os.path.join(old_run, "evidence"))
 assert c.get(f"/api/projects/{imp['id']}").status_code == 200
 
