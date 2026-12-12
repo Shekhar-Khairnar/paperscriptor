@@ -447,11 +447,14 @@ STRUCTURE_RE = re.compile(r"\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}|\\label\{[
                           r"|\\(?:begin|end)\{(?:figure|table)\*?\}")
 
 
-def _apply_fixes(part: str, issues: list, sources: str = "", materials: str | None = None) -> tuple[str, int]:
+def _apply_fixes(part: str, issues: list, sources: str = "", materials: str | None = None,
+                 evidence=None) -> tuple[str, int]:
     """Apply the checker's fixes to one part. Never touches author placeholders or the document frame.
     sources: the authors' materials and the paper; a fix that adds a number found in neither (nor derivable from two
     of their numbers) is refused. materials: the notes and results alone; a fix that gives a named measure a value
     the materials give for another measure, with another sign or another count, is refused too.
+    evidence: the project's results (verification.numerical.Evidence); a fix that adds a claim they contradict, read
+    in its context (model, split, metric), is refused.
     Returns (new_part, number applied), or (part, -1) if the fixes would break the document."""
     new, applied = part, 0
     for issue in issues:
@@ -468,6 +471,12 @@ def _apply_fixes(part: str, issues: list, sources: str = "", materials: str | No
         if bad:
             issue["blocked"] = "adds numbers that don't match your materials: " + ", ".join(bad)
             continue
+        if evidence is not None and fix:
+            from .verification import gate
+            worse = gate.new_contradictions(old, fix, evidence)
+            if worse:
+                issue["blocked"] = "contradicts your results: " + "; ".join(gate.describe(c) for c in worse)
+                continue
         if kind == "style":  # a wording fix keeps every number and most of the sentence
             kept = {v for v, _ in guards.numbers_in(fix)}
             if len(fix) < 0.6 * len(old) or any(v not in kept for v, _ in guards.numbers_in(old)):
@@ -488,6 +497,43 @@ def _apply_fixes(part: str, issues: list, sources: str = "", materials: str | No
                 issue.pop("applied", None)
             return part, -1
     return new, applied
+
+
+def _evidence(job):
+    """The run's results as evidence for the gate, or None (no results files, or the store can't be read)."""
+    try:
+        from .verification import gate
+        return gate.load_evidence(getattr(job, "run_dir", ""))
+    except Exception as e:  # the gate is an extra check; the run goes on without it
+        job.log(f"  ! Results check unavailable: {e}")
+        return None
+
+
+def results_check(run: str, job, main: str = "main.tex") -> list[str]:
+    """Check the finished paper against the run's results. Logs a summary and returns TODO lines for the
+    statements the results contradict. Never stops the run."""
+    try:
+        from .verification import gate, report as vreport
+        from . import evidence as ev_store
+        if not ev_store.has_store(run) or not ev_store.open_store(run).observations():
+            return []
+        rep = vreport.verify_project(run, main=main)
+    except Exception as e:
+        job.log(f"  ! Results check skipped: {e}")
+        return []
+    s = rep["summary"]
+    job.log(f"  Results check: {rep['message']}."
+            + (" See TODO.md." if s["contradicted"] else ""))
+    return [f"{c['anchor']['path']}, line {c['anchor']['line']}: {gate.describe(c)}"
+            for c in rep["claims"] if c["status"] == "contradicted"]
+
+
+def add_contradictions(todo: str, lines: list) -> str:
+    """TODO.md with a section for statements the results contradict, before the closing "Always" list."""
+    if not lines:
+        return todo
+    block = "## Statements your results contradict\n\n" + "\n".join(f"- [ ] {line}" for line in lines) + "\n\n"
+    return todo.replace("## Always", block + "## Always", 1) if "## Always" in todo else todo + "\n" + block
 
 
 SECOND_OPINION_SYSTEM = """You are an independent second reviewer. Another editor proposed changes to a scientific paper.
@@ -616,7 +662,8 @@ Rules: "text" must match the LaTeX exactly. Never change correct numbers, tables
         dropped = second_opinion(llm, job, careful_model, issues, materials)
         if dropped:
             job.log(f"  Careful mode: the second reviewer rejected {dropped} of {len(issues)} editor change(s).")
-    new_tex, applied = _apply_fixes(tex, issues, sources=f"{materials}\n\n{tex}", materials=materials)
+    new_tex, applied = _apply_fixes(tex, issues, sources=f"{materials}\n\n{tex}", materials=materials,
+                                    evidence=_evidence(job))
     if applied < 0:
         job.log("  ! Editor changes would break the document; keeping it unchanged.")
         return tex, []
@@ -627,7 +674,7 @@ Rules: "text" must match the LaTeX exactly. Never change correct numbers, tables
     detail = ", ".join(f"{n} {k}" for k, n in sorted(kinds.items()))
     blocked = sum(1 for i in issues if i.get("blocked"))
     job.log(f"  Editor pass: {applied} edit(s){f' ({detail})' if detail else ''}"
-            f"{f'; {blocked} refused for adding numbers that are not in your materials' if blocked else ''}.")
+            f"{f'; {blocked} refused because their numbers or claims do not match your materials' if blocked else ''}.")
     return new_tex, issues
 
 
@@ -714,8 +761,10 @@ they are collected separately. If there are no problems, return empty lists."""
         if dropped:
             job.log(f"  Careful mode: the second reviewer rejected {dropped} of {len(every)} fact-check change(s).")
     new_parts = []
+    ev = _evidence(job)
     for part, (data, issues) in zip(parts, per_part):
-        new_part, applied = _apply_fixes(part, issues, sources=f"{materials}\n\n{tex}", materials=materials)
+        new_part, applied = _apply_fixes(part, issues, sources=f"{materials}\n\n{tex}", materials=materials,
+                                         evidence=ev)
         if applied < 0:
             job.log("  ! Fact check changes would break the document; keeping that part unchanged.")
             applied = 0
@@ -1138,7 +1187,8 @@ INSTRUCTION:
         if removed:
             _write(bib_path, pruned)
             job.log(f"  Bibliography trimmed to the {pruned.count('@')} papers the text cites ({removed} uncited removed).")
-    _write(os.path.join(paper_dir, "TODO.md"), author_todo_md(current_tex, report))
+    todo = add_contradictions(author_todo_md(current_tex, report), results_check(run, job))
+    _write(os.path.join(paper_dir, "TODO.md"), todo)
     job.files["main.tex"] = os.path.join(paper_dir, "main.tex")
     job.files["references.bib"] = os.path.join(paper_dir, "references.bib")
 

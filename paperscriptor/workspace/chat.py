@@ -491,6 +491,36 @@ def _number_note(changes: list, sources: str, materials: str = "") -> str:
     return " ".join(notes)
 
 
+def _evidence_note(run: str, changes: list, old: dict, new: dict, changed: list) -> str:
+    """Statements the edit adds that the project's results contradict, read in context (model, split, metric).
+    The edit stays (the author reviews it with Keep / Reject); each change record lists them under "mismatches"."""
+    try:
+        from ..verification import gate
+        ev = gate.load_evidence(run)
+        if ev is None:
+            return ""
+        found = []
+        for p in changed:
+            if not p.lower().endswith(".tex"):
+                continue
+            for claim in gate.new_contradictions(old.get(p, ""), new[p], ev, p):
+                line = gate.describe(claim)
+                found.append(line)
+                hunks = [c for c in changes if c["file"] == p]
+                target = next((c for c in hunks if claim["anchor"]["text"] in str(c.get("new") or "")),
+                              hunks[0] if hunks else None)
+                if target is not None:
+                    target.setdefault("mismatches", [])
+                    if line not in target["mismatches"]:
+                        target["mismatches"].append(line)
+                    target.setdefault("contradictions", []).append(claim["claim_id"])
+    except Exception:  # the check is advice; an edit never fails because of it
+        return ""
+    if not found:
+        return ""
+    return "Your results contradict what this edit says: " + "; ".join(found[:8]) + ". Keep it only if that's intended."
+
+
 def _compile_check(run, job, state, old, new, changed, ask, hist, notes):
     """Compile after a chat edit. If the edit introduced a LaTeX error, ask the model once to fix it; if the error
     stays, undo the whole edit. Returns (new, changed, compile record or None, reverted)."""
@@ -664,6 +694,9 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
             number_note = _number_note(changes, materials + "\n\n" + "\n\n".join(old.values()), materials)
             if number_note:
                 notes.append(number_note)
+            evidence_note = _evidence_note(run, changes, old, new, changed)
+            if evidence_note:
+                notes.append(evidence_note)
             diff = _diff(old, {**old, **{p: new[p] for p in changed}})
             reply_msg["prev_version"] = state["version"]
             reply_msg["version"] = _commit(run, state, message)

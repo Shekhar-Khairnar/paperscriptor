@@ -62,8 +62,9 @@ def _report_path(run: str) -> str:
     return os.path.join(run, evidence.store.EVIDENCE_DIR, "reports", "latest.json")
 
 
-def verify_project(run: str, cancelled=None, save: bool = True) -> dict:
-    state = workspace.load_state(run)
+def verify_project(run: str, cancelled=None, save: bool = True, main: str | None = None) -> dict:
+    """main: the main file, when the editor state doesn't exist yet (the end of a pipeline run)."""
+    state = {"main": main} if main else workspace.load_state(run)
     paper = os.path.join(run, "paper")
     scan = scan_project(paper, state["main"], cancelled)
     store = evidence.open_store(run) if evidence.has_store(run) else None
@@ -117,9 +118,8 @@ def latest_report(run: str) -> dict | None:
         return None
     with open(path, encoding="utf-8") as f:
         report = json.load(f)
-    state = workspace.load_state(run)
     from .extract import reachable_files
-    files, _ = reachable_files(os.path.join(run, "paper"), state["main"])
+    files, _ = reachable_files(os.path.join(run, "paper"), report["main"])
     store = evidence.open_store(run) if evidence.has_store(run) else None
     if manuscript_revision(files) != report["revision"] or evidence_version(store) != report["evidence_version"]:
         report["freshness"] = "stale"

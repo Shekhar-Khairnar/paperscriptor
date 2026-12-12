@@ -325,60 +325,72 @@ def scan_project(paper_dir: str, main: str, cancelled=None) -> Scan:
             scan.complete = False
             scan.skipped.append({"path": path, "line": 1, "what": "check cancelled before this file"})
             continue
-        blank, skipped = blank_latex(text)
-        for pos, what in skipped:
-            scan.skipped.append({"path": path, "line": _line_of(text, pos), "what": what})
-        # numbers inside macro definitions are never checked
-        for m in _DEF_RE.finditer(text):
-            body_end = _skip_args(text, m.end(), "newcommand")
-            if re.search(r"\d", text[m.end():body_end]):
-                scan.definitions.append({"name": "\\" + (m.group(1) or m.group(2)), "path": path,
-                                         "line": _line_of(text, m.start())})
-        defined = {d["name"][1:] for d in scan.definitions}
-        for m in re.finditer(r"\\([A-Za-z]+)", blank):
-            name = m.group(1)
-            if name not in _KNOWN_MACROS and (name in defined or not name.startswith(("text", "math"))):
-                scan.macros.append({"name": "\\" + name, "path": path, "line": _line_of(text, m.start())})
-        taken = [False] * len(text)
-        # tables: cells with their column header, row label and the caption
-        for m in re.finditer(r"\\begin\{(table\*?|figure\*?|longtable)\}(.*?)\\end\{\1\}", text, re.S):
-            caps, ranges = _captions(text, blank, path, m.start(), m.end(), scan)
-            cap_text = " ".join(c.text for c in caps)
-            for t in re.finditer(r"\\begin\{(" + "|".join(map(re.escape, _TABULAR_ENVS)) + r")\}", text[m.start():m.end()]):
-                ta = m.start() + t.end()
-                te = text.find("\\end{" + t.group(1) + "}", ta)
-                if te < 0:
-                    continue
-                _table_units(text, blank, path, ta, te, cap_text, scan)
-                for i in range(ta, te):
-                    taken[i] = True
-            for ca, ce in ranges:
-                for i in range(ca, ce):
-                    taken[i] = True
-        # tabulars outside table floats
-        for t in re.finditer(r"\\begin\{(" + "|".join(map(re.escape, _TABULAR_ENVS)) + r")\}", text):
-            ta = t.end()
-            if ta < len(text) and taken[ta]:
-                continue
+        _scan_file(scan, path, text)
+    scan.units.sort(key=lambda u: (u.path != main, u.path, u.start))
+    return scan
+
+
+def scan_text(text: str, path: str = "snippet.tex") -> Scan:
+    """Scan one piece of LaTeX held in memory (a file being edited, or a proposed replacement sentence)."""
+    scan = Scan(main=path, files={path: text})
+    _scan_file(scan, path, text)
+    scan.units.sort(key=lambda u: u.start)
+    return scan
+
+
+def _scan_file(scan: Scan, path: str, text: str) -> None:
+    blank, skipped = blank_latex(text)
+    for pos, what in skipped:
+        scan.skipped.append({"path": path, "line": _line_of(text, pos), "what": what})
+    # numbers inside macro definitions are never checked
+    for m in _DEF_RE.finditer(text):
+        body_end = _skip_args(text, m.end(), "newcommand")
+        if re.search(r"\d", text[m.end():body_end]):
+            scan.definitions.append({"name": "\\" + (m.group(1) or m.group(2)), "path": path,
+                                     "line": _line_of(text, m.start())})
+    defined = {d["name"][1:] for d in scan.definitions}
+    for m in re.finditer(r"\\([A-Za-z]+)", blank):
+        name = m.group(1)
+        if name not in _KNOWN_MACROS and (name in defined or not name.startswith(("text", "math"))):
+            scan.macros.append({"name": "\\" + name, "path": path, "line": _line_of(text, m.start())})
+    taken = [False] * len(text)
+    # tables: cells with their column header, row label and the caption
+    for m in re.finditer(r"\\begin\{(table\*?|figure\*?|longtable)\}(.*?)\\end\{\1\}", text, re.S):
+        caps, ranges = _captions(text, blank, path, m.start(), m.end(), scan)
+        cap_text = " ".join(c.text for c in caps)
+        for t in re.finditer(r"\\begin\{(" + "|".join(map(re.escape, _TABULAR_ENVS)) + r")\}", text[m.start():m.end()]):
+            ta = m.start() + t.end()
             te = text.find("\\end{" + t.group(1) + "}", ta)
             if te < 0:
                 continue
-            _table_units(text, blank, path, ta, te, "", scan)
+            _table_units(text, blank, path, ta, te, cap_text, scan)
             for i in range(ta, te):
                 taken[i] = True
-        # captions of figures outside floats, then the prose
-        for ca, ce in _captions(text, blank, path, 0, len(text), scan, skip=taken)[1]:
+        for ca, ce in ranges:
             for i in range(ca, ce):
                 taken[i] = True
-        prose = "".join(" " if taken[i] and blank[i] != "\n" else blank[i] for i in range(len(text)))
-        for s, e in _sentences(prose, 0, len(prose)):
-            unit = Unit(path, "sentence", s, e, prose[s:e], text[s:e], _line_of(text, s))
-            unit.cited = bool(re.search(r"\\(?:cite|citep|citet|citealp|parencite|textcite|autocite)\w*", text[s:e]))
-            unit.numbers = _numbers(prose[s:e], text[s:e], s)
-            if unit.numbers or re.search(r"[A-Za-z]", unit.text):
-                scan.units.append(unit)
-    scan.units.sort(key=lambda u: (u.path != main, u.path, u.start))
-    return scan
+    # tabulars outside table floats
+    for t in re.finditer(r"\\begin\{(" + "|".join(map(re.escape, _TABULAR_ENVS)) + r")\}", text):
+        ta = t.end()
+        if ta < len(text) and taken[ta]:
+            continue
+        te = text.find("\\end{" + t.group(1) + "}", ta)
+        if te < 0:
+            continue
+        _table_units(text, blank, path, ta, te, "", scan)
+        for i in range(ta, te):
+            taken[i] = True
+    # captions of figures outside floats, then the prose
+    for ca, ce in _captions(text, blank, path, 0, len(text), scan, skip=taken)[1]:
+        for i in range(ca, ce):
+            taken[i] = True
+    prose = "".join(" " if taken[i] and blank[i] != "\n" else blank[i] for i in range(len(text)))
+    for s, e in _sentences(prose, 0, len(prose)):
+        unit = Unit(path, "sentence", s, e, prose[s:e], text[s:e], _line_of(text, s))
+        unit.cited = bool(re.search(r"\\(?:cite|citep|citet|citealp|parencite|textcite|autocite)\w*", text[s:e]))
+        unit.numbers = _numbers(prose[s:e], text[s:e], s)
+        if unit.numbers or re.search(r"[A-Za-z]", unit.text):
+            scan.units.append(unit)
 
 
 def _captions(text, blank, path, a, b, scan, skip=None) -> tuple[list, list]:

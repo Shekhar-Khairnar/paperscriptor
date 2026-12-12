@@ -243,4 +243,60 @@ assert "[CONTRADICTED]" in out and "the value written matches a result with metr
 code, out, err = run_cli("verify", "nope-no-such-project")
 assert code == 2 and "No paper matches" in err
 
+# ---------------------------------------------------------------- 9. the gate: automatic fixes and chat edits
+from paperscriptor import guards, llm, pipeline  # noqa: E402
+from paperscriptor.verification import gate  # noqa: E402
+import importlib  # noqa: E402
+wchat = importlib.import_module("paperscriptor.workspace.chat")
+
+run = project()
+ev = gate.load_evidence(run)
+assert gate.load_evidence(project(results=None)) is None
+old = "Fusion outperforms the baseline on the test split, with a test F1 of 0.820 against 0.780."
+wrong = old.replace("0.820", "0.870")                       # the validation value, reported as test
+assert len(gate.new_contradictions(old, wrong, ev)) == 1
+assert gate.new_contradictions(wrong, wrong, ev) == []    # an error already there is not blamed on the edit
+assert gate.new_contradictions(wrong, wrong + " " + wrong, ev)   # a second copy is new
+assert gate.new_contradictions(old, wrong, None) == []
+assert "0.870" in gate.describe(gate.new_contradictions(old, wrong, ev)[0])
+assert "your results give 0.820" in gate.describe(gate.new_contradictions(old, wrong, ev)[0])
+flip = "The baseline outperforms fusion on the test split in F1."
+assert gate.new_contradictions(old, flip, ev)[0]["type"] == "comparison"   # a claim without digits
+
+# the legacy number guard lets the wrong-split value through (0.870 is in the materials); the gate refuses it
+materials = open(os.path.join(FIX, "results.csv"), encoding="utf-8").read()
+assert guards.number_issues(wrong, old, materials + old, materials) == []
+part = "\\section{Results}\n" + old + "\nFusion has a test recall of 0.910.\n"
+issues = [{"type": "number", "text": old, "fix": wrong, "why": "x"},
+          {"type": "style", "text": "Fusion has a test recall of 0.910.", "fix": "Fusion reaches a test recall of 0.910.",
+           "why": "y"}]
+new_part, applied = pipeline._apply_fixes(part, issues, sources=materials + part, materials=materials, evidence=ev)
+assert applied == 1 and "0.870" not in new_part and "reaches a test recall of 0.910" in new_part, new_part
+assert issues[0]["blocked"].startswith("contradicts your results: 0.870"), issues[0]
+new_part, applied = pipeline._apply_fixes(part, [dict(issues[0])], sources=materials + part, materials=materials)
+assert applied == 1 and "0.870" in new_part              # without evidence: unchanged behaviour
+
+# the finished paper is rechecked; contradictions go to TODO.md before the "Always" list
+job = llm.Job("t", project({R: [("test recall of 0.910", "test recall of 0.820")]}))
+lines = pipeline.results_check(job.run_dir, job)
+assert len(lines) == 1 and lines[0].startswith("sections/results.tex, line 5: 0.820"), lines
+assert any("Results check: 12 direct" in x or "1 contradicted" in x for x in job.logs), job.logs
+todo = pipeline.add_contradictions(pipeline.author_todo_md("x", {}), lines)
+assert todo.index("## Statements your results contradict") < todo.index("## Always") and "- [ ] sections/" in todo
+assert pipeline.add_contradictions("abc", []) == "abc"
+nojob = llm.Job("u", project(results=None))
+assert pipeline.results_check(nojob.run_dir, nojob) == [] and not nojob.logs
+
+# chat: the edit stays, with a warning on the change that caused it
+path_r = os.path.join(run, "paper", "sections", "results.tex")
+before = open(path_r, encoding="utf-8").read()
+after = before.replace("with a test F1 of 0.820 against 0.780", "with a test F1 of 0.870 against 0.780")
+changes = guards.hunks({R: before}, {R: after})
+note = wchat._evidence_note(run, changes, {R: before}, {R: after}, [R])
+assert note.startswith("Your results contradict what this edit says: 0.870"), note
+assert any("your results give 0.820" in m for m in changes[0]["mismatches"]) and changes[0]["contradictions"]
+same = guards.hunks({R: before}, {R: before.replace("Fusion has", "Fusion reaches")})
+assert wchat._evidence_note(run, same, {R: before}, {R: before.replace("Fusion has", "Fusion reaches")}, [R]) == ""
+assert wchat._evidence_note(project(results=None), changes, {R: before}, {R: after}, [R]) == ""
+
 print("ALL VERIFICATION TESTS PASSED")
