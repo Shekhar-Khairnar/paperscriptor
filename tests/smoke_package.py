@@ -4,6 +4,7 @@ install it into a new virtual environment outside the repository and start the C
 Not part of run_all.py (it builds and installs). Run: python tests/smoke_package.py [--install]
 --install needs network access for the dependencies; CI runs it on every push."""
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,7 +20,13 @@ def run(cmd, **kw):
 
 def main() -> int:
     work = tempfile.mkdtemp(prefix="ps-wheel-")
-    run([sys.executable, "-m", "pip", "wheel", "--no-deps", "-q", "-w", work, ROOT])
+    leftovers = [p for p in (os.path.join(ROOT, "build"), os.path.join(ROOT, "paperscriptor.egg-info"))
+                 if not os.path.exists(p)]  # setuptools builds in the tree; remove only what this run creates
+    try:
+        run([sys.executable, "-m", "pip", "wheel", "--no-deps", "-q", "-w", work, ROOT])
+    finally:
+        for p in leftovers:
+            shutil.rmtree(p, ignore_errors=True)
     wheel = next(os.path.join(work, f) for f in os.listdir(work) if f.endswith(".whl"))
     names = set(zipfile.ZipFile(wheel).namelist())
 
