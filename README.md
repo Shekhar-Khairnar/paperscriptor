@@ -101,6 +101,11 @@ Set `WHISPER_MODEL` in `.env` to use a model you already have (a faster-whisper 
   form and its place (row, column, line or JSON path). Import new results later and see which values changed, by
   what they measure (dataset, model, metric, split), not by row. Notes are kept as text you can quote exactly.
   Nothing in `evidence/` goes into the exported `.zip`.
+- **Check the paper against the results** (`paperscriptor verify`). Each measured number is matched by its
+  context (model, dataset, split, metric) from the sentence, table header or caption, then compared at the
+  precision shown. It finds swapped metrics, wrong signs and counts, validation values reported as test, wrong
+  differences ("4%" vs "4 percentage points") and comparisons the results don't support ("outperforms"). When the
+  context is unclear, it asks for review instead of guessing. No model is used.
 
 **Edit** (any LaTeX project, including Overleaf downloads)
 
@@ -143,6 +148,8 @@ paperscriptor network                                                # what is s
 paperscriptor evidence last import results.csv --mapping mapping.json --confirm   # keep results as evidence
 paperscriptor evidence last import rerun.csv --name results.csv       # new results: shows what changed
 paperscriptor evidence last show results.csv                          # every value and where it is
+paperscriptor verify last                                             # check the paper's numbers against them
+paperscriptor verify last --strict --format json                      # for scripts: exit code 1 on any finding
 ```
 
 A mapping says which column holds the dataset, model, metric, split, aggregation, value and unit (an example is in
@@ -232,6 +239,7 @@ paperscriptor/
 ├── guards.py          number and measure checks, per-change undo
 ├── net.py             network modes (offline, hybrid, cloud)
 ├── evidence/          results snapshots (SQLite per project): parsing, mappings, diffs
+├── verification/      claims in the LaTeX source checked against the evidence
 ├── prompts.py         PaperOrchestra prompts
 ├── workspace/         editor: project.py · chat.py · build.py
 ├── latex.py           compiling, error parsing, LaTeX setup
