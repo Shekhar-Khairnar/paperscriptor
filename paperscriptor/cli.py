@@ -20,6 +20,8 @@ Examples
   paperscriptor --offline write my_study_folder/ --writer ollama/qwen3:14b --no-literature
   paperscriptor --network hybrid --allow literature write my_study_folder/ --writer ollama/qwen3:14b
   paperscriptor network                                                 # what is sent where
+  paperscriptor evidence last import results.csv --mapping mapping.json  # keep a results file as evidence
+  paperscriptor evidence last show results.csv                          # its values and where each one is
 
 PROJECT can be "last" (the most recently changed paper), a full id from `list`, or its start or end
 (e.g. the last 8 characters).
@@ -40,7 +42,9 @@ import sys
 import threading
 import time
 
-from . import config, ingest, latex, llm, net, pipeline, server, workspace
+import json
+
+from . import config, evidence, ingest, latex, llm, net, pipeline, server, workspace
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -77,11 +81,15 @@ def resolve(project: str) -> str:
     return workspace.run_dir(config.RUNS_DIR, pid)
 
 
-def read_doc(path: str) -> str:
+def read_doc(path: str, keep: list | None = None) -> str:
+    """Text of a document. keep: a list that receives the raw file too (for the evidence store)."""
     with open(path, "rb") as f:
-        text, warning = ingest.extract_text(os.path.basename(path), f.read())
+        data = f.read()
+    text, warning = ingest.extract_text(os.path.basename(path), data)
     if warning:
         print(f"  note: {os.path.basename(path)}: {warning}")
+    if keep is not None:
+        keep.append({"name": os.path.basename(path), "data": data, "text": text, "origin": "cli-file"})
     return text
 
 
@@ -130,7 +138,7 @@ def print_compile(d: dict):
 # --------------------------------------------------------------------------- #
 def cmd_write(args):
     docs, idea_parts, log_parts = [], [], []
-    figures = []
+    figures, raw = [], []
     if args.folder:
         try:
             found = ingest.collect_folder(args.folder)
@@ -138,17 +146,18 @@ def cmd_write(args):
             raise CliError(str(e))
         docs += found["documents"]
         figures += found["figures"]
+        raw += found.get("source_files") or []
         for line in found["notes"]:
             print(f"  {line}")
         for name, why in found["skipped"]:
             print(f"  skipped {name}: {why}")
     for path in args.idea or []:
-        idea_parts.append(read_doc(path))
+        idea_parts.append(read_doc(path, raw))
     for path in args.log or []:
-        log_parts.append(read_doc(path))
+        log_parts.append(read_doc(path, raw))
     for arg in args.doc or []:
         path, role = split_suffix(arg, ("idea", "results", "both"))
-        docs.append({"name": os.path.basename(path), "role": role or ingest.guess_role(path), "text": read_doc(path)})
+        docs.append({"name": os.path.basename(path), "role": role or ingest.guess_role(path), "text": read_doc(path, raw)})
     for arg in args.figure or []:
         path, caption = split_suffix(arg)
         with open(path, "rb") as f:
@@ -173,7 +182,8 @@ def cmd_write(args):
             use_web=args.web and not args.no_literature, refine_rounds=args.rounds,
             max_searches=args.max_searches, budget=args.budget, reasoning=args.reasoning, careful=args.careful,
             s2_api_key=os.environ.get("SEMANTIC_SCHOLAR_API_KEY", ""), openalex_api_key=os.environ.get("OPENALEX_API_KEY", ""),
-            materials={"idea": "\n\n".join(idea_parts), "experimental_log": "\n\n".join(log_parts), "documents": docs},
+            materials={"idea": "\n\n".join(idea_parts), "experimental_log": "\n\n".join(log_parts), "documents": docs,
+                       "source_files": raw, "origin": "cli"},
             figures=figures, template_uploads=uploads)
     except server.RunError as e:
         raise CliError(str(e))
@@ -415,6 +425,115 @@ def cmd_network(args):
     return 0
 
 
+def _where(o: dict) -> str:
+    if o.get("pointer"):
+        return o["pointer"]
+    lines = f"line {o['line_start']}" + (f"-{o['line_end']}" if o.get("line_end") not in (None, o["line_start"]) else "")
+    return f"record {o['record']}, column {o['column_name']} ({lines})"
+
+
+def _dims(o: dict) -> str:
+    return ", ".join(f"{k}={v}" for k, v in sorted(o["dims"].items()) if k != "metric")
+
+
+def cmd_evidence(args):
+    """Results files kept as evidence: list, preview, import, show values, diff snapshots, rebuild."""
+    run = resolve(args.project)
+    rest = list(args.args or [])
+    out = None
+    if args.action in ("list", None):
+        out = {"sources": evidence.open_store(run).list_sources() if evidence.has_store(run) else []}
+        if not args.json:
+            if not out["sources"]:
+                print("No evidence yet. Add results with `paperscriptor evidence PROJECT import results.csv`.")
+            for s in out["sources"]:
+                a = s.get("active") or {}
+                state = "" if a.get("complete", 1) else ", only part received"
+                mapped = "" if s["kind"] != "table" else (", mapping confirmed" if s["mapping_confirmed"]
+                                                          else ", mapping guessed (confirm it)")
+                rows = f", {a.get('n_records')} rows" if s["kind"] == "table" else ""
+                print(f"{s['display_name']}  [{s['kind']}]  {len(s['snapshots'])} snapshot(s), active {a.get('id')}"
+                      f"{rows}{mapped}{state}")
+                for e in (a.get("errors") or [])[:10]:
+                    print(f"    problem: {e['message']}" + (f" (line {e['line']})" if e.get("line") else ""))
+    elif args.action in ("preview", "import"):
+        if not rest:
+            raise CliError(f"Name the results file: paperscriptor evidence PROJECT {args.action} results.csv")
+        path = rest[0]
+        with open(path, "rb") as f:
+            data = f.read()
+        mapping = None
+        if args.mapping:
+            with open(args.mapping, encoding="utf-8") as f:
+                mapping = json.load(f)
+        store = evidence.open_store(run)
+        name = args.name or os.path.basename(path)
+        if args.action == "preview":
+            out = store.preview(name, data, mapping)
+            if not args.json:
+                print(f"{name}: {out['format']}, {out['n_records']} rows; columns: {', '.join(out['headers'])}")
+                print("Mapping" + (" (saved)" if out["mapping_confirmed"] else " (guessed: check it)") + ":")
+                print("  " + json.dumps(out["mapping"]))
+                for n in out["notes"]:
+                    print(f"  note: {n}")
+                for e in out["errors"]:
+                    print(f"  problem: {e['message']}" + (f" (line {e['line']})" if e.get("line") else ""))
+                print(f"{out['n_observations']} value(s) would be kept.")
+        else:
+            try:
+                previous = store.get_source(name)["active_snapshot_id"]
+            except evidence.EvidenceError:
+                previous = None
+            snap = store.import_table(name, data, mapping, origin="cli-file", confirm=args.confirm)
+            diff = store.diff(previous, snap["id"]) if previous and previous != snap["id"] else None
+            out = {"snapshot": snap, "diff": diff}
+            if not args.json:
+                print(f"{'Already kept' if snap['reused'] else 'Kept'} {name} as snapshot {snap['id']} "
+                      f"({snap['n_records']} rows, sha256 {snap['sha256'][:12]}).")
+                for e in snap["errors"] or []:
+                    print(f"  problem: {e['message']}" + (f" (line {e['line']})" if e.get("line") else ""))
+                if not snap["source"]["mapping_confirmed"]:
+                    print("  The column mapping was guessed. Check it with `preview`, then import with --mapping "
+                          "FILE --confirm.")
+                if diff:
+                    counts = {k: len(v) for k, v in diff.items() if v}
+                    print("  Compared with the previous snapshot: " + ", ".join(f"{v} {k.replace('_', ' ')}"
+                                                                              for k, v in counts.items()))
+                    for d in diff["changed"] + diff["unit_changed"]:
+                        o, n = d["old"][0], d["new"][0]
+                        print(f"    {o['metric']} ({_dims(o)}): {o['raw_value']} {o['unit']} -> {n['raw_value']} {n['unit']}")
+    elif args.action == "show":
+        store = evidence.open_store(run)
+        obs = store.observations(source=rest[0] if rest else None)
+        out = {"observations": obs}
+        if not args.json:
+            for o in obs:
+                value = o["raw_value"] if o["decimal_value"] is not None else "(empty: unknown)"
+                print(f"{o['metric']} = {value} {o['unit']}  [{_dims(o)}]  {_where(o)}")
+            print(f"{len(obs)} value(s).")
+    elif args.action == "diff":
+        if len(rest) != 2:
+            raise CliError("Give two snapshot ids: paperscriptor evidence PROJECT diff OLD NEW")
+        store = evidence.open_store(run)
+        for sid in rest:
+            store.snapshot(sid)
+        out = store.diff(rest[0], rest[1])
+        if not args.json:
+            for k, v in out.items():
+                print(f"{k.replace('_', ' ')}: {len(v)}")
+                if k != "unchanged":
+                    for d in v:
+                        print(f"    {d['key']}")
+    elif args.action == "rebuild":
+        n = evidence.open_store(run).rebuild()
+        out = {"observations": n}
+        if not args.json:
+            print(f"Rebuilt {n} value(s) from the kept snapshots.")
+    if args.json:
+        print(json.dumps(out, indent=2, default=str))
+    return 0
+
+
 def cmd_serve(args):
     server.serve(port=args.port, open_browser=not args.no_browser)
     return 0
@@ -514,6 +633,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("network", help="show the network mode and what is sent where").set_defaults(func=cmd_network)
 
+    ev = sub.add_parser("evidence", help="keep results files (CSV, TSV, JSON) as evidence and look at their values",
+                        description="Actions: list (default); preview FILE; import FILE; show [SOURCE]; "
+                                    "diff OLD NEW (snapshot ids); rebuild")
+    ev.add_argument("project")
+    ev.add_argument("action", nargs="?", choices=["list", "preview", "import", "show", "diff", "rebuild"])
+    ev.add_argument("args", nargs="*")
+    ev.add_argument("--mapping", metavar="FILE", help="column mapping JSON (see tests/fixtures/evidence_demo/mapping.json)")
+    ev.add_argument("--confirm", action="store_true", help="mark the mapping as checked by you")
+    ev.add_argument("--name", help="import the file as this source, e.g. new results for results.csv")
+    ev.add_argument("--json", action="store_true", help="print machine-readable JSON")
+    ev.set_defaults(func=cmd_evidence)
+
     sub.add_parser("setup-latex", help="download the LaTeX engine used for PDFs (one time)").set_defaults(func=cmd_setup_latex)
 
     s = sub.add_parser("serve", help="start the web app")
@@ -543,7 +674,7 @@ def main(argv=None) -> int:
         return 2
     try:
         return args.func(args) or 0
-    except (CliError, workspace.WorkspaceError, ingest.InputError, FileNotFoundError) as e:
+    except (CliError, workspace.WorkspaceError, ingest.InputError, evidence.EvidenceError, FileNotFoundError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 2
 

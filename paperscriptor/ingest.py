@@ -321,7 +321,8 @@ def _is_figure(rel: str) -> bool:
 
 def collect_folder(folder: str) -> dict:
     """Read a folder of materials. Returns {documents: [{name, role, text}], figures: [(name, bytes, caption)],
-    skipped: [(name, reason)], notes: [str]}."""
+    skipped: [(name, reason)], notes: [str], source_files: [{name, data, text, origin}]}. source_files keep the raw
+    bytes of each document, so evidence snapshots hash the file as it is on disk."""
     if not os.path.isdir(folder):
         raise InputError(f"'{folder}' is not a folder.")
     entries = []
@@ -331,7 +332,7 @@ def collect_folder(folder: str) -> dict:
             if not n.startswith("."):
                 full = os.path.join(root, n)
                 entries.append((os.path.relpath(full, folder).replace("\\", "/"), full))
-    docs, figs, skipped, captions = [], [], [], {}
+    docs, figs, skipped, captions, raw = [], [], [], {}, []
     for rel, full in entries:
         if CAPTION_FILE_RE.search(os.path.basename(rel)) and rel.lower().endswith((".md", ".txt", ".markdown")):
             with open(full, "rb") as f:
@@ -347,12 +348,14 @@ def collect_folder(folder: str) -> dict:
             skipped.append((rel, "looks like reviewer comments; attach it in the editor chat instead"))
         elif os.path.splitext(low)[1] in DOC_EXTS:
             with open(full, "rb") as f:
-                try:
-                    text, warning = extract_text(base, f.read())
-                except InputError as e:
-                    skipped.append((rel, str(e)))
-                    continue
+                data = f.read()
+            try:
+                text, warning = extract_text(base, data)
+            except InputError as e:
+                skipped.append((rel, str(e)))
+                continue
             docs.append({"name": rel, "role": guess_role(rel), "text": text})
+            raw.append({"name": rel, "data": data, "text": text, "origin": "cli-folder"})
             if warning:
                 skipped.append((rel, warning))
         else:
@@ -365,7 +368,7 @@ def collect_folder(folder: str) -> dict:
     notes =[f"{len(docs)} document(s): " + ", ".join(f"{d['name']} ({d['role']})" for d in docs)]
     if figs:
         notes.append(f"{len(figs)} figure(s): " + ", ".join(f"{n}{'' if c else ' (no caption)'}" for n, _, c in figs))
-    return {"documents": docs, "figures": figs, "skipped": skipped, "notes": notes}
+    return {"documents": docs, "figures": figs, "skipped": skipped, "notes": notes, "source_files": raw}
 
 
 def _no_main_message(files: dict[str, bytes]) -> str:

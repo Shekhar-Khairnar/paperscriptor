@@ -1,0 +1,344 @@
+"""The evidence store of one project: <project>/evidence/evidence.sqlite plus the preserved snapshot contents in
+<project>/evidence/snapshots/. Both live outside paper/, so they never reach the exported LaTeX .zip.
+
+Importing the same content with the same parser and mapping again returns the existing snapshot (idempotent). A
+changed file, or the same file with another mapping, makes a new immutable snapshot of the same source; the source's
+active snapshot moves to it. Observations are keyed by logical identity (source + dimensions), never by row number,
+so reordering rows changes nothing and diffs compare like with like.
+"""
+
+import hashlib
+import json
+import os
+import threading
+import time
+
+from . import schema
+from .ingestion import PARSER_VERSION, TABLE_FORMATS, decode, format_of, parse
+from .mapping import Mapping, guess_mapping, logical_key
+
+EVIDENCE_DIR = "evidence"
+DB_NAME = "evidence.sqlite"
+_locks: dict[str, threading.Lock] = {}
+_locks_guard = threading.Lock()
+
+
+class EvidenceError(ValueError):
+    """A problem the author can fix; the message is shown as is."""
+
+    def __init__(self, message: str, code: int = 400):
+        super().__init__(message)
+        self.code = code
+
+
+def _lock(path: str) -> threading.Lock:
+    with _locks_guard:
+        return _locks.setdefault(os.path.abspath(path), threading.Lock())
+
+
+def _sha(data) -> tuple[str, str]:
+    """(sha256, hash basis). Bytes are hashed as received; text (the web app sends decoded text) as UTF-8."""
+    if isinstance(data, (bytes, bytearray)):
+        return hashlib.sha256(data).hexdigest(), "raw_bytes"
+    return hashlib.sha256(str(data).encode("utf-8")).hexdigest(), "decoded_utf8_text"
+
+
+def _row(r) -> dict:
+    d = dict(r)
+    for k in ("dims_json", "errors_json", "mapping_json"):
+        if k in d:
+            d[k.removesuffix("_json")] = json.loads(d.pop(k)) if d[k] else None
+    return d
+
+
+class EvidenceStore:
+    def __init__(self, run_dir: str):
+        self.run_dir = os.path.abspath(run_dir)
+        self.project_id = os.path.basename(self.run_dir)
+        self.dir = os.path.join(self.run_dir, EVIDENCE_DIR)
+        self.path = os.path.join(self.dir, DB_NAME)
+        os.makedirs(os.path.join(self.dir, "snapshots"), exist_ok=True)
+        with _lock(self.path):
+            schema.migrate(self.path).close()
+
+    # ------------------------------------------------------------------ basics
+    def _con(self):
+        return schema.connect(self.path)
+
+    def _query(self, sql: str, args=()) -> list[dict]:
+        con = self._con()
+        try:
+            return [_row(r) for r in con.execute(sql, args).fetchall()]
+        finally:
+            con.close()
+
+    def source_id(self, name: str) -> str:
+        """Stable id of a source in this project: the same file name gets the same id on every import."""
+        return "src_" + hashlib.sha256(f"{self.project_id}\0{name}".encode()).hexdigest()[:12]
+
+    def get_source(self, ref: str) -> dict:
+        rows = self._query("SELECT * FROM sources WHERE project_id = ? AND (id = ? OR display_name = ?)",
+                           (self.project_id, ref, ref))
+        if not rows:
+            raise EvidenceError(f"No evidence source '{ref}' in this project.", 404)
+        return rows[0]
+
+    def list_sources(self) -> list[dict]:
+        out = []
+        for s in self._query("SELECT * FROM sources WHERE project_id = ? ORDER BY display_name", (self.project_id,)):
+            snaps = self._query("SELECT id, sha256, hash_basis, complete, n_records, errors_json, created, origin, "
+                                "format, mapping_version FROM snapshots WHERE source_id = ? ORDER BY created",
+                                (s["id"],))
+            s["snapshots"] = snaps
+            s["active"] = next((x for x in snaps if x["id"] == s["active_snapshot_id"]), None)
+            out.append(s)
+        return out
+
+    def snapshot(self, snapshot_id: str) -> dict:
+        rows = self._query("SELECT * FROM snapshots WHERE project_id = ? AND id = ?", (self.project_id, snapshot_id))
+        if not rows:
+            raise EvidenceError(f"No snapshot '{snapshot_id}' in this project.", 404)
+        return rows[0]
+
+    def content(self, snapshot_id: str) -> str:
+        snap = self.snapshot(snapshot_id)
+        with open(os.path.join(self.dir, snap["content_path"]), "rb") as f:
+            return decode(f.read()) if snap["hash_basis"] == "raw_bytes" else f.read().decode("utf-8")
+
+    # ------------------------------------------------------------------ previews and mappings
+    def preview(self, name: str, data, mapping=None, complete: bool = True) -> dict:
+        """What importing would give, without saving anything: headers, sample rows, the mapping (the saved one of
+        this source, the one given, or a guess), notes and errors, and the first observations."""
+        fmt = format_of(name)
+        if fmt not in TABLE_FORMATS:
+            raise EvidenceError(f"'{name}' is not a CSV, TSV or JSON results file.")
+        head = parse(data, fmt, None, complete)
+        notes, confirmed = [], False
+        if mapping is not None:
+            m = mapping if isinstance(mapping, Mapping) else _mapping(mapping)
+        else:
+            saved = self._query("SELECT mapping_json, mapping_confirmed FROM sources WHERE project_id = ? AND "
+                                "display_name = ?", (self.project_id, name))
+            if saved and saved[0]["mapping"]:
+                m, confirmed = Mapping.from_json(saved[0]["mapping"]), bool(saved[0]["mapping_confirmed"])
+            else:
+                m, notes = guess_mapping(head.headers, head.sample_rows)
+        res = parse(data, fmt, m, complete) if not head.errors else head
+        return {"name": name, "format": res.format, "headers": head.headers, "sample_rows": head.sample_rows[:10],
+                "n_records": head.n_records, "mapping": m.to_json(), "mapping_confirmed": confirmed,
+                "missing_dimensions": m.missing_core(), "notes": notes, "errors": res.errors,
+                "complete": complete, "observations": res.observations[:20], "n_observations": len(res.observations)}
+
+    # ------------------------------------------------------------------ imports
+    def import_table(self, name: str, data, mapping=None, *, origin: str = "api", complete: bool = True,
+                     confirm: bool = False) -> dict:
+        """Import a CSV / TSV / JSON results file as a snapshot of the source called name. mapping: a Mapping or its
+        JSON; without one, the source's saved mapping is used, else a guessed one (marked unconfirmed)."""
+        fmt = format_of(name)
+        if fmt not in TABLE_FORMATS:
+            raise EvidenceError(f"'{name}' is not a CSV, TSV or JSON results file.")
+        if mapping is None:
+            pv = self.preview(name, data, None, complete)
+            m, confirmed = Mapping.from_json(pv["mapping"]), pv["mapping_confirmed"]
+        else:
+            m, confirmed = (mapping if isinstance(mapping, Mapping) else _mapping(mapping)), confirm
+        return self._import(name, "table", fmt, data, m, origin, complete, confirmed or confirm)
+
+    def import_text(self, name: str, data, *, origin: str = "api", complete: bool = True) -> dict:
+        """Keep a notes or log document as textual evidence. Nothing is parsed from it: a passage can only be linked
+        by hand (add_excerpt), and such a link always needs the author's review."""
+        return self._import(name, "text", "text", data, None, origin, complete, False)
+
+    def _import(self, name, kind, fmt, data, m: Mapping | None, origin, complete, confirmed) -> dict:
+        sha, basis = _sha(data)
+        sid = self.source_id(name)
+        mv = m.version() if m else ""
+        snap_id = "snap_" + hashlib.sha256(f"{sid}|{sha}|{basis}|{PARSER_VERSION}|{mv}|{int(complete)}".encode()
+                                           ).hexdigest()[:12]
+        with _lock(self.path):
+            existing = self._query("SELECT * FROM snapshots WHERE id = ?", (snap_id,))
+            res = None
+            if not existing:
+                res = parse(data, fmt, m, complete) if kind == "table" else None
+                rel = os.path.join("snapshots", f"{snap_id}.{'txt' if fmt == 'text' else fmt}")
+                tmp = os.path.join(self.dir, rel + ".part")
+                with open(tmp, "wb") as f:
+                    f.write(data if isinstance(data, (bytes, bytearray)) else str(data).encode("utf-8"))
+                os.replace(tmp, os.path.join(self.dir, rel))
+            con = self._con()
+            try:
+                con.execute("BEGIN IMMEDIATE")
+                now = time.time()
+                src = con.execute("SELECT * FROM sources WHERE id = ?", (sid,)).fetchone()
+                if src is None:
+                    con.execute("INSERT INTO sources (id, project_id, display_name, kind, created) VALUES (?,?,?,?,?)",
+                                (sid, self.project_id, name, kind, now))
+                elif src["kind"] != kind:
+                    raise EvidenceError(f"'{name}' was imported before as {src['kind']} evidence, not {kind}.")
+                if not existing:
+                    con.execute(
+                        "INSERT INTO snapshots (id, project_id, source_id, sha256, hash_basis, parser_version, "
+                        "mapping_version, mapping_json, format, complete, n_records, errors_json, content_path, origin,"
+                        " created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (snap_id, self.project_id, sid, sha, basis, PARSER_VERSION, mv,
+                         json.dumps(m.to_json()) if m else None, res.format if res else fmt, int(complete),
+                         res.n_records if res else 0, json.dumps(res.errors if res else []), rel, origin, now))
+                    if res:
+                        self._insert_observations(con, snap_id, sid, res.observations)
+                con.execute("UPDATE sources SET active_snapshot_id = ? WHERE id = ?", (snap_id, sid))
+                if m:
+                    con.execute("UPDATE sources SET mapping_json = ?, mapping_confirmed = ? WHERE id = ?",
+                                (json.dumps(m.to_json()), int(bool(confirmed)), sid))
+                con.execute("COMMIT")
+            except Exception:
+                con.execute("ROLLBACK")
+                raise
+            finally:
+                con.close()
+        snap = self.snapshot(snap_id)
+        snap["reused"] = bool(existing)
+        snap["source"] = self.get_source(sid)
+        return snap
+
+    def _insert_observations(self, con, snap_id, source_id, observations):
+        con.executemany(
+            "INSERT INTO observations (project_id, snapshot_id, logical_key, dims_json, metric, raw_value, "
+            "decimal_value, unit, record, column_name, pointer, line_start, line_end) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [(self.project_id, snap_id, logical_key(source_id, o["dims"]), json.dumps(o["dims"], sort_keys=True),
+              o["metric"], o["raw_value"], o["decimal_value"], o["unit"], o.get("record"), o.get("column"),
+              o.get("pointer"), o.get("line_start"), o.get("line_end")) for o in observations])
+
+    def set_mapping(self, ref: str, mapping, confirmed: bool = True) -> dict:
+        """Save the author's mapping for a source and re-parse its active content with it (a new snapshot)."""
+        src = self.get_source(ref)
+        if src["kind"] != "table" or not src["active_snapshot_id"]:
+            raise EvidenceError(f"'{src['display_name']}' is not a results table.")
+        snap = self.snapshot(src["active_snapshot_id"])
+        with open(os.path.join(self.dir, snap["content_path"]), "rb") as f:
+            raw = f.read()
+        data = raw if snap["hash_basis"] == "raw_bytes" else raw.decode("utf-8")
+        return self._import(src["display_name"], "table", snap["format"], data, _mapping(mapping), snap["origin"],
+                            bool(snap["complete"]), confirmed)
+
+    def rebuild(self) -> int:
+        """Re-parse every table snapshot from its preserved content (after a parser change or a damaged index).
+        Returns the number of observations written."""
+        n = 0
+        with _lock(self.path):
+            con = self._con()
+            try:
+                con.execute("BEGIN IMMEDIATE")
+                con.execute("DELETE FROM observations WHERE project_id = ?", (self.project_id,))
+                for snap in con.execute("SELECT * FROM snapshots WHERE project_id = ? AND format != 'text'",
+                                        (self.project_id,)).fetchall():
+                    with open(os.path.join(self.dir, snap["content_path"]), "rb") as f:
+                        raw = f.read()
+                    data = raw if snap["hash_basis"] == "raw_bytes" else raw.decode("utf-8")
+                    m = Mapping.from_json(snap["mapping_json"]) if snap["mapping_json"] else None
+                    res = parse(data, snap["format"], m, bool(snap["complete"]))
+                    self._insert_observations(con, snap["id"], snap["source_id"], res.observations)
+                    n += len(res.observations)
+                con.execute("COMMIT")
+            except Exception:
+                con.execute("ROLLBACK")
+                raise
+            finally:
+                con.close()
+        return n
+
+    # ------------------------------------------------------------------ observations
+    def observations(self, snapshot_id: str | None = None, source: str | None = None, key: str | None = None,
+                     active_only: bool = True) -> list[dict]:
+        sql = ("SELECT o.*, s.source_id FROM observations o JOIN snapshots s ON s.id = o.snapshot_id "
+               "WHERE o.project_id = ?")
+        args: list = [self.project_id]
+        if snapshot_id:
+            sql += " AND o.snapshot_id = ?"
+            args.append(snapshot_id)
+        elif active_only:
+            sql += " AND o.snapshot_id IN (SELECT active_snapshot_id FROM sources WHERE project_id = ?)"
+            args.append(self.project_id)
+        if source:
+            sql += " AND s.source_id = ?"
+            args.append(self.get_source(source)["id"])
+        if key:
+            sql += " AND o.logical_key = ?"
+            args.append(key)
+        return self._query(sql + " ORDER BY o.snapshot_id, o.record, o.metric", args)
+
+    def resolve(self, key: str) -> dict:
+        """The active observation for a logical key. Several rows with the same identity are ambiguous: all are listed
+        and none is picked (no first row, no best run)."""
+        obs = self.observations(key=key)
+        if not obs:
+            return {"status": "missing", "observations": []}
+        if len(obs) > 1:
+            return {"status": "ambiguous", "observations": obs}
+        return {"status": "unknown" if obs[0]["decimal_value"] is None else "unique", "observations": obs}
+
+    def diff(self, old_snapshot: str, new_snapshot: str) -> dict:
+        """Compare two snapshots by logical key: changed, unit_changed, added, removed, duplicate and unchanged.
+        Row order never matters."""
+        def groups(sid):
+            out: dict = {}
+            for o in self.observations(snapshot_id=sid, active_only=False):
+                out.setdefault(o["logical_key"], []).append(o)
+            return out
+        a, b = groups(old_snapshot), groups(new_snapshot)
+        res: dict = {k: [] for k in ("changed", "unit_changed", "added", "removed", "duplicate", "unchanged")}
+        for key in sorted(set(a) | set(b)):
+            olds, news = a.get(key, []), b.get(key, [])
+            entry = {"key": key, "dims": (news or olds)[0]["dims"], "old": olds, "new": news}
+            if len(olds) > 1 or len(news) > 1:
+                res["duplicate"].append(entry)
+            elif not olds:
+                res["added"].append(entry)
+            elif not news:
+                res["removed"].append(entry)
+            elif olds[0]["unit"] != news[0]["unit"]:
+                res["unit_changed"].append(entry)
+            elif olds[0]["decimal_value"] != news[0]["decimal_value"]:
+                res["changed"].append(entry)
+            else:
+                res["unchanged"].append(entry)
+        return res
+
+    # ------------------------------------------------------------------ textual evidence
+    def add_excerpt(self, ref: str, start: int, end: int, text: str, note: str = "") -> dict:
+        """Link an exact passage of a document. The text must match the preserved snapshot at start:end exactly
+        (offsets count Unicode code points). Excerpts always need the author's review."""
+        src = self.get_source(ref)
+        if not src["active_snapshot_id"]:
+            raise EvidenceError(f"'{src['display_name']}' has no content yet.")
+        content = self.content(src["active_snapshot_id"]).replace("\r\n", "\n")
+        if not (0 <= start < end <= len(content)) or content[start:end] != text:
+            raise EvidenceError("The excerpt doesn't match the document at that place. Select the passage again.")
+        eid = "exc_" + hashlib.sha256(f"{src['active_snapshot_id']}|{start}|{end}".encode()).hexdigest()[:12]
+        with _lock(self.path):
+            con = self._con()
+            try:
+                con.execute("INSERT OR IGNORE INTO excerpts (id, project_id, snapshot_id, start, end, text, note, created)"
+                            " VALUES (?,?,?,?,?,?,?,?)",
+                            (eid, self.project_id, src["active_snapshot_id"], start, end, text, note, time.time()))
+            finally:
+                con.close()
+        return self._query("SELECT * FROM excerpts WHERE id = ?", (eid,))[0]
+
+    def excerpts(self) -> list[dict]:
+        return self._query("SELECT * FROM excerpts WHERE project_id = ? ORDER BY created", (self.project_id,))
+
+
+def _mapping(data) -> Mapping:
+    try:
+        return Mapping.from_json(data)
+    except (ValueError, TypeError) as e:
+        raise EvidenceError(f"The mapping isn't valid: {e}")
+
+
+def open_store(run_dir: str) -> EvidenceStore:
+    return EvidenceStore(run_dir)
+
+
+def has_store(run_dir: str) -> bool:
+    """Projects made before evidence existed have no store; they open and work as before."""
+    return os.path.exists(os.path.join(run_dir, EVIDENCE_DIR, DB_NAME))

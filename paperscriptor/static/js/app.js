@@ -161,7 +161,7 @@
       const doc = { file, name: file.name, role: guessRole(file.name), text: "", chars: 0, status: "reading", message: "Reading…" };
       docs.push(doc);
       extractFile(file).then(d => {
-        doc.text = d.text; doc.chars = d.chars; doc.status = "ready";
+        doc.text = d.text; doc.chars = d.chars; doc.truncated = !!d.truncated; doc.status = "ready";
         doc.message = `${d.chars.toLocaleString()} characters${d.warning ? " · " + d.warning : ""}`;
       }).catch(err => { doc.status = "error"; doc.message = err.message; })
         .finally(renderDocs);
@@ -353,7 +353,7 @@
     const materials = {
       idea: $("idea").value,
       experimental_log: $("experimental_log").value,
-      documents: readyDocs.map(d => ({ name: d.name, role: d.role, text: d.text })),
+      documents: readyDocs.map(d => ({ name: d.name, role: d.role, text: d.text, truncated: !!d.truncated })),
     };
     fd.append("materials", new Blob([JSON.stringify(materials)], { type: "application/json" }), "materials.json");
     if (custom) tplFiles.forEach(x => fd.append("template_files", x.file, x.path));

@@ -20,6 +20,8 @@ from pydantic import BaseModel
 
 from . import config, ingest, latex, llm, net, pipeline, voice, workspace
 from .config import DEFAULT_SEARCH, DEFAULT_WRITER, TEMPLATE_LABELS
+from . import evidence
+from .evidence import capture
 
 
 def _code_stamp() -> str:
@@ -225,11 +227,14 @@ def _safe_name(name: str, used: set) -> str:
 @app.post("/api/extract")
 async def extract(file: UploadFile = File(...)):
     """Read text out of an uploaded document (md, txt, tex, pdf, docx, csv, json...)."""
+    data = await file.read()
     try:
-        text, warning = ingest.extract_text(file.filename, await file.read())
+        text, warning = ingest.extract_text(file.filename, data)
     except ingest.InputError as e:
         raise HTTPException(400, str(e))
-    return {"name": file.filename, "text": text, "chars": len(text), "warning": warning}
+    # truncated: only a preview of the file comes back, so evidence made from it is never marked complete
+    return {"name": file.filename, "text": text, "chars": len(text), "warning": warning,
+            "truncated": len(text) >= ingest.MAX_DOC_CHARS, "sha256": hashlib.sha256(data).hexdigest()}
 
 
 class RunError(ValueError):
@@ -361,12 +366,18 @@ def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT
 
     job = llm.Job(job_id, run_dir)
     JOBS[job_id] = job
+    try:  # keep the submitted results files as evidence before prompts merge and shorten them
+        captured = capture.capture_inputs(run_dir, mat, origin=str(mat.get("origin") or "web"))
+    except Exception as e:
+        captured = {"tables": [], "texts": [], "errors": [f"evidence store: {e}"]}
     n_docs = len(mat.get("documents") or [])
     careful_note = f", careful mode (second check by {cfg['careful_model']})" if cfg["careful"] else ""
     job.log(f"Run started. Template: {template_label}, writer: {cfg['writer_model']}, "
             f"search: {cfg['search_model']}, reasoning effort: {cfg['reasoning'] or 'model default'}, "
             f"cutoff: {cfg['cutoff']}"
             f"{careful_note}{f', {n_docs} document(s)' if n_docs else ''}.")
+    if capture.summary(captured):
+        job.log(capture.summary(captured))
     return job, cfg
 
 
@@ -648,6 +659,92 @@ class RestorePartBody(BaseModel):
 @app.post("/api/projects/{pid}/restore-part")
 def project_restore_part(pid: str, body: RestorePartBody):
     return _ws(workspace.restore_part, _run(pid), body.version, body.change)
+
+
+# ----- evidence: results files kept as immutable snapshots (paperscriptor/evidence) -----
+def _ev(fn, *args, **kw):
+    try:
+        return fn(*args, **kw)
+    except evidence.EvidenceError as e:
+        raise HTTPException(e.code, str(e))
+
+
+def _ev_mapping(text: str):
+    if not (text or "").strip():
+        return None
+    try:
+        return json.loads(text)
+    except ValueError:
+        raise HTTPException(400, "The mapping isn't valid JSON.")
+
+
+@app.get("/api/projects/{pid}/evidence")
+def evidence_sources(pid: str):
+    run = _run(pid)
+    if not evidence.has_store(run):  # projects made before v2 open as before, without creating a store
+        return {"sources": [], "excerpts": []}
+    store = evidence.open_store(run)
+    return {"sources": store.list_sources(), "excerpts": store.excerpts()}
+
+
+@app.post("/api/projects/{pid}/evidence/preview")
+async def evidence_preview(pid: str, file: UploadFile = File(...), mapping: str = Form("")):
+    store = evidence.open_store(_run(pid))
+    return _ev(store.preview, file.filename or "", await file.read(), _ev_mapping(mapping))
+
+
+@app.post("/api/projects/{pid}/evidence/import")
+async def evidence_import(pid: str, file: UploadFile = File(...), mapping: str = Form(""), confirm: bool = Form(False)):
+    """Import a results file (a new snapshot when the content or mapping changed). Returns the snapshot and, when the
+    source had one before, the differences from it by result identity."""
+    store = evidence.open_store(_run(pid))
+    name = os.path.basename((file.filename or "").replace("\\", "/"))
+    previous = None
+    try:
+        previous = store.get_source(name)["active_snapshot_id"]
+    except evidence.EvidenceError:
+        pass
+    snap = _ev(store.import_table, name, await file.read(), _ev_mapping(mapping), origin="web", confirm=confirm)
+    diff = store.diff(previous, snap["id"]) if previous and previous != snap["id"] else None
+    return {"snapshot": snap, "diff": diff}
+
+
+class EvidenceMappingBody(BaseModel):
+    source: str
+    mapping: dict
+    confirmed: bool = True
+
+
+@app.post("/api/projects/{pid}/evidence/mapping")
+def evidence_mapping(pid: str, body: EvidenceMappingBody):
+    return _ev(evidence.open_store(_run(pid)).set_mapping, body.source, body.mapping, body.confirmed)
+
+
+@app.get("/api/projects/{pid}/evidence/observations")
+def evidence_observations(pid: str, source: str = "", snapshot: str = ""):
+    store = evidence.open_store(_run(pid))
+    return {"observations": _ev(store.observations, snapshot_id=snapshot or None, source=source or None)}
+
+
+@app.get("/api/projects/{pid}/evidence/diff")
+def evidence_diff(pid: str, old: str, new: str):
+    store = evidence.open_store(_run(pid))
+    _ev(store.snapshot, old)
+    _ev(store.snapshot, new)
+    return store.diff(old, new)
+
+
+class ExcerptBody(BaseModel):
+    source: str
+    start: int
+    end: int
+    text: str
+    note: str = ""
+
+
+@app.post("/api/projects/{pid}/evidence/excerpts")
+def evidence_excerpt(pid: str, body: ExcerptBody):
+    return _ev(evidence.open_store(_run(pid)).add_excerpt, body.source, body.start, body.end, body.text, body.note)
 
 
 class CommentBody(BaseModel):
