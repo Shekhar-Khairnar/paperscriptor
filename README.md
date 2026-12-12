@@ -105,7 +105,9 @@ Set `WHISPER_MODEL` in `.env` to use a model you already have (a faster-whisper 
   context (model, dataset, split, metric) from the sentence, table header or caption, then compared at the
   precision shown. It finds swapped metrics, wrong signs and counts, validation values reported as test, wrong
   differences ("4%" vs "4 percentage points") and comparisons the results don't support ("outperforms"). When the
-  context is unclear, it asks for review instead of guessing. No model is used.
+  context is unclear, it asks for review instead of guessing. No model is used. The same check refuses automatic
+  fixes that would contradict your results, warns on chat edits that do, and runs on every finished paper (findings
+  go to `TODO.md`).
 
 **Edit** (any LaTeX project, including Overleaf downloads)
 
