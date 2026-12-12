@@ -108,6 +108,10 @@ Set `WHISPER_MODEL` in `.env` to use a model you already have (a faster-whisper 
   context is unclear, it asks for review instead of guessing. No model is used. The same check refuses automatic
   fixes that would contradict your results, warns on chat edits that do, and runs on every finished paper (findings
   go to `TODO.md`).
+- **Check the paper against itself**, even without a results file. Numbers in the abstract and text are compared with
+  the paper's own tables and with each other; counts (enrolled and analyzed are kept apart), folds, training
+  settings and dataset spellings must agree; "improves MAE from 2.7 to 3.1" and "outperforms all baselines" are
+  checked against the metric's direction and the tables.
 
 **Edit** (any LaTeX project, including Overleaf downloads)
 
@@ -123,7 +127,7 @@ Set `WHISPER_MODEL` in `.env` to use a model you already have (a faster-whisper 
   limit); click to jump to the source and the PDF. **Compare** any two versions in readable text and bring back
   single parts.
 - **Evidence** tab: every number checked against your results, sorted into contradicted, needs review and
-  verified. Click one to jump to it in the source and see the result row it was compared with; apply the
+  verified, plus the places where the paper disagrees with itself ("Between parts", with links to the other places). Click one to jump to it in the source and see the result row it was compared with; apply the
   suggested value, link it to another result, or explain an exception. Saving checks the paper again. Export a
   short report (Markdown or JSON) without file contents or local paths.
 - See every file; choose which `.tex` to compile (main paper or supplementary).
@@ -245,7 +249,7 @@ paperscriptor/
 ├── guards.py          number and measure checks, per-change undo
 ├── net.py             network modes (offline, hybrid, cloud)
 ├── evidence/          results snapshots (SQLite per project): parsing, mappings, diffs
-├── verification/      claims in the LaTeX source checked against the evidence
+├── verification/      claims in the LaTeX source checked against the evidence and each other
 ├── prompts.py         PaperOrchestra prompts
 ├── workspace/         editor: project.py · chat.py · build.py
 ├── latex.py           compiling, error parsing, LaTeX setup

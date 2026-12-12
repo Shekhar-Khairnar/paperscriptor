@@ -665,9 +665,13 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--json", action="store_true", help="print machine-readable JSON")
     ev.set_defaults(func=cmd_evidence)
 
-    vf = sub.add_parser("verify", help="check the paper's numbers and comparisons against your results",
-                        description="Exit codes: 0 no blocking findings; 1 contradictions (with --strict also claims "
-                                    "that need review, incomplete coverage or no claims found); 2 invalid input.")
+    vf = sub.add_parser("verify", help="check the paper's numbers against your results and its parts against each other",
+                        description="Checks measured numbers and comparisons against the project's results, and the "
+                                    "parts of the paper against each other and its own tables (values, counts, "
+                                    "settings, dataset names, metric direction, 'best' claims); the second check needs "
+                                    "no results file. Exit codes: 0 no blocking findings; 1 contradictions or "
+                                    "disagreements between parts (with --strict also claims that need review, "
+                                    "incomplete coverage or no claims found); 2 invalid input.")
     vf.add_argument("project")
     vf.add_argument("--format", choices=["text", "json"], default="text")
     vf.add_argument("--strict", action="store_true",
