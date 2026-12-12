@@ -96,6 +96,11 @@ Set `WHISPER_MODEL` in `.env` to use a model you already have (a faster-whisper 
   opposite sign, or another count (ten folds instead of five). These checks are heuristics: they don't yet know the
   dataset, split or model a sentence is about.
   **Careful mode** (`--careful`) has a second, different model approve each automatic edit first.
+- **Results are kept as evidence.** Each CSV, TSV or JSON results file you give a run is saved as a fixed snapshot
+  (with its SHA-256) in the project's `evidence/` folder, before prompts shorten it. Every value keeps its exact
+  form and its place (row, column, line or JSON path). Import new results later and see which values changed, by
+  what they measure (dataset, model, metric, split), not by row. Notes are kept as text you can quote exactly.
+  Nothing in `evidence/` goes into the exported `.zip`.
 
 **Edit** (any LaTeX project, including Overleaf downloads)
 
@@ -135,7 +140,14 @@ paperscriptor export last -o paper.zip
 paperscriptor ask last "Fix the grammar" --model ollama/qwen3:14b   # local model
 paperscriptor --offline write my_study_folder/ --writer ollama/qwen3:14b --no-literature   # nothing leaves the computer
 paperscriptor network                                                # what is sent where
+paperscriptor evidence last import results.csv --mapping mapping.json --confirm   # keep results as evidence
+paperscriptor evidence last import rerun.csv --name results.csv       # new results: shows what changed
+paperscriptor evidence last show results.csv                          # every value and where it is
 ```
+
+A mapping says which column holds the dataset, model, metric, split, aggregation, value and unit (an example is in
+`tests/fixtures/evidence_demo/mapping.json`). Without one, PaperScriptor guesses and asks you to check it
+(`evidence last preview results.csv`).
 
 `paperscriptor --help` lists everything. Without installing, use `python -m paperscriptor ...`.
 
@@ -219,6 +231,7 @@ paperscriptor/
 ├── references.py      Semantic Scholar / OpenAlex checks, BibTeX
 ├── guards.py          number and measure checks, per-change undo
 ├── net.py             network modes (offline, hybrid, cloud)
+├── evidence/          results snapshots (SQLite per project): parsing, mappings, diffs
 ├── prompts.py         PaperOrchestra prompts
 ├── workspace/         editor: project.py · chat.py · build.py
 ├── latex.py           compiling, error parsing, LaTeX setup
