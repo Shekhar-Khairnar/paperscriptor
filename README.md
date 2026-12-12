@@ -122,6 +122,10 @@ Set `WHISPER_MODEL` in `.env` to use a model you already have (a faster-whisper 
 - **Outline** of sections, figures and tables with words per section and the PDF's page count (and the venue's page
   limit); click to jump to the source and the PDF. **Compare** any two versions in readable text and bring back
   single parts.
+- **Evidence** tab: every number checked against your results, sorted into contradicted, needs review and
+  verified. Click one to jump to it in the source and see the result row it was compared with; apply the
+  suggested value, link it to another result, or explain an exception. Saving checks the paper again. Export a
+  short report (Markdown or JSON) without file contents or local paths.
 - See every file; choose which `.tex` to compile (main paper or supplementary).
 - Multi-file AI edits with diffs, **verified citations**, file attachments ("address these reviews").
 - Safe edits: each AI edit is compiled; one that breaks the build gets one automatic fix or is undone. New numbers
