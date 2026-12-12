@@ -43,17 +43,26 @@ class NetworkBlocked(Exception):
     """A request the network policy doesn't allow. The message says why and how to allow it."""
 
 
+class _Policy:
+    """The policy of this process: one mode, the services allowed in hybrid mode, and where the setting came from."""
+
+    def __init__(self):
+        self.mode = "cloud"
+        self.allow: frozenset[str] = frozenset()
+        self.source = "default"
+
+
 _lock = threading.Lock()
-_state = {"mode": "cloud", "allow": set(), "source": "default"}
+_policy = _Policy()
 
 
-def _parse_allow(value) -> set:
+def _parse_allow(value) -> frozenset[str]:
     items = value.split(",") if isinstance(value, str) else (value or [])
     out = {str(i).strip().lower().replace("-", "_") for i in items if str(i).strip()}
     unknown = out - set(SERVICES)
     if unknown:
         raise ValueError(f"Unknown service(s): {', '.join(sorted(unknown))}. Use: {', '.join(SERVICES)}.")
-    return out
+    return frozenset(out)
 
 
 def set_mode(mode: str, allow=None, source: str = "setting"):
@@ -61,9 +70,9 @@ def set_mode(mode: str, allow=None, source: str = "setting"):
     mode = (mode or "").strip().lower()
     if mode not in MODES:
         raise ValueError(f"Unknown network mode '{mode}'. Use offline, hybrid or cloud.")
-    allowed = _parse_allow(allow) if mode == "hybrid" else set()
+    allowed = _parse_allow(allow) if mode == "hybrid" else frozenset()
     with _lock:
-        _state.update(mode=mode, allow=allowed, source=source)
+        _policy.mode, _policy.allow, _policy.source = mode, allowed, source
 
 
 def load_from_env():
@@ -76,14 +85,14 @@ def load_from_env():
 
 
 def mode() -> str:
-    return _state["mode"]
+    return _policy.mode
 
 
 def allows(service: str) -> bool:
     if service not in SERVICES:
         raise ValueError(f"unknown service {service}")
-    m = _state["mode"]
-    return m == "cloud" or (m == "hybrid" and service in _state["allow"])
+    m = _policy.mode
+    return m == "cloud" or (m == "hybrid" and service in _policy.allow)
 
 
 def is_loopback(url: str) -> bool:
@@ -98,7 +107,7 @@ def is_loopback(url: str) -> bool:
 
 
 def how_to_allow(service: str) -> str:
-    if _state["mode"] == "offline":
+    if _policy.mode == "offline":
         return (f"Switch to hybrid mode and allow '{service}', or to cloud mode (PAPERSCRIPTOR_NETWORK in .env, "
                 "--network on the command line, or Network on the home page).")
     return (f"Allow '{service}' (PAPERSCRIPTOR_ALLOW in .env, --allow on the command line, or Network on the home "
@@ -107,7 +116,7 @@ def how_to_allow(service: str) -> str:
 
 def blocked_message(service: str, what: str = "") -> str:
     name = SERVICES[service][0]
-    return (f"{what or name} is off in {_state['mode']} mode, so nothing was sent. {how_to_allow(service)}")
+    return (f"{what or name} is off in {_policy.mode} mode, so nothing was sent. {how_to_allow(service)}")
 
 
 def check(service: str, url: str = "", what: str = ""):
@@ -127,11 +136,11 @@ def check_model(model: str, is_local: bool, what: str = "") -> str | None:
             return None
         host = urlsplit(config.OLLAMA_URL).hostname or config.OLLAMA_URL
         return (f"{what or model} runs on the Ollama server at {host}, which is not this computer, and "
-                f"{_state['mode']} mode allows only models on this computer. Set OLLAMA_URL=http://127.0.0.1:11434 "
+                f"{_policy.mode} mode allows only models on this computer. Set OLLAMA_URL=http://127.0.0.1:11434 "
                 f"in .env, or allow 'remote_models'.")
     if allows("remote_models"):
         return None
-    return (f"{what or model} runs on OpenRouter (a cloud service), and {_state['mode']} mode allows only models on "
+    return (f"{what or model} runs on OpenRouter (a cloud service), and {_policy.mode} mode allows only models on "
             f"this computer. Choose a local model (ollama/<name>). Or: {how_to_allow('remote_models')}")
 
 
@@ -141,7 +150,7 @@ def warnings() -> list[str]:
     if not is_loopback(config.OLLAMA_URL):
         out.append(f"OLLAMA_URL points to another computer ({urlsplit(config.OLLAMA_URL).hostname}). "
                    "Local models then send your paper to that computer.")
-    if _state["mode"] != "cloud":
+    if _policy.mode != "cloud":
         if shutil.which("pdflatex"):
             out.append("pdflatex is installed. MiKTeX can download missing LaTeX packages by itself; turn off "
                        "'install missing packages on-the-fly' in MiKTeX Console to keep compiling offline.")
@@ -152,12 +161,12 @@ def warnings() -> list[str]:
 
 def status() -> dict:
     """The effective policy, for the web page and `paperscriptor network`."""
-    m = _state["mode"]
+    m = _policy.mode
     return {
         "mode": m,
-        "source": _state["source"],
+        "source": _policy.source,
         "text": MODE_TEXT[m],
-        "allow": sorted(_state["allow"]),
+        "allow": sorted(_policy.allow),
         "ollama_url_local": is_loopback(config.OLLAMA_URL),
         "services": [{"id": k, "name": v[0], "destination": v[1], "data": v[2], "allowed": allows(k)}
                      for k, v in SERVICES.items()],
@@ -168,7 +177,7 @@ def status() -> dict:
 
 def settings() -> dict:
     """What a run records about the policy (in inputs/settings.json)."""
-    return {"mode": _state["mode"], "allow": sorted(_state["allow"])}
+    return {"mode": _policy.mode, "allow": sorted(_policy.allow)}
 
 
 load_from_env()

@@ -217,6 +217,8 @@ paperscriptor/
 ├── pipeline.py        paper-writing agents
 ├── llm.py             OpenRouter + Ollama client (streaming)
 ├── references.py      Semantic Scholar / OpenAlex checks, BibTeX
+├── guards.py          number and measure checks, per-change undo
+├── net.py             network modes (offline, hybrid, cloud)
 ├── prompts.py         PaperOrchestra prompts
 ├── workspace/         editor: project.py · chat.py · build.py
 ├── latex.py           compiling, error parsing, LaTeX setup
@@ -225,10 +227,13 @@ paperscriptor/
 ├── config.py          paths and settings
 ├── static/            index.html · css/app.css · js/app.js
 └── templates/         iclr2025 · cvpr2025 · nature
-tests/                 offline tests (fake model, fake LaTeX)
+tests/                 offline tests (fake model, fake LaTeX), fixtures/ (synthetic data)
 ```
 
-Run the tests: `pip install -e ".[dev]"`, then `python tests/run_all.py`.
+Run the tests: `pip install -e ".[dev]"`, then `python tests/run_all.py`. Two checks run separately:
+`python tests/smoke_package.py --install` builds the wheel and starts it from a new environment, and
+`python tests/smoke_latex.py` compiles a tiny document with your LaTeX engine. GitHub Actions runs the tests on
+Linux, Windows and macOS (`.github/workflows/ci.yml`).
 
 </details>
 

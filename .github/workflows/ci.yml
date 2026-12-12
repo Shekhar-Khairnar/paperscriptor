@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      latex:
+        description: "Also compile a tiny document with a real LaTeX engine"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.10", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Install
+        run: python -m pip install -e ".[dev,lint]"
+      - name: Offline test scripts (fake models, fake LaTeX)
+        run: python tests/run_all.py
+      - name: Pyflakes
+        run: python -m pyflakes paperscriptor
+      - name: Ruff and mypy on the new modules
+        run: |
+          python -m ruff check paperscriptor/net.py tests/test_network.py tests/test_measures.py tests/smoke_package.py tests/smoke_latex.py
+          python -m mypy paperscriptor/net.py
+      - name: Package smoke test (wheel installed outside the repository)
+        run: python tests/smoke_package.py --install
+
+  latex:
+    name: Real LaTeX smoke test (optional)
+    if: github.event_name == 'workflow_dispatch' && inputs.latex
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install a small TeX Live
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends texlive-latex-base texlive-binaries
+      - run: python -m pip install -e .
+      - run: python tests/smoke_latex.py --require

@@ -13,7 +13,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from urllib.parse import urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SECRET = "sk-or-v1-SECRETSECRETSECRET"
+SECRET = "test-openrouter-key-SECRETSECRET"
 os.environ["OPENROUTER_API_KEY"] = SECRET
 os.environ["SEMANTIC_SCHOLAR_API_KEY"] = "s2-SECRETSECRET"
 os.environ["OPENALEX_API_KEY"] = "oa-SECRETSECRET"

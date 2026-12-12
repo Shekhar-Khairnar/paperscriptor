@@ -29,14 +29,25 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["httpx>=0.27", "pyflakes>=3.0"]
+# linters for CI (Ruff and mypy run on the new modules)
+lint = ["ruff>=0.6", "mypy>=1.10"]
 # voice requests (the app offers to install these on first use; NVIDIA GPUs also get nvidia-cublas-cu12 and cudnn)
 voice = ["faster-whisper==1.2.1", "av>=11,<16"]
 
 [project.scripts]
 paperscriptor = "paperscriptor.cli:main"
 
-[tool.setuptools]
-packages = ["paperscriptor", "paperscriptor.workspace"]
+[tool.setuptools.packages.find]
+include = ["paperscriptor", "paperscriptor.*"]
 
 [tool.setuptools.package-data]
 paperscriptor = ["static/*.html", "static/css/*", "static/js/*", "templates/*/*"]
+
+# Ruff and mypy check the new modules first; older modules join them as they are touched (see .github/workflows/ci.yml)
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
