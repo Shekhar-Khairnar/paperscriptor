@@ -605,6 +605,11 @@ a.btn-sm { display: inline-flex; align-items: center; text-decoration: none; col
 .ev-note, .ev-calc, .ev-src-cap { margin: 0; color: var(--muted); line-height: 1.45; }
 .ev-calc { font-family: var(--font-mono); font-size: .74rem; color: var(--fg); }
 .ev-src { display: grid; gap: 4px; }
+.ev-also { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.ev-also-btn { display: grid; gap: 2px; width: 100%; text-align: left; padding: 6px 8px; border: 1px solid var(--border);
+               border-radius: 8px; background: var(--card); color: var(--fg); font: inherit; min-height: 44px; }
+.ev-also-btn:hover, .ev-also-btn:focus-visible { border-color: var(--fg); }
+.ev-also-text { font-family: var(--font-doc); font-size: .8rem; line-height: 1.4; overflow-wrap: anywhere; }
 .ev-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
 .ev-table { border-collapse: collapse; font-family: var(--font-mono); font-size: .72rem; }
 .ev-table th, .ev-table td { padding: 4px 8px; border-right: 1px solid var(--border); white-space: nowrap; text-align: left; }

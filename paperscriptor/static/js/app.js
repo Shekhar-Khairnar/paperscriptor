@@ -846,9 +846,12 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     ["problems", "Problems", c => c.status === "contradicted" || c.status === "review"],
     ["contradicted", "Contradicted", c => c.status === "contradicted"],
     ["review", "Review", c => c.status === "review"],
+    ["between", "Between parts", c => c.type === "consistency" && (c.status === "contradicted" || c.status === "review")],
     ["verified", "Verified", c => c.status === "direct" || c.status === "derived"],
     ["all", "All", () => true],
   ];
+  // a statement that disagrees with another part of the paper, not with the results file
+  function evLabel(c) { return c.type === "consistency" && c.status === "contradicted" ? "Disagrees" : EV_LABEL[c.status]; }
   function evReset() {
     ev.report = null; ev.claims = []; ev.open = null; ev.seq++; ev.version = null; ev.preview = null;
     evClearMarks(); evBadge();
@@ -877,6 +880,8 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   }
   function evTake(d) {
     ev.report = d.report; ev.claims = d.claims || []; ev.version = ed.data?.version ?? null;
+    // without results every number needs review; what the paper says against itself comes first
+    if (!ev.hasEvidence && ev.filter === "problems" && ev.claims.some(c => c.type === "consistency")) ev.filter = "between";
     if (ev.open && !ev.claims.some(c => c.claim_id === ev.open)) ev.open = null;
     renderEvidence(); evMarks(); evBadge();
   }
@@ -889,24 +894,29 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   function evBadge() {
     const b = $("evBadge"), n = ev.report?.summary?.contradicted || 0;
     b.hidden = !n; b.textContent = n ? String(n) : "";
-    b.title = n ? `${n} statement${n > 1 ? "s" : ""} your results contradict` : "";
+    b.title = n ? `${n} statement${n > 1 ? "s" : ""} contradicted by your results or another part of the paper` : "";
     $("evTabSr").textContent = n ? `, ${n} contradicted` : "";
   }
   function renderEvidence() {
     const list = $("evList"); list.innerHTML = "";
     const r = ev.report;
     $("evStale").hidden = !(r && r.freshness === "stale");
-    $("evExport").hidden = !(r && ev.hasEvidence);
-    if (ev.hasEvidence) $("evExport").href = `/api/projects/${ed.id}/evidence/export?format=md`;
+    $("evExport").hidden = !r;
+    if (r) $("evExport").href = `/api/projects/${ed.id}/evidence/export?format=md`;
     renderEvPreview();
     if (!r) { $("evSummary").textContent = ""; $("evFilters").innerHTML = ""; return; }
     const s = r.summary, verified = s.direct + s.derived;
+    const between = s.consistency || 0, statements = s.claims - between;
+    const betweenText = between ? ` ${between} place${between > 1 ? "s" : ""} disagree${between > 1 ? "" : "s"} with another part of the paper.` : "";
     if (!ev.hasEvidence) {
-      $("evSummary").textContent = "No results in this project yet. Add your results file (CSV, TSV or JSON) to check the paper's numbers against it.";
+      $("evSummary").textContent = "No results in this project yet. Add your results file (CSV, TSV or JSON) to check the paper's numbers against it."
+        + (between ? betweenText : " The paper's parts and tables agree with each other.");
     } else if (!s.claims) {
       $("evSummary").textContent = "No claims checked. The paper has no measured numbers this check can read.";
     } else {
-      $("evSummary").textContent = `${s.claims} statement${s.claims > 1 ? "s" : ""} checked: ${verified} verified, ${s.review} need${s.review === 1 ? "s" : ""} review, ${s.contradicted} contradicted.`;
+      const bad = s.contradicted - ev.claims.filter(c => c.type === "consistency" && c.status === "contradicted").length;
+      const rev = s.review - ev.claims.filter(c => c.type === "consistency" && c.status === "review").length;
+      $("evSummary").textContent = `${statements} statement${statements === 1 ? "" : "s"} checked: ${verified} verified, ${rev} need${rev === 1 ? "s" : ""} review, ${bad} contradicted.` + betweenText;
     }
     const cov = r.coverage;
     if (cov && !cov.complete) {
@@ -944,10 +954,12 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     const icon = document.createElement("span"); icon.className = "ev-icon"; icon.setAttribute("aria-hidden", "true"); icon.textContent = EV_ICON[c.status];
     const main = document.createElement("span"); main.className = "ev-main";
     const top = document.createElement("span"); top.className = "ev-top";
-    const st = document.createElement("span"); st.className = "ev-status"; st.textContent = EV_LABEL[c.status];
-    const where = document.createElement("span"); where.className = "ev-where"; where.textContent = `${c.anchor.path}:${c.anchor.line}`;
+    const st = document.createElement("span"); st.className = "ev-status"; st.textContent = evLabel(c);
+    const where = document.createElement("span"); where.className = "ev-where";
+    where.textContent = (c.anchor.section ? `${c.anchor.section} · ` : "") + `${c.anchor.path}:${c.anchor.line}`;
     top.append(st, where);
-    const q = document.createElement("span"); q.className = "ev-quote"; q.textContent = c.type === "comparison" ? `“${c.anchor.text}”` : c.anchor.text;
+    const phrase = c.type === "comparison" || (c.type === "consistency" && ["superiority", "direction", "dataset"].includes(c.kind));
+    const q = document.createElement("span"); q.className = "ev-quote"; q.textContent = phrase ? `“${c.anchor.text}”` : c.anchor.text;
     const ex = document.createElement("span"); ex.className = "ev-expl"; ex.textContent = c.explanation + (c.exception ? ` · Your note: ${c.exception}` : "");
     main.append(top, q, ex);
     b.append(icon, main);
@@ -974,6 +986,23 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     box.innerHTML = "";
     const add = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; box.appendChild(e); return e; };
     add("p", "ev-sentence", d.anchor.sentence);
+    if (d.type === "consistency") {
+      if (d.mentions?.length) {
+        add("p", "ev-src-cap", d.mentions.length > 1 ? "The other places:" : "The other place:");
+        const ul = add("ul", "ev-also");
+        for (const m of d.mentions) {
+          const li = document.createElement("li"), b = document.createElement("button");
+          b.type = "button"; b.className = "ev-also-btn";
+          const w = document.createElement("span"); w.className = "ev-where";
+          w.textContent = `${m.section || "Elsewhere"}${m.where === "table" ? " (table)" : m.where === "caption" ? " (caption)" : ""} · ${m.path}:${m.line}`;
+          const t = document.createElement("span"); t.className = "ev-also-text"; t.textContent = m.sentence;
+          b.append(w, t);
+          b.title = "Show this place in the source";
+          b.addEventListener("click", () => evJump(m));
+          li.appendChild(b); ul.appendChild(li);
+        }
+      }
+    }
     const ctx = Object.entries(d.context || {}).filter(([, v]) => v !== "" && v != null && !(Array.isArray(v) && !v.length));
     if (ctx.length) {
       const dl = add("dl", "ev-ctx");
@@ -1117,7 +1146,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       if (c.anchor.path !== ed.open) continue;
       const from = { line: c.anchor.line - 1, ch: c.anchor.ch }, to = { line: c.anchor.line - 1, ch: c.anchor.ch + c.anchor.len16 };
       if (cm.getRange(from, to) !== c.anchor.text) continue;   // the text moved: wait for the next check
-      ev.marks.push(cm.markText(from, to, { className: `ev-mark ev-m-${c.status}`, attributes: { title: `${EV_LABEL[c.status]}: ${c.explanation}` } }));
+      ev.marks.push(cm.markText(from, to, { className: `ev-mark ev-m-${c.status}`, attributes: { title: `${evLabel(c)}: ${c.explanation}` } }));
     }
   }
   function evAtCursor() {

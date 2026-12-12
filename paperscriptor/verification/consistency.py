@@ -134,6 +134,10 @@ class _Ctx:
         u = self.unit_at(path, start)
         if u is not None:
             sentence = u.raw
+            if u.kind == "cell":  # "Gated fusion (ours) · Test F1: 0.840"
+                layers = dict(u.layers)
+                label = " · ".join(x for x in (_plain(layers.get("row", "")), _plain(layers.get("header", ""))) if x)
+                sentence = f"{label}: {_plain(u.raw)}" if label else u.raw
             where = where or {"cell": "table", "caption": "caption"}.get(u.kind, "text")
         else:
             line_end = text.find("\n", start)
