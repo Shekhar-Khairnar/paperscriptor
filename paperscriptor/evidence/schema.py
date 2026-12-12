@@ -137,11 +137,12 @@ def connect(path: str) -> sqlite3.Connection:
 def _statements(script: str) -> list[str]:
     """Split a migration into statements (a ';' inside a comment or a string doesn't end one)."""
     out, buf = [], ""
-    for line in script.splitlines(keepends=True):
-        buf += line
+    for part in script.split(";")[:-1]:  # cut at each ';' that completes a statement, also inside one line
+        buf += part + ";"
         if sqlite3.complete_statement(buf):
             out.append(buf.strip())
             buf = ""
+    buf += script.split(";")[-1]
     if buf.strip() and not all(ln.strip().startswith("--") or not ln.strip() for ln in buf.splitlines()):
         raise SchemaError("A migration ends with an incomplete statement.")
     return out

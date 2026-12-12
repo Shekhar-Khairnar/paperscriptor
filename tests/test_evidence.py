@@ -274,6 +274,9 @@ try:
     raise AssertionError("newer database opened")
 except schema.SchemaError as e:
     assert "newer" in str(e)
+# statements on one line are split; a ';' in a string or a comment doesn't end one
+assert schema._statements("CREATE TABLE a (x TEXT); INSERT INTO a VALUES ('p;q'); -- c; d\nSELECT 1;") == [
+    "CREATE TABLE a (x TEXT);", "INSERT INTO a VALUES ('p;q');", "-- c; d\nSELECT 1;"]
 # a failing migration leaves the database as it was
 bad = dict(v2)
 bad[3] = "CREATE TABLE t3 (a TEXT); THIS IS NOT SQL;"
