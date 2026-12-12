@@ -1,0 +1,90 @@
+{
+  "control": {
+    "findings": []
+  },
+  "corruptions": {
+    "swapped_f1_recall": {
+      "replaces": "sections/results.tex",
+      "edits": [
+        [
+          "with a test F1 of 0.820 against 0.780",
+          "with a test F1 of 0.910 against 0.780"
+        ],
+        [
+          "test recall of 0.910",
+          "test recall of 0.820"
+        ]
+      ],
+      "kind": "swapped_metric",
+      "claims": [
+        "f1 0.910",
+        "recall 0.820"
+      ]
+    },
+    "sign_flip": {
+      "replaces": "sections/results.tex",
+      "edits": [
+        [
+          "$\\rho = -0.420$",
+          "$\\rho = 0.420$"
+        ]
+      ],
+      "kind": "sign",
+      "claims": [
+        "rho 0.420"
+      ]
+    },
+    "ten_folds": {
+      "replaces": "main.tex",
+      "edits": [
+        [
+          "5-fold cross-validation",
+          "10-fold cross-validation"
+        ]
+      ],
+      "kind": "count",
+      "claims": [
+        "folds 10"
+      ]
+    },
+    "ten_folds_words": {
+      "replaces": "main.tex",
+      "edits": [
+        [
+          "5-fold cross-validation",
+          "ten-fold cross-validation"
+        ]
+      ],
+      "kind": "count",
+      "claims": [
+        "folds 10"
+      ]
+    },
+    "validation_as_test": {
+      "replaces": "sections/results.tex",
+      "edits": [
+        [
+          "with a test F1 of 0.820 against 0.780",
+          "with a test F1 of 0.870 against 0.780"
+        ]
+      ],
+      "kind": "wrong_split",
+      "claims": [
+        "f1 0.870"
+      ]
+    },
+    "invented_value": {
+      "replaces": "sections/results.tex",
+      "edits": [
+        [
+          "with a test F1 of 0.820 against 0.780",
+          "with a test F1 of 0.912 against 0.780"
+        ]
+      ],
+      "kind": "invented",
+      "claims": [
+        "f1 0.912"
+      ]
+    }
+  }
+}

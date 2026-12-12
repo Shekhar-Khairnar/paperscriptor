@@ -411,6 +411,7 @@
           if (removed && c.old) box.appendChild(el("div", "v-rev-old", readable(c.old.length > 900 ? c.old.slice(0, 900) + "…" : c.old)));
           if (c.why) box.appendChild(el("div", "v-rev-why", c.why));
           if (c.numbers?.length) box.appendChild(el("div", "v-rev-warn", `Check: ${c.numbers.join(", ")} (not in your notes or results)`));
+          if (c.mismatches?.length) box.appendChild(el("div", "v-rev-warn", `Doesn't match your notes or results: ${c.mismatches.join("; ")}`));
           const btns = el("div", "v-rev-btns");
           const keep = el("button", "btn-sm", added ? "Keep" : "Keep deletion"); keep.type = "button";
           const rej = el("button", "btn-sm", "Reject"); rej.type = "button";

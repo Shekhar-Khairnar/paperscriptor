@@ -1,0 +1,8 @@
+study,dataset,split,aggregation,model,metric,value,unit
+demo,toy,train,protocol,fusion,folds,5,count
+demo,toy,validation,pooled,fusion,f1,0.870,fraction
+demo,toy,test,pooled,fusion,mae,2.733,points
+demo,toy,test,pooled,fusion,rho,-0.420,coefficient
+demo,toy,test,pooled,fusion,recall,0.910,fraction
+demo,toy,test,pooled,fusion,f1,0.820,fraction
+demo,toy,test,pooled,baseline,f1,0.780,fraction

@@ -68,6 +68,155 @@ def unsupported_numbers(new_text: str, old_text: str, sources: str, cap: int = 3
 
 
 # --------------------------------------------------------------------------- #
+# Measure guard: a number attached to a named measure (F1 0.82, 5 folds, rho = -0.42) must match what the
+# materials give for that same measure. The number guard above can't see these errors, because each number
+# exists somewhere in the materials: swapped F1 and recall, a flipped sign, ten folds instead of five.
+# This is a heuristic. It does not know the dataset, split or model of a claim (the evidence checks do).
+# --------------------------------------------------------------------------- #
+_MEASURES = [  # (canonical name, pattern); longer names first so "macro-F1" isn't read as "F1"
+    ("macro_f1", r"macro[- ]?f[- ]?1(?:[- ]score)?"),
+    ("micro_f1", r"micro[- ]?f[- ]?1(?:[- ]score)?"),
+    ("f1", r"f[- ]?1(?:[- ]score)?|f[- ]measure"),
+    ("precision", r"precision"),
+    ("recall", r"recall|sensitivity"),
+    ("accuracy", r"accuracy"),
+    ("auc", r"auroc|roc[- ]auc|auc"),
+    ("rmse", r"rmse|root[- ]mean[- ]squared[- ]error"),
+    ("mae", r"mae|mean[- ]absolute[- ]error"),
+    ("mse", r"mse|mean[- ]squared[- ]error"),
+    ("rho", r"\\rho|ρ|rho|spearman(?:'s)?(?:[- ]correlation)?|correlation(?:[- ]coefficient)?"),
+    ("bleu", r"bleu"),
+]
+_COUNTS = [("folds", r"folds?"), ("seeds", r"(?:random )?seeds?"), ("runs", r"runs"), ("epochs", r"epochs?")]
+_WORDS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen "
+                                     "fourteen fifteen sixteen seventeen eighteen nineteen twenty".split())}
+_MEASURE_RE = re.compile(r"(?<![\w\\])(?:" + "|".join(f"(?P<{n}>{p})" for n, p in _MEASURES) + r")(?![\w])", re.I)
+_SIGNED = r"(?P<v>[-+−]?\s?\d+(?:\.\d+)?)(?P<pct>\s*\\?%)?"
+_COUNT_RE = re.compile(r"(?<![\w.])(?P<v>\d+|" + "|".join(_WORDS) + r")(?:\s*-\s*|\s+)(?P<m>" +
+                       "|".join(p for _, p in _COUNTS) + r")\b", re.I)
+_VALUE_AFTER = re.compile(r"(?P<gap>[^.;\n\d\-−+]{0,28}?)" + _SIGNED)
+_VALUE_BEFORE = re.compile(_SIGNED + r"[ ~]{0,2}$")
+# a value after these words is a change, not the measure itself ("F1 improves by 4.0 points")
+_CHANGE_WORDS = re.compile(r"\b(?:by|gain|gains|improv\w*|drop\w*|increas\w*|decreas\w*|differen\w*|delta|reduc\w*|"
+                           r"rais\w*|lower\w*|higher|better|worse|points?|times|x)\b|[,;(]|\band\b", re.I)
+_LABELS = {"rho": "correlation", "macro_f1": "macro-F1", "micro_f1": "micro-F1", "f1": "F1", "mae": "MAE",
+           "rmse": "RMSE", "mse": "MSE", "auc": "AUC", "bleu": "BLEU"}
+
+
+def _canon(name: str) -> str | None:
+    """Canonical measure or count name of a column or metric cell ('F1-score' -> 'f1', 'fold' -> 'folds')."""
+    name = (name or "").strip().lower()
+    for n, p in _COUNTS:
+        if re.fullmatch(p, name):
+            return n
+    m = _MEASURE_RE.fullmatch(name)
+    return next(k for k, v in m.groupdict().items() if v) if m else None
+
+
+def _clean(text: str) -> str:
+    """Prose for the measure guard: no LaTeX keys, labels or lengths; math signs made plain."""
+    text = _NOT_PROSE.sub(" ", text or "")
+    text = re.sub(r"(?<!\\)%.*", "", text)  # comments (an escaped \% stays)
+    return text.replace("$", "").replace("{,}", ",").replace("\\,", "").replace("−", "-").replace("~", " ")
+
+
+def _number(raw: str, pct: bool) -> tuple[float, int, bool]:
+    raw = raw.replace(" ", "").replace("−", "-")
+    return float(raw), (len(raw.split(".")[1]) if "." in raw else 0), pct
+
+
+def measure_pairs(text: str) -> list[tuple[str, float, int, bool]]:
+    """(measure, value, decimals, is_percent) for each number written next to a named measure or a count noun."""
+    text = _clean(text)
+    out = []
+    for m in _COUNT_RE.finditer(text):
+        raw = m.group("v").lower()
+        out.append((_canon(m.group("m")) or "folds", float(_WORDS[raw] if raw in _WORDS else raw), 0, False))
+    hits = [(m.start(), m.end(), next(k for k, v in m.groupdict().items() if v)) for m in _MEASURE_RE.finditer(text)]
+    for i, (start, end, name) in enumerate(hits):
+        nxt = hits[i + 1][0] if i + 1 < len(hits) else len(text)
+        after = _VALUE_AFTER.match(text, end, nxt)
+        if after and not _CHANGE_WORDS.search(after.group("gap")):
+            out.append((name, *_number(after.group("v"), bool(after.group("pct")))))
+            continue
+        before = _VALUE_BEFORE.search(text[max(hits[i - 1][1] if i else 0, start - 16):start])
+        if before:
+            out.append((name, *_number(before.group("v"), bool(before.group("pct")))))
+    return out
+
+
+def table_pairs(text: str) -> list[tuple[str, float, int, bool]]:
+    """Measure values from delimited tables (CSV/TSV) inside text: long format (a metric column and a value column)
+    or wide format (one column per measure)."""
+    out, lines, i = [], (text or "").splitlines(), 0
+    num = re.compile(r"[-+−]?\d+(?:\.\d+)?%?")
+    while i < len(lines):
+        line = lines[i]
+        delim = "\t" if "\t" in line else ("," if "," in line else None)
+        head = [h.strip().strip('"').lower() for h in line.split(delim)] if delim else []
+        columns = {j: _canon(h) for j, h in enumerate(head) if _canon(h)}
+        long_fmt = "metric" in head and "value" in head
+        i += 1
+        if not columns and not long_fmt:
+            continue
+        while i < len(lines) and lines[i].strip() and lines[i].count(delim) == line.count(delim):
+            cells = [c.strip().strip('"') for c in lines[i].split(delim)]
+            pairs = [(columns[j], cells[j]) for j in columns if j < len(cells)]
+            if long_fmt:
+                pairs.append((_canon(cells[head.index("metric")]), cells[head.index("value")]))
+            out += [(n, *_number(v.rstrip("%"), v.endswith("%"))) for n, v in pairs if n and num.fullmatch(v)]
+            i += 1
+    return out
+
+
+def _same(v: float, d: int, pct: bool, s: float) -> bool:
+    """Is the stated value v (with d decimals) the source value s, rounded, or s as a percentage?"""
+    for cand in (s, s * 100) if (pct or abs(v) > 1 >= abs(s)) else (s,):
+        if abs(round(cand, d) - v) <= 0.5 * 10 ** -d + 1e-9:
+            return True
+    return False
+
+
+def measure_mismatches(new_text: str, old_text: str, materials: str) -> list[str]:
+    """Measures that new_text adds with a value the materials give for a different measure, with the opposite sign,
+    or (for counts such as folds) with a different count. Measures the materials don't mention are not judged here
+    (the number guard covers invented values)."""
+    known: dict[str, list[float]] = {}
+    for name, v, _d, pct in measure_pairs(materials) + table_pairs(materials):
+        known.setdefault(name, []).append(v / 100 if pct and abs(v) > 1 else v)
+    old = {(n, round(v, d)) for n, v, d, _ in measure_pairs(old_text)}
+    out = []
+    for name, v, d, pct in measure_pairs(new_text):
+        vals = known.get(name)
+        if not vals or (name, round(v, d)) in old or any(_same(v, d, pct, s) for s in vals):
+            continue
+        label = _LABELS.get(name, name)
+        shown = f"{v:.{d}f}{'%' if pct else ''}"
+        given = ", ".join(dict.fromkeys(f"{s:g}" for s in vals))
+        if name in dict(_COUNTS):
+            why = f"{int(v)} {label} (your materials give {given})"
+        elif any(_same(-v, d, pct, s) for s in vals):
+            why = f"{label} {shown} (your materials give {given}: the sign differs)"
+        else:
+            other = next((n for n, vv in known.items() if n != name and any(_same(v, d, pct, s) for s in vv)), None)
+            why = (f"{label} {shown} (that is the {_LABELS.get(other, other)} in your materials; {label} there is {given})"
+                   if other else f"{label} {shown} (your materials give {label} {given})")
+        if why not in out:
+            out.append(why)
+    return out
+
+
+def number_issues(new_text: str, old_text: str, sources: str, materials: str | None = None) -> list[str]:
+    """Everything the number and measure guards flag in new_text. sources: everything the text may draw on (the
+    materials and the paper); materials: the author's notes and results alone, used to judge measure values.
+    Bare numbers come from the number guard; entries with an explanation come from the measure guard."""
+    mismatched = measure_mismatches(new_text, old_text, sources if materials is None else materials)
+    bare = [n for n in unsupported_numbers(new_text, old_text, sources)
+            if not any(re.search(rf"(?<![\d.]){re.escape(n)}(?![\d])", m) for m in mismatched)]
+    return bare + mismatched
+
+
+# --------------------------------------------------------------------------- #
 # Change records (one per changed block of lines), so a single change can be undone
 # --------------------------------------------------------------------------- #
 CONTEXT = 2

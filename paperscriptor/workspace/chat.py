@@ -463,18 +463,26 @@ def _error_report(files: dict, bad: list) -> str:
     return "\n".join(out)
 
 
-def _number_note(changes: list, sources: str) -> str:
-    """Flag numbers that the edit added and that appear nowhere in the notes, results, request or project."""
-    flagged = []
+def _number_note(changes: list, sources: str, materials: str = "") -> str:
+    """Flag numbers that the edit added and that appear nowhere in the notes, results, request or project, and
+    measures whose value doesn't match what the notes and results give for them (swapped, sign, count)."""
+    flagged, mismatched = [], []
     for c in changes:
         if c["file"].lower().endswith((".tex", ".md", ".txt")):
-            c["numbers"] = guards.unsupported_numbers(c["new"], c["old"], sources)
+            issues = guards.number_issues(c["new"], c["old"], sources, materials)
+            c["numbers"] = [n for n in issues if " " not in n]
+            c["mismatches"] = [n for n in issues if " " in n]
             flagged += [n for n in c["numbers"] if n not in flagged]
-    if not flagged:
-        return ""
-    return (f"Please check {'this number' if len(flagged) == 1 else 'these numbers'}: {', '.join(flagged[:12])}. "
-            f"{'It is' if len(flagged) == 1 else 'They are'} not in your notes, results or the paper, and can't be "
-            "worked out from them.")
+            mismatched += [n for n in c["mismatches"] if n not in mismatched]
+    notes = []
+    if flagged:
+        notes.append(f"Please check {'this number' if len(flagged) == 1 else 'these numbers'}: {', '.join(flagged[:12])}. "
+                     f"{'It is' if len(flagged) == 1 else 'They are'} not in your notes, results or the paper, and can't "
+                     "be worked out from them.")
+    if mismatched:
+        notes.append("Please check what the edit says about these measures, which doesn't match your notes and "
+                     "results: " + "; ".join(mismatched[:8]) + ".")
+    return " ".join(notes)
 
 
 def _compile_check(run, job, state, old, new, changed, ask, hist, notes):
@@ -642,10 +650,10 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
                 new, changed, record, reverted = _compile_check(run, job, state, old, new, changed, ask, hist3, notes)
         if changed:
             changes = guards.hunks(old, {p: new[p] for p in changed})
-            sources = "\n\n".join([_read(os.path.join(run, "inputs", "idea.md"), MAX_INPUT_CHARS),
-                                   _read(os.path.join(run, "inputs", "experimental_log.md"), MAX_INPUT_CHARS),
-                                   message, *att_text, *old.values()])
-            number_note = _number_note(changes, sources)
+            materials = "\n\n".join([_read(os.path.join(run, "inputs", "idea.md"), MAX_INPUT_CHARS),
+                                     _read(os.path.join(run, "inputs", "experimental_log.md"), MAX_INPUT_CHARS),
+                                     message, *att_text])
+            number_note = _number_note(changes, materials + "\n\n" + "\n\n".join(old.values()), materials)
             if number_note:
                 notes.append(number_note)
             diff = _diff(old, {**old, **{p: new[p] for p in changed}})

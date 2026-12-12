@@ -1,0 +1,19 @@
+\documentclass{article}
+\usepackage{booktabs}
+\begin{document}
+\title{Fusion on the Toy Benchmark}
+\maketitle
+
+\begin{abstract}
+On the toy benchmark, fusion reaches a test F1 of 0.820, compared with 0.780 for the baseline.
+\end{abstract}
+
+\section{Method}
+We train with 10-fold cross-validation on the toy training split.
+The data use format version 0.820 of the toy manual \cite{toy2024data}, see Section~\ref{sec:f1-0820}.
+
+\input{sections/results}
+
+\bibliographystyle{plain}
+\bibliography{references}
+\end{document}

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "layout": "long",
+  "columns": {
+    "dataset": "dataset",
+    "split": "split",
+    "aggregation": "aggregation",
+    "model": "model",
+    "metric": "metric",
+    "value": "value",
+    "unit": "unit"
+  },
+  "constants": {},
+  "extra_dimensions": {"study": "study"}
+}

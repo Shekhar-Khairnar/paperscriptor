@@ -1546,6 +1546,11 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
         w.textContent = `Check: ${c.numbers.join(", ")} (not in your notes or results)`;
         row.appendChild(w);
       }
+      if (c.mismatches?.length) {
+        const w = document.createElement("div"); w.className = "change-warn";
+        w.textContent = `Doesn't match your notes or results: ${c.mismatches.join("; ")}`;
+        row.appendChild(w);
+      }
       box.appendChild(row);
     }
     return box;

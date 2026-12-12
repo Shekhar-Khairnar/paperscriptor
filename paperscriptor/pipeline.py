@@ -447,11 +447,12 @@ STRUCTURE_RE = re.compile(r"\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}|\\label\{[
                           r"|\\(?:begin|end)\{(?:figure|table)\*?\}")
 
 
-def _apply_fixes(part: str, issues: list, sources: str = "") -> tuple[str, int]:
+def _apply_fixes(part: str, issues: list, sources: str = "", materials: str | None = None) -> tuple[str, int]:
     """Apply the checker's fixes to one part. Never touches author placeholders or the document frame.
     sources: the authors' materials and the paper; a fix that adds a number found in neither (nor derivable from two
-    of their numbers) is refused. Returns (new_part, number applied), or (part, -1) if the fixes would break the
-    document."""
+    of their numbers) is refused. materials: the notes and results alone; a fix that gives a named measure a value
+    the materials give for another measure, with another sign or another count, is refused too.
+    Returns (new_part, number applied), or (part, -1) if the fixes would break the document."""
     new, applied = part, 0
     for issue in issues:
         old, fix, kind = str(issue.get("text") or ""), str(issue.get("fix") or ""), str(issue.get("type") or "")
@@ -463,9 +464,9 @@ def _apply_fixes(part: str, issues: list, sources: str = "") -> tuple[str, int]:
             continue  # only the authors can fill these in; they stay visible and go to TODO.md
         if Counter(STRUCTURE_RE.findall(old)) - Counter(STRUCTURE_RE.findall(fix)):
             continue  # a sentence fix never removes figures, tables, labels or references
-        bad = guards.unsupported_numbers(fix, old, sources) if sources and fix else []
+        bad = guards.number_issues(fix, old, sources, materials) if sources and fix else []
         if bad:
-            issue["blocked"] = "adds numbers that are not in your materials: " + ", ".join(bad)
+            issue["blocked"] = "adds numbers that don't match your materials: " + ", ".join(bad)
             continue
         if kind == "style":  # a wording fix keeps every number and most of the sentence
             kept = {v for v, _ in guards.numbers_in(fix)}
@@ -615,7 +616,7 @@ Rules: "text" must match the LaTeX exactly. Never change correct numbers, tables
         dropped = second_opinion(llm, job, careful_model, issues, materials)
         if dropped:
             job.log(f"  Careful mode: the second reviewer rejected {dropped} of {len(issues)} editor change(s).")
-    new_tex, applied = _apply_fixes(tex, issues, sources=f"{materials}\n\n{tex}")
+    new_tex, applied = _apply_fixes(tex, issues, sources=f"{materials}\n\n{tex}", materials=materials)
     if applied < 0:
         job.log("  ! Editor changes would break the document; keeping it unchanged.")
         return tex, []
@@ -714,7 +715,7 @@ they are collected separately. If there are no problems, return empty lists."""
             job.log(f"  Careful mode: the second reviewer rejected {dropped} of {len(every)} fact-check change(s).")
     new_parts = []
     for part, (data, issues) in zip(parts, per_part):
-        new_part, applied = _apply_fixes(part, issues, sources=f"{materials}\n\n{tex}")
+        new_part, applied = _apply_fixes(part, issues, sources=f"{materials}\n\n{tex}", materials=materials)
         if applied < 0:
             job.log("  ! Fact check changes would break the document; keeping that part unchanged.")
             applied = 0
