@@ -3,7 +3,8 @@
 The report is saved beside the evidence (<project>/evidence/reports/latest.json, never in paper/) with the hashes of
 the manuscript files it read and of the active evidence snapshots. When either changes, the saved report is stale:
 latest_report() marks every claim "stale" until the project is checked again. Projects without an evidence store are
-checked too (every measured number then needs review), but nothing is written for them.
+checked too: every measured number then needs review, and the consistency check (consistency.py) still compares the
+parts of the paper with each other and with its tables. Their report is saved, but no evidence store is created.
 """
 
 import csv
@@ -15,6 +16,7 @@ import time
 from types import SimpleNamespace
 
 from .. import evidence, workspace
+from .consistency import CONSISTENCY_VERSION, check_consistency
 from .extract import scan_project
 from .numerical import ALIASES_VERSION, FORMULA_VERSION, Evidence, _compare_value, _evidence_ref, check_scan, dec, show
 
@@ -75,6 +77,7 @@ def verify_project(run: str, cancelled=None, save: bool = True, main: str | None
     store = evidence.open_store(run) if evidence.has_store(run) else None
     ev = Evidence(store.observations() if store else [])
     claims = check_scan(scan, ev)
+    claims = check_consistency(scan, ev, claims) + claims
     _apply_decisions(claims, store)
     seen: dict = {}
     for c in claims:  # the same sentence twice in one file: keep ids unique and stable
@@ -84,14 +87,15 @@ def verify_project(run: str, cancelled=None, save: bool = True, main: str | None
             c["claim_id"] += f"-{n + 1}"
         c["freshness"] = "current"
         c["schema_version"] = SCHEMA_VERSION
-        c["explanation"] = REASON_TEXT.get(c["reason"], c["reason"])
+        c["explanation"] = c.get("message") or REASON_TEXT.get(c["reason"], c["reason"])
     counts = {s: sum(1 for c in claims if c["status"] == s) for s in STATUSES}
+    between = sum(1 for c in claims if c["type"] == "consistency")
     numbers = sum(len(u.numbers) for u in scan.units)
     defined = {d["name"] for d in scan.definitions}
     hidden = sorted({m["name"] for m in scan.macros if m["name"] in defined})
     coverage = {
         "files": sorted(scan.files), "missing_inputs": scan.missing, "complete": scan.complete and not hidden,
-        "numbers_found": numbers, "numbers_checked": sum(1 for c in claims if c["type"] != "comparison"),
+        "numbers_found": numbers, "numbers_checked": sum(1 for c in claims if c["type"] not in ("comparison", "consistency")),
         "skipped_regions": scan.skipped, "macros_with_numbers": scan.definitions, "hidden_numbers": hidden,
         "unknown_macros": sorted({m["name"] for m in scan.macros})[:50],
     }
@@ -101,19 +105,23 @@ def verify_project(run: str, cancelled=None, save: bool = True, main: str | None
         message = "No evidence yet: every measured number needs review. Add your results files first."
     else:
         message = ", ".join(f"{counts[s]} {s}" for s in STATUSES if counts[s])
+    if between:
+        message += f" {between} disagreement{'s' if between > 1 else ''} between parts of the paper."
     report = {"schema_version": SCHEMA_VERSION, "created": time.time(), "main": state["main"],
               "revision": manuscript_revision(scan.files), "evidence_version": evidence_version(store),
-              "aliases_version": ALIASES_VERSION, "formula_version": FORMULA_VERSION, "freshness": "current",
-              "summary": dict(counts, claims=len(claims)), "message": message, "coverage": coverage,
+              "aliases_version": ALIASES_VERSION, "formula_version": FORMULA_VERSION,
+              "consistency_version": CONSISTENCY_VERSION, "freshness": "current",
+              "summary": dict(counts, claims=len(claims), consistency=between), "message": message, "coverage": coverage,
               "claims": claims}
-    if save and store is not None:
+    if save:
         path = _report_path(run)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = path + ".part"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=1)
         os.replace(tmp, path)
-        store.save_claims(report["revision"], claims)
+        if store is not None:
+            store.save_claims(report["revision"], claims)
     return report
 
 
@@ -173,8 +181,11 @@ def blocking(report: dict, strict: bool = False) -> list[str]:
     coverage and a manuscript with no checked claims."""
     out = []
     s = report["summary"]
-    if s["contradicted"]:
-        out.append(f"{s['contradicted']} claim(s) contradict your results")
+    between = sum(1 for c in report["claims"] if c["type"] == "consistency" and c["status"] == "contradicted")
+    if s["contradicted"] - between:
+        out.append(f"{s['contradicted'] - between} claim(s) contradict your results")
+    if between:
+        out.append(f"{between} statement(s) disagree with another part of the paper")
     if strict:
         if s["review"]:
             out.append(f"{s['review']} claim(s) need review")
@@ -207,6 +218,8 @@ def render_text(report: dict) -> str:
             lines.append(f"{'':15}evidence: {e['value']} {e['unit']} at {where}")
         if c.get("calculation") and c["calculation"].get("expression"):
             lines.append(f"{'':15}calculation: {c['calculation']['expression']}")
+        for m in c.get("mentions") or []:
+            lines.append(f"{'':15}{m.get('section') or 'elsewhere'} ({m['path']}:{m['line']}): \"{m['text']}\"")
         for m in c.get("also_matches") or []:
             lines.append(f"{'':15}the value written matches a result with "
                          + ", ".join(f"{k}={v}" for k, v in m["differs_in"].items()))
@@ -250,12 +263,13 @@ def claim_detail(run: str, claim_id: str) -> dict | None:
     claim = find_claim(report, claim_id) if report else None
     if claim is None:
         return None
-    store = evidence.open_store(run)
+    store = evidence.open_store(run) if evidence.has_store(run) else None  # never create one just to read
     claim = dict(claim)
-    claim["sources"] = [source_row(store, e) for e in claim.get("evidence") or []]
+    refs = [e for e in claim.get("evidence") or [] if e.get("snapshot_id")]  # table cells have no snapshot
+    claim["sources"] = [source_row(store, e) for e in refs] if store else []
     claim["candidate_sources"] = [dict(source_row(store, e), logical_key=_key_of(store, e))
-                                  for e in claim.get("candidates") or []]
-    claim["history"] = store.decisions(claim_id)
+                                  for e in claim.get("candidates") or []] if store else []
+    claim["history"] = store.decisions(claim_id) if store else []
     claim["proposal"] = proposal(claim)
     claim["report_freshness"] = report["freshness"]
     return claim
@@ -270,7 +284,9 @@ def _key_of(store, ref: dict) -> str:
 def proposal(claim: dict) -> dict | None:
     """The exact replacement for a contradicted value: the evidence value at the precision and in the form the paper
     used (percent stays percent, the original suffix is kept). None when there is nothing safe to propose."""
-    if claim["type"] != "value" or claim["status"] != "contradicted" or len(claim.get("evidence") or []) != 1:
+    table = claim["type"] == "consistency" and claim.get("kind") == "table" and claim.get("claim_type") == "value"
+    if claim["type"] != "value" and not table or claim["status"] != "contradicted" or \
+            len(claim.get("evidence") or []) != 1 or not claim.get("reported"):
         return None
     ref, r = claim["evidence"][0], claim["reported"]
     v = dec(ref["decimal"])
@@ -297,7 +313,9 @@ def export(report: dict, fmt: str = "md") -> str:
     rows = [{"path": c["anchor"]["path"], "line": c["anchor"]["line"], "text": c["anchor"]["text"],
              "status": c["status"], "reason": c["reason"], "explanation": c["explanation"],
              "context": c.get("context") or {}, "evidence_values": [e["value"] for e in c.get("evidence") or []],
-             "exception": c.get("exception")} for c in report["claims"]]
+             "exception": c.get("exception"),
+             "also_in": [f"{m.get('section') or ''} {m['path']}:{m['line']} ({m['text']})".strip()
+                         for m in c.get("mentions") or []]} for c in report["claims"]]
     if fmt == "json":
         return json.dumps({"schema_version": SCHEMA_VERSION, "summary": report["summary"],
                            "freshness": report["freshness"], "claims": rows}, indent=1, ensure_ascii=False)
@@ -316,6 +334,8 @@ def export(report: dict, fmt: str = "md") -> str:
                     line += f" ({ctx})"
                 if r["evidence_values"]:
                     line += f"; results: {', '.join(r['evidence_values'])}"
+                if r["also_in"]:
+                    line += f"; see {', '.join(r['also_in'][:3])}"
                 if r["exception"]:
                     line += f". Author's note: {r['exception']}"
                 out.append(line)

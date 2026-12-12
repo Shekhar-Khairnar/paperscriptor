@@ -157,11 +157,11 @@ assert by_text(rep, "0.870")[0]["status"] == "direct"                           
 assert all(c["status"] == "direct" for c in by_text(rep, "0.780"))
 
 # ---------------------------------------------------------------- 5. what is never a clean pass
-# no evidence at all: measured numbers need review; nothing is written for the old project
+# no evidence at all: measured numbers need review; the report is kept, but no evidence store is created
 run = project(results=None)
 rep = vreport.verify_project(run)
 assert rep["summary"]["direct"] == 0 and rep["summary"]["review"] >= 10 and "No evidence" in rep["message"]
-assert not os.path.exists(os.path.join(run, "evidence"))
+assert not evidence.has_store(run) and vreport.latest_report(run)["revision"] == rep["revision"]
 # zero claims
 run = project(files={"main.tex": "\\documentclass{article}\\begin{document}Nothing measured here.\\end{document}\n"})
 rep = vreport.verify_project(run)
@@ -278,14 +278,15 @@ assert applied == 1 and "0.870" in new_part              # without evidence: unc
 
 # the finished paper is rechecked; contradictions go to TODO.md before the "Always" list
 job = llm.Job("t", project({R: [("test recall of 0.910", "test recall of 0.820")]}))
-lines = pipeline.results_check(job.run_dir, job)
-assert len(lines) == 1 and lines[0].startswith("sections/results.tex, line 5: 0.820"), lines
+found = pipeline.results_check(job.run_dir, job)
+lines = found["results"]
+assert found["between"] == [] and len(lines) == 1 and lines[0].startswith("sections/results.tex, line 5: 0.820"), lines
 assert any("Results check: 12 direct" in x or "1 contradicted" in x for x in job.logs), job.logs
 todo = pipeline.add_contradictions(pipeline.author_todo_md("x", {}), lines)
 assert todo.index("## Statements your results contradict") < todo.index("## Always") and "- [ ] sections/" in todo
 assert pipeline.add_contradictions("abc", []) == "abc"
 nojob = llm.Job("u", project(results=None))
-assert pipeline.results_check(nojob.run_dir, nojob) == [] and not nojob.logs
+assert pipeline.results_check(nojob.run_dir, nojob) == {"results": [], "between": []} and not nojob.logs
 
 # chat: the edit stays, with a warning on the change that caused it
 path_r = os.path.join(run, "paper", "sections", "results.tex")
@@ -371,12 +372,15 @@ with open(os.path.join(run, "paper", R), "a", encoding="utf-8") as f:
     f.write("\n")
 assert client.get(f"{base}/claims").json()["report"]["freshness"] == "stale"
 assert client.post(f"{base}/links", json={"claim_id": amb["claim_id"], "logical_key": key}).status_code == 409
-# a project without evidence: checked, nothing saved, the page offers to add results
+# a project without evidence: checked, the report kept (no store), the page offers to add results
 old = os.path.basename(project(results=None))
+assert client.get(f"/api/projects/{old}/evidence/claims").json() == {"report": None, "has_evidence": False}
 d = client.post(f"/api/projects/{old}/evidence/scan", json={}).json()
 assert d["saved"] is False and d["report"]["summary"]["review"] >= 10
-assert client.get(f"/api/projects/{old}/evidence/claims").json() == {"report": None, "has_evidence": False}
-assert client.get(f"/api/projects/{old}/evidence/export").status_code == 404
-assert not os.path.exists(os.path.join(config.RUNS_DIR, old, "evidence"))
+got = client.get(f"/api/projects/{old}/evidence/claims").json()
+assert got["has_evidence"] is False and got["report"]["revision"] == d["report"]["revision"]
+assert client.get(f"/api/projects/{old}/evidence/claims/{d['claims'][0]['claim_id']}").json()["history"] == []
+assert client.get(f"/api/projects/{old}/evidence/export").status_code == 200
+assert not evidence.has_store(os.path.join(config.RUNS_DIR, old))
 
 print("ALL VERIFICATION TESTS PASSED")

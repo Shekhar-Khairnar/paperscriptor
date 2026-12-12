@@ -58,7 +58,7 @@ _KNOWN_MACROS = set(_NON_PROSE) | {
 
 NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
                 "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "hundred": 100}
-_NUM_RE = re.compile(r"(?<![\w.\\])(\d+(?:\.\d+)?|\.\d+)(?:[eE]([-+]?\d+))?(?![\w])")
+_NUM_RE = re.compile(r"(?<![\w.\\])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)(?:[eE]([-+]?\d+))?(?![\w])")
 _WORD_NUM_RE = re.compile(r"\b(" + "|".join(NUMBER_WORDS) + r")(?=[- ](?:fold|folds|seeds?|runs?|repetitions?|"
                           r"trials?|splits?|repeats?)\b)", re.I)
 _PCT_AFTER = re.compile(r"\s*(?:\\%|%|\s?percent\b(?!age))")
@@ -242,7 +242,7 @@ def _numbers(blank: str, raw: str, offset: int) -> list:
     out = []
     for m in _NUM_RE.finditer(blank):
         a, b = m.start(), m.end()
-        digits = m.group(1)
+        digits = m.group(1).replace(",", "")  # "2,310 ms"
         value = digits if m.group(2) is None else f"{digits}e{m.group(2)}"
         # sign: a minus right before the digits, not after a digit or letter (that is a range or a hyphen)
         neg = False

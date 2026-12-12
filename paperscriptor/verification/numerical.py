@@ -17,7 +17,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from ..evidence.mapping import INAPPLICABLE, UNKNOWN
 
-ALIASES_VERSION = 1
+ALIASES_VERSION = 2
 FORMULA_VERSION = 1
 
 # phrase -> metric names it can mean (only those present in the evidence count)
@@ -41,6 +41,11 @@ METRIC_ALIASES = [
     (r"\bloss\b", ("loss",)),
     (r"\bwer\b|word error rate", ("wer",)),
     (r"\bexact match\b|\bem\b", ("em", "exact_match")),
+    (r"\bm?iou\b|intersection over union|\bjaccard\b", ("iou", "miou", "jaccard")),
+    (r"\bdice\b(?:[- ]coefficient|[- ]scores?)?", ("dice",)),
+    (r"\bn?dcg(?:@\d+)?\b", ("ndcg",)),
+    (r"\bmrr\b|mean reciprocal rank", ("mrr",)),
+    (r"\bspecificity\b", ("specificity",)),
 ]
 LOWER_IS_BETTER = {"mae", "rmse", "mse", "loss", "perplexity", "ppl", "wer", "cer", "latency", "latency_ms"}
 COUNT_NOUNS = {"fold": "folds", "folds": "folds", "seed": "seeds", "seeds": "seeds", "run": "runs", "runs": "runs",
@@ -60,6 +65,17 @@ _DELTA_BEFORE = re.compile(r"(?:\bby|(?:improvement|gain|increase|reduction|decr
                            r"margin|lead|advantage)s?\s+(?:of\s+)?)\s*(?:about|approximately|roughly|nearly)?\s*\$?\s*$",
                            re.I)
 _RELATIVE = re.compile(r"\brelative", re.I)
+_COST_BEFORE = re.compile(r"\b(?:costs?|costing|gains?|gaining|loses?|losing|adds?|adding|drops?|dropping)\s*"
+                          r"(?:about|approximately|roughly|nearly)?\s*\$?\s*$", re.I)
+_PARAM_BEFORE = re.compile(r"\\(?:sigma|alpha|beta|lambda|gamma|tau|epsilon|varepsilon|eta|mu|theta|delta)\s*=\s*"
+                           r"\$?\s*$|\b(?:k|T|lr)\s*=\s*\$?\s*$")
+_UNIT_AFTER = re.compile(r"\s*(?:\\,|~|\\ )?\s*(?:ms|s|sec|seconds?|minutes?|min|h|hours?|days?|GB|MB|KB|TB|GiB|MiB|"
+                         r"GHz|MHz|M|B|K|k|params?|parameters|tokens?|px|pixels?|W|kWh|FLOPs?)\b")
+_UNIT_METRICS = {"latency", "latency_ms", "throughput", "loss", "perplexity", "ppl"}
+_POINTS_DELTA = re.compile(r"\s*(?:\\%|%)?\s*(?:[\w-]+\s+){0,2}?(?:percentage\s+)?points?\s+(?:higher|lower|better|"
+                           r"worse|more|less|above|below|ahead|behind)\b", re.I)
+_FROM_BEFORE = re.compile(r"\bfrom\s*\$?\s*$", re.I)
+_TO_AFTER = re.compile(r"\s*\$?\s*(?:\([^)]*\)\s*)?to\s*\$?\s*[-−]?\.?\d", re.I)
 _SIGNIFICANCE = re.compile(r"\bsignificant(?:ly)?\b|\bp\s*[<=≤]|\bp-value", re.I)
 
 
@@ -81,7 +97,9 @@ def show(d: Decimal, places: int) -> Decimal:
 class Evidence:
     """The active observations of a project, indexed for claim matching."""
 
-    def __init__(self, observations: list):
+    def __init__(self, observations: list, all_splits: bool = False):
+        """all_splits: read every split name in the text (test, validation, train), even those the observations lack,
+        so "validation F1" is never matched to a test value. Always on when the observations have a split."""
         self.obs = [o for o in observations]
         self.metrics = sorted({o["metric"] for o in self.obs})
         self.dims: dict = {}
@@ -101,11 +119,16 @@ class Evidence:
                 for w in AGGREGATION_WORDS:
                     if not any(norm(w) == norm(v) for v in values):
                         pats.append((re.compile(rf"\b{w}\b", re.I), w))
+            if d == "split":
+                self._other_splits(pats, values)
             self._dim_res[d] = pats
+        if all_splits and "split" not in self._dim_res:
+            self._dim_res["split"] = []
+            self._other_splits(self._dim_res["split"], set())
         self._metric_res = []
         have = {norm(m): m for m in self.metrics}
         for pat, names in METRIC_ALIASES:
-            hits = tuple(have[norm(n)] for n in names if norm(n) in have)
+            hits = tuple(dict.fromkeys(have[norm(n)] for n in names if norm(n) in have))  # "micro_f1" once
             # a measure the evidence lacks is still a claim: it needs review, never a silent pass
             self._metric_res.append((re.compile(pat, re.I), hits or (names[0],)))
         covered = {m for _, hits in self._metric_res for m in hits}
@@ -113,6 +136,15 @@ class Evidence:
             if m not in covered and len(m) > 1 and m not in COUNT_NOUNS.values():
                 self._metric_res.append((re.compile(r"(?<![\w-])" + re.escape(norm(m)).replace(r"\ ", r"[\s_\-]+")
                                                     + r"(?![\w-])", re.I), (m,)))
+
+    @staticmethod
+    def _other_splits(pats: list, values: set) -> None:
+        have = {norm(v) for v in values}
+        for split, words in SPLIT_ALIASES.items():
+            if split not in have and not any(norm(w) in have for w in words):
+                for w in words:
+                    pats.append((re.compile(r"(?<![\w-])" + re.escape(w).replace(r"\ ", r"[\s_\-]+") + r"(?![\w-])",
+                                            re.I), split))
 
     def metric_mentions(self, text: str) -> list:
         """[(start, end, (metric names))], longest first where they overlap."""
@@ -285,20 +317,44 @@ def check_scan(scan, ev: Evidence) -> list:
                 values.append((i, n, (ev.count_metric(count.group(1)),)))
                 continue
             before = unit.text[max(0, local - 40):local]
+            if n.word:
+                continue  # "three-run means": a number word is only read as a count
+            if _FROM_BEFORE.search(before) and _TO_AFTER.match(unit.text[n.end - unit.start:]):
+                continue  # "improves F1 from 0.780 to 0.820": the old value is not the subject's result
+            after = unit.text[n.end - unit.start:]
+            if not n.word and re.match(r"-[A-Za-z]", after):
+                continue  # "60-second window", "8-core CPU": a modifier, not a result
+            if re.search(r"(?:\\pm|±)\s*\$?\s*$", before):
+                continue  # "0.931 $\\pm$ 0.004": the spread, not a result
+            if re.search(r"[A-Za-z][-‐]$", before) or _PARAM_BEFORE.search(before):
+                continue  # part of a name ("Blur-3", "CIFAR-10") or a setting ("$\\sigma=2.0$")
+            if _POINTS_DELTA.match(after) or re.match(r"\s*\$?\s*[\w\\{}-]{1,15}\$?\s+points?\b", after) or \
+                    re.search(r"\+\s*\$?\s*$", before):
+                continue  # "2.4 points higher than": a difference, not a value
+            if not (n.percent or n.pp) and (_DELTA_BEFORE.search(before) or _COST_BEFORE.search(before)):
+                continue  # "exceeds it by 8.3 points", "costs 2.5 F1 points": a difference in the metric's units
             if n.pp or (n.percent and (_DELTA_BEFORE.search(before) or _RELATIVE.search(unit.text[local:local + 60]))):
                 deltas.append((i, n))
                 continue
             names = None
             prev = [m for m in mentions if m[1] <= local]
             nxt = [m for m in mentions if m[0] >= n.end - unit.start]
-            if prev:
+            gap = unit.text[n.end - unit.start:nxt[0][0]] if nxt else ""
+            gap = re.sub(r"\$?\s*(?:\\pm|±)\s*\$?\s*\d*\.?\d+\s*\$?", " ", gap)  # "85.2 $\\pm$ 0.6 micro-F1"
+            next_ok = bool(nxt) and len(gap.split()) <= 3 and len(gap.strip(" $~{}")) <= 30 and not re.search(
+                r"\d|[,;:()]|\b(?:and|or|vs|while|but|than|with|of|for|to|at|in|on|compared|against)\b", gap)
+            # "87.2% foreground IoU and 79.4% boundary F1": a number takes the measure right after it when the measure
+            # before it already belongs to an earlier number
+            used = bool(prev) and (any(prev[-1][1] <= o.start - unit.start < local for o in unit.numbers) or bool(
+                re.search(r"\b(?:and|while|whereas|but)\b|[,;]", unit.text[prev[-1][1]:local])))
+            if next_ok and (not prev or used):
+                names = nxt[0][2]
+            elif prev:
                 names = prev[-1][2]
-            elif nxt and len(unit.text[n.end - unit.start:nxt[0][0]].strip(" $~{}")) <= 8 \
-                    and not re.search(r"\d|[,;]|\b(?:and|or|vs|while|but|than|with)\b",
-                                      unit.text[n.end - unit.start:nxt[0][0]]):
-                names = nxt[0][2]  # "0.82 F1": the measure right after the number
             elif len(layer_metrics) == 1:
                 names = layer_metrics[0]
+            if names and prev and _UNIT_AFTER.match(after) and not set(names) & _UNIT_METRICS:
+                names = None  # "0.931 AUROC at 94 ms": a time or size is not the ratio named before it
             if names:
                 values.append((i, n, names))
         by_metric: dict = {}

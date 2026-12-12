@@ -1,0 +1,23 @@
+\section{Results}
+
+Gated fusion reaches a test F1 of 0.840 against 0.790 for the baseline.
+The test MAE of gated fusion is 2.85 (lower is better).
+On the validation split, gated fusion reaches an F1 of 0.828.
+All results use 5-fold cross-validation on ToyReviews-2.
+
+\begin{table}[t]
+\centering
+\caption{Test results on ToyReviews-2. MAE $\downarrow$.}
+\begin{tabular}{lcc}
+\toprule
+Model & Test F1 & Test MAE \\
+\midrule
+Baseline & 0.790 & 3.10 \\
+Ranker & 0.810 & 3.02 \\
+Gated fusion (ours) & 0.840 & 2.85 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion}
+With a validation F1 of 0.828, gated fusion generalizes well.

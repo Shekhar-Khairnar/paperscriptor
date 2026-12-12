@@ -509,30 +509,46 @@ def _evidence(job):
         return None
 
 
-def results_check(run: str, job, main: str = "main.tex") -> list[str]:
-    """Check the finished paper against the run's results. Logs a summary and returns TODO lines for the
-    statements the results contradict. Never stops the run."""
+def results_check(run: str, job, main: str = "main.tex") -> dict:
+    """Check the finished paper: against the run's results when it has some, and its parts against each other and its
+    tables always. Logs a summary and returns TODO lines: {"results": [...], "between": [...]}. Never stops the run."""
+    out: dict = {"results": [], "between": []}
     try:
         from .verification import gate, report as vreport
         from . import evidence as ev_store
-        if not ev_store.has_store(run) or not ev_store.open_store(run).observations():
-            return []
+        has_results = ev_store.has_store(run) and bool(ev_store.open_store(run).observations())
         rep = vreport.verify_project(run, main=main)
     except Exception as e:
         job.log(f"  ! Results check skipped: {e}")
-        return []
-    s = rep["summary"]
-    job.log(f"  Results check: {rep['message']}."
-            + (" See TODO.md." if s["contradicted"] else ""))
-    return [f"{c['anchor']['path']}, line {c['anchor']['line']}: {gate.describe(c)}"
-            for c in rep["claims"] if c["status"] == "contradicted"]
+        return out
+    for c in rep["claims"]:
+        if c["status"] != "contradicted":
+            continue
+        line = f"{c['anchor']['path']}, line {c['anchor']['line']}: {gate.describe(c)}"
+        if c["type"] == "consistency":
+            out["between"].append(line)
+        elif has_results:
+            out["results"].append(line)
+    if has_results:
+        job.log(f"  Results check: {rep['message']}." + (" See TODO.md." if out["results"] else ""))
+    if out["between"]:
+        job.log(f"  Consistency check: {len(out['between'])} statement(s) disagree with another part of the paper. "
+                "See TODO.md.")
+    return out
 
 
-def add_contradictions(todo: str, lines: list) -> str:
-    """TODO.md with a section for statements the results contradict, before the closing "Always" list."""
-    if not lines:
+def add_contradictions(todo: str, found) -> str:
+    """TODO.md with sections for statements the results contradict and for parts of the paper that disagree, before
+    the closing "Always" list. found: results_check()'s dict, or a plain list of result lines."""
+    if isinstance(found, list):
+        found = {"results": found}
+    block = ""
+    for key, title in (("results", "Statements your results contradict"),
+                       ("between", "Statements that disagree with another part of the paper")):
+        if found.get(key):
+            block += f"## {title}\n\n" + "\n".join(f"- [ ] {line}" for line in found[key]) + "\n\n"
+    if not block:
         return todo
-    block = "## Statements your results contradict\n\n" + "\n".join(f"- [ ] {line}" for line in lines) + "\n\n"
     return todo.replace("## Always", block + "## Always", 1) if "## Always" in todo else todo + "\n" + block
 
 

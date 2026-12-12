@@ -1,0 +1,30 @@
+\documentclass{article}
+\usepackage{booktabs}
+\begin{document}
+\title{Gated Fusion for Toy Sentiment}
+\maketitle
+
+\begin{abstract}
+On the ToyReviews-2 dataset, gated fusion reaches a test F1 of 0.840, compared with 0.790 for the baseline.
+We enrolled 120 participants for the rating study.
+\end{abstract}
+
+\section{Introduction}
+Gated fusion outperforms all baselines on the ToyReviews-2 benchmark.
+
+\section{Method}
+We train with 5-fold cross-validation and three random seeds.
+We use a learning rate of $3\times10^{-4}$, a batch size of 32 and train for 20 epochs.
+A total of 120 participants were enrolled; 112 participants were analyzed after exclusions.
+
+\input{sections/results}
+
+\section{Conclusion}
+Gated fusion improves test F1 from 0.790 to 0.840 and lowers MAE from 3.10 to 2.85.
+
+\appendix
+\section{Training details}
+The learning rate is $3 \times 10^{-4}$ and the batch size is 32.
+We use 5-fold cross-validation with stratified folds.
+
+\end{document}

@@ -50,6 +50,8 @@ def new_contradictions(old: str, new: str, ev: Evidence | None, path: str = "sni
 
 def describe(c: dict) -> str:
     """One line for the author: what was written, what it was read as, and what the results give."""
+    if c["type"] == "consistency":
+        return f"\"{c['anchor']['text']}\" ({c['anchor'].get('section') or 'the paper'}): {c.get('message', '')}"
     ctx = c.get("context") or {}
     what = ", ".join(f"{v}" for k, v in ctx.items() if k in ("model", "metric", "split", "dataset") and v)
     if c["type"] == "comparison":
