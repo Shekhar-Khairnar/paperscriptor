@@ -108,7 +108,7 @@ def _error(place: dict, message: str) -> dict:
 
 def _records(mapping: Mapping, get, where, errors) -> list:
     """Observations of one record (one per metric in a wide layout)."""
-    out = []
+    out: list = []
     dims = _dims(mapping, get)
     unit_col = mapping.columns.get("unit")
     unit = (get(unit_col) or "").strip() if unit_col else str(mapping.constants.get("unit", ""))
@@ -149,7 +149,7 @@ def parse_table(text: str, fmt: str, mapping: Mapping | None, complete: bool = T
         res.errors.append({"message": f"Couldn't read the header: {e}", "line": 1})
         return res
     res.headers = [h.strip() for h in headers]
-    seen = {}
+    seen: dict = {}
     for j, h in enumerate(res.headers):
         key = h.lower()
         if key in seen:

@@ -26,7 +26,7 @@ def capture_inputs(run_dir: str, materials: dict, origin: str = "web") -> dict:
         name = str(f.get("name") or "").replace("\\", "/")
         if name and isinstance(f.get("data"), (bytes, bytearray)):
             raw[name] = f
-    items = []  # (name, data, complete, origin)
+    items: list[tuple[str, bytes | str, bool, str]] = []  # (name, data, complete, origin)
     for name, f in raw.items():
         items.append((name, bytes(f["data"]), True, f.get("origin") or origin))
     for doc in materials.get("documents") or []:

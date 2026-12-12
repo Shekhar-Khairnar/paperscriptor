@@ -200,7 +200,9 @@ def _line_of(text: str, pos: int) -> int:
 
 def reachable_files(paper_dir: str, main: str) -> tuple[dict, list]:
     """{path: text} of the main file and every file it inputs (depth first), and inputs that were not found."""
-    files, missing, order = {}, [], [main]
+    files: dict = {}
+    missing: list = []
+    order = [main]
     while order and len(files) < MAX_FILES:
         rel = order.pop(0)
         if rel in files:

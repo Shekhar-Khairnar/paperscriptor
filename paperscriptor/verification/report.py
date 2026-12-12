@@ -14,11 +14,13 @@ import json
 import os
 import time
 from types import SimpleNamespace
+from typing import Any
 
 from .. import evidence, workspace
 from .consistency import CONSISTENCY_VERSION, check_consistency
 from .extract import scan_project
-from .numerical import ALIASES_VERSION, FORMULA_VERSION, Evidence, _compare_value, _evidence_ref, check_scan, dec, show
+from .numerical import (ALIASES_VERSION, FORMULA_VERSION, Evidence, _compare_value, _evidence_ref, check_scan, dec,
+                        places_of, show)
 
 SCHEMA_VERSION = 1
 STATUSES = ("direct", "derived", "review", "contradicted")
@@ -107,7 +109,7 @@ def verify_project(run: str, cancelled=None, save: bool = True, main: str | None
         message = ", ".join(f"{counts[s]} {s}" for s in STATUSES if counts[s])
     if between:
         message += f" {between} disagreement{'s' if between > 1 else ''} between parts of the paper."
-    report = {"schema_version": SCHEMA_VERSION, "created": time.time(), "main": state["main"],
+    report: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "created": time.time(), "main": state["main"],
               "revision": manuscript_revision(scan.files), "evidence_version": evidence_version(store),
               "aliases_version": ALIASES_VERSION, "formula_version": FORMULA_VERSION,
               "consistency_version": CONSISTENCY_VERSION, "freshness": "current",
@@ -238,7 +240,7 @@ def find_claim(report: dict, claim_id: str) -> dict | None:
 def source_row(store, ref: dict) -> dict:
     """The evidence cell in its file: the header and the row (CSV/TSV), or the JSON pointer and value."""
     snap = store.snapshot(ref["snapshot_id"])
-    src = next((s for s in store.list_sources() if s["id"] == snap["source_id"]), {})
+    src: dict = next((s for s in store.list_sources() if s["id"] == snap["source_id"]), {})
     out = {"source": src.get("display_name", ""), "snapshot_id": snap["id"], "sha256": snap["sha256"],
            "format": snap["format"], "value": ref["value"], "unit": ref["unit"]}
     if ref.get("pointer"):
@@ -261,7 +263,7 @@ def claim_detail(run: str, claim_id: str) -> dict | None:
     """A claim of the latest report with its evidence cells, candidates and decision history."""
     report = latest_report(run)
     claim = find_claim(report, claim_id) if report else None
-    if claim is None:
+    if report is None or claim is None:
         return None
     store = evidence.open_store(run) if evidence.has_store(run) else None  # never create one just to read
     claim = dict(claim)
@@ -295,7 +297,7 @@ def proposal(claim: dict) -> dict | None:
     if r.get("percent") and (ref["unit"] or "").lower() in ("fraction", "", "ratio", "proportion"):
         v = v * 100
     places = r.get("decimals", 0)
-    shown = show(v, places) if places < max(0, -v.as_tuple().exponent) else v
+    shown = show(v, places) if places < places_of(v) else v
     old = claim["anchor"]["text"]
     digits = old.lstrip("+-−").split("\\")[0].rstrip("% ")
     tail = old[old.find(digits) + len(digits):] if digits and digits in old else ""

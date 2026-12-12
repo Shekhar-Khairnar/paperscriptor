@@ -13,6 +13,7 @@ Statuses: direct, derived, review, contradicted.
 
 import hashlib
 import re
+from typing import Any
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from ..evidence.mapping import INAPPLICABLE, UNKNOWN
@@ -90,6 +91,20 @@ def dec(s) -> Decimal | None:
         return None
 
 
+def num(s) -> Decimal:
+    """A decimal already known to be valid (checked before the call)."""
+    v = dec(s)
+    if v is None:
+        raise ValueError(f"not a number: {s!r}")
+    return v
+
+
+def places_of(v: Decimal) -> int:
+    """Decimal places of a finite value (0 for NaN or infinity)."""
+    e = v.as_tuple().exponent
+    return -e if isinstance(e, int) and e < 0 else 0
+
+
 def show(d: Decimal, places: int) -> Decimal:
     return d.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
 
@@ -164,7 +179,8 @@ class Evidence:
         """{dimension: [(start, value)]} in order of appearance."""
         out = {}
         for d, pats in self._dim_res.items():
-            hits, used = [], []
+            hits: list = []
+            used: list = []
             for rx, v in pats:
                 for m in rx.finditer(text):
                     if not any(a <= m.start() < b for a, b in used):
@@ -257,9 +273,9 @@ def context_hash(unit) -> str:
 
 def _compare_value(n, o) -> tuple[str, str, dict]:
     """(status, reason, calculation) for a reported number against one observation."""
-    r = dec(n.value)
-    v = dec(o["decimal_value"])
-    calc = {"operation": "identity", "operands": [o["id"]], "formula_version": FORMULA_VERSION,
+    r = num(n.value)
+    v = num(o["decimal_value"])
+    calc: dict[str, Any] = {"operation": "identity", "operands": [o["id"]], "formula_version": FORMULA_VERSION,
             "rounding": f"ROUND_HALF_UP to {n.decimals} decimal(s)"}
     unit = (o["unit"] or "").lower()
     if n.percent and unit in ("fraction", "", "ratio", "proportion"):
@@ -267,7 +283,7 @@ def _compare_value(n, o) -> tuple[str, str, dict]:
         calc.update(operation="fraction_to_percent", expression=f"{o['decimal_value']} × 100 = {v.normalize():f}%")
     elif n.percent and unit not in ("percent", "%", "pct"):
         return "review", "unit_mismatch", calc
-    shown = show(v, n.decimals) if n.decimals < max(0, -v.as_tuple().exponent) else v
+    shown = show(v, n.decimals) if n.decimals < places_of(v) else v
     calc["result"] = f"{shown:f}"
     if shown == r:
         return "direct", "unique_context_match" if calc["operation"] == "identity" else "unit_conversion", calc
@@ -283,14 +299,14 @@ def _compare_value(n, o) -> tuple[str, str, dict]:
 def _also_matches(ev: Evidence, n, metric: str, chosen: dict) -> list:
     """Other observations the reported value equals: explains swapped metrics and wrong splits."""
     out = []
-    r = dec(n.value)
+    r = num(n.value)
     for o in ev.obs:
         if o is chosen or o["decimal_value"] is None:
             continue
-        v = dec(o["decimal_value"])
+        v = num(o["decimal_value"])
         if n.percent and (o["unit"] or "").lower() in ("fraction", ""):
             v = v * 100
-        if (show(v, n.decimals) if n.decimals < max(0, -v.as_tuple().exponent) else v) == r:
+        if (show(v, n.decimals) if n.decimals < places_of(v) else v) == r:
             diff = {k: o["dims"].get(k) for k in set(o["dims"]) | set(chosen["dims"])
                     if o["dims"].get(k) != chosen["dims"].get(k)}
             out.append({"observation_id": o["id"], "differs_in": diff})
@@ -309,7 +325,8 @@ def check_scan(scan, ev: Evidence) -> list:
             if mm:
                 layer_metrics = list(mm)
                 break
-        values, deltas = [], []
+        values: list = []
+        deltas: list = []
         for i, n in enumerate(unit.numbers):
             local = n.start - unit.start
             count = _COUNT_AFTER.match(unit.text[n.end - unit.start:]) if not n.percent else None
@@ -363,7 +380,7 @@ def check_scan(scan, ev: Evidence) -> list:
         for i, n, names in values:
             same = by_metric[names]
             context, source = _context_for(ev, unit, same.index(n), same)
-            claim = {"claim_id": _claim_id(unit, i, "value"), "type": "value",
+            claim: dict[str, Any] = {"claim_id": _claim_id(unit, i, "value"), "type": "value",
                      "anchor": _anchor(unit, n.start, n.end, scan.files),
                      "reported": {"value": n.value, "text": n.text, "percent": n.percent, "decimals": n.decimals,
                                   "approximate": n.approx},
@@ -398,11 +415,11 @@ def check_scan(scan, ev: Evidence) -> list:
 
 def _comparisons(unit, ev: Evidence, mentions: list, deltas: list, files: dict, has_test: bool) -> list:
     """Comparative statements ("fusion outperforms the baseline"), their margins and significance wording."""
-    out = []
+    out: list = []
     m = _COMPARE_RE.search(unit.text)
     models = ev.dim_mentions(unit.text).get("model", [])
     metrics = {names for _, _, names in mentions}
-    pair = None
+    pair: Any = None
     if m:
         before = [v for p, v in models if p < m.start()]
         after = [v for p, v in models if p >= m.end()]
@@ -412,7 +429,8 @@ def _comparisons(unit, ev: Evidence, mentions: list, deltas: list, files: dict, 
         pair = tuple(_ordered_values(models))
     if not m and not deltas:
         return out
-    claim_base = {"context_hash": context_hash(unit), "evidence": [], "calculation": None}
+    claim_base: dict[str, Any] = {"context_hash": context_hash(unit), "evidence": [], "calculation": None}
+    claim: dict[str, Any] | None
     if m:
         kind = next(k for k in ("better", "worse", "higher", "lower") if m.group(k))
         claim = dict(claim_base, claim_id=_claim_id(unit, 0, "comparison"), type="comparison",
@@ -421,7 +439,7 @@ def _comparisons(unit, ev: Evidence, mentions: list, deltas: list, files: dict, 
         out.append(claim)
     else:
         claim = None
-    resolved = None
+    resolved: Any = None
     if pair and len(metrics) == 1 and len(next(iter(metrics))) == 1:
         metric = next(iter(metrics))[0]
         context, _ = _context_for(ev, unit, 0, [None])
@@ -440,7 +458,7 @@ def _comparisons(unit, ev: Evidence, mentions: list, deltas: list, files: dict, 
             claim.update(status="review", reason="comparison_needs_context")
         else:
             metric, a, b = resolved
-            va, vb = dec(a["decimal_value"]), dec(b["decimal_value"])
+            va, vb = num(a["decimal_value"]), num(b["decimal_value"])
             lower_better = metric.lower() in LOWER_IS_BETTER
             kind = claim["reported"]["direction"]
             if kind in ("higher", "lower"):
@@ -470,7 +488,7 @@ def _comparisons(unit, ev: Evidence, mentions: list, deltas: list, files: dict, 
             d.update(status="review", reason="comparison_needs_context")
             continue
         metric, a, b = resolved
-        va, vb = dec(a["decimal_value"]), dec(b["decimal_value"])
+        va, vb = num(a["decimal_value"]), num(b["decimal_value"])
         d["evidence"] = [_evidence_ref(a), _evidence_ref(b)]
         unit_a = (a["unit"] or "").lower()
         if unit_a != (b["unit"] or "").lower():
@@ -495,7 +513,7 @@ def _comparisons(unit, ev: Evidence, mentions: list, deltas: list, files: dict, 
         d["calculation"] = {"operation": op, "operands": [a["id"], b["id"]], "order": list(pair),
                             "formula_version": FORMULA_VERSION, "expression": f"{expr} = {got.normalize():f}",
                             "rounding": f"ROUND_HALF_UP to {n.decimals} decimal(s)", "result": f"{shown:f}"}
-        ok = shown == abs(dec(n.value))
+        ok = shown == abs(num(n.value))
         d.update(status="derived" if ok else ("review" if n.approx else "contradicted"),
                  reason="calculation_matches" if ok else ("approximate_without_tolerance" if n.approx
                                                           else "calculation_mismatch"))

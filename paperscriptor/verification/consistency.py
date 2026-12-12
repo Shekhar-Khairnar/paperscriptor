@@ -26,7 +26,8 @@ import re
 from decimal import Decimal
 
 from .extract import NUMBER_WORDS, Scan, _group_end, blank_latex, blank_latex_comments_only
-from .numerical import LOWER_IS_BETTER, SPLIT_ALIASES, Evidence, _evidence_ref, check_scan, dec, norm, show, utf16_len
+from .numerical import (LOWER_IS_BETTER, SPLIT_ALIASES, Evidence, _evidence_ref, check_scan, dec, norm, num, show,
+                        utf16_len)
 
 CONSISTENCY_VERSION = 1
 HIGHER_IS_BETTER = {"accuracy", "acc", "f1", "f1_score", "macro_f1", "micro_f1", "precision", "recall", "sensitivity",
@@ -159,7 +160,7 @@ class _Ctx:
 
 
 def _where_text(a: dict) -> str:
-    place = {"table": "the table", "caption": "a caption"}.get(a.get("where"), "")
+    place = {"table": "the table", "caption": "a caption"}.get(a.get("where") or "", "")
     return f"{a['section'] or 'the paper'}" + (f" ({place})" if place else "")
 
 
@@ -498,7 +499,7 @@ def _counts(cx: _Ctx) -> None:
             by_stage.setdefault(it[0], []).append(it)
         stage_value = {}
         for stage, its in by_stage.items():
-            values = {}
+            values: dict = {}
             for it in its:
                 values.setdefault(it[1], []).append(it)
             units = {id(it[4]) for it in its}
@@ -553,6 +554,7 @@ def _value_at(text: str, pos: int) -> tuple[Decimal, int, int] | None:
     m = _VALUE.match(text, pos + (lead.end() if lead else 0))
     if not m:
         return None
+    v: Decimal | None
     if m.group("m"):
         v = Decimal(m.group("m")) * Decimal(10) ** int(m.group("e").replace("−", "-"))
     elif m.group("e2"):
@@ -805,9 +807,9 @@ def _superiority(cx: _Ctx, obs: list, ours: set) -> None:
             if not direction or not mine or not rivals:
                 continue
             checked += 1
-            v = dec(mine[0]["decimal_value"])
+            v = num(mine[0]["decimal_value"])
             for r in rivals:
-                rv = dec(r["decimal_value"])
+                rv = num(r["decimal_value"])
                 if (rv < v) if direction == "lower" else (rv > v):
                     losses.append((r, mine[0], metric, json.loads(key)[1]))
         if losses:

@@ -113,7 +113,8 @@ class EvidenceStore:
         if fmt not in TABLE_FORMATS:
             raise EvidenceError(f"'{name}' is not a CSV, TSV or JSON results file.")
         head = parse(data, fmt, None, complete)
-        notes, confirmed = [], False
+        notes: list = []
+        confirmed = False
         if mapping is not None:
             m = mapping if isinstance(mapping, Mapping) else _mapping(mapping)
         else:
