@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, ingest, latex, llm, pipeline, voice, workspace
+from . import config, ingest, latex, llm, net, pipeline, voice, workspace
 from .config import DEFAULT_SEARCH, DEFAULT_WRITER, TEMPLATE_LABELS
 
 
@@ -70,11 +70,36 @@ def get_config():
         "runs_dir": config.RUNS_DIR,
         "restart_needed": _code_stamp() != LOADED_CODE,
         "ollama_url": config.OLLAMA_URL,
+        "network": net.status(),
     }
 
 
+class NetworkBody(BaseModel):
+    mode: str
+    allow: list[str] = []
+
+
+@app.get("/api/network")
+def network_status():
+    """The network policy: mode, which outside services may be used, where data goes, and what it can't control."""
+    return net.status()
+
+
+@app.post("/api/network")
+def network_set(body: NetworkBody):
+    """Change the network policy until the app restarts (PAPERSCRIPTOR_NETWORK in .env makes it last)."""
+    try:
+        net.set_mode(body.mode, body.allow, source="home page")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return net.status()
+
+
 def local_models() -> list[str]:
-    """Models installed in the local Ollama server, as "ollama/<name>" (empty if Ollama isn't running)."""
+    """Models installed in the local Ollama server, as "ollama/<name>" (empty if Ollama isn't running, or if it runs
+    on another computer that the network policy doesn't allow)."""
+    if net.check_model("", True):
+        return []
     try:
         tags = requests.get(f"{config.OLLAMA_URL}/api/tags", timeout=0.8).json().get("models") or []
         return sorted(llm.LOCAL_PREFIX + m["name"] for m in tags if m.get("name"))
@@ -142,6 +167,10 @@ def ollama_pull(body: PullBody):
         name = raw
     if not name:
         raise HTTPException(400, "Choose a model to download.")
+    try:
+        net.check("downloads", what="Downloading models")
+    except net.NetworkBlocked as e:
+        raise HTTPException(400, str(e))
     with _pull_lock:
         if PULL["running"]:
             raise HTTPException(409, f"Still downloading {PULL['name']}.")
@@ -207,6 +236,32 @@ class RunError(ValueError):
     """A problem with the inputs of a new run; the message is shown to the user."""
 
 
+def network_problems(*, writer_model="", search_model="", use_literature=True, use_web=False, careful=False,
+                     api_key="") -> list[str]:
+    """Settings of a new run that the network policy doesn't allow, each with what to do instead. Nothing falls back
+    to a cloud service on its own: the run is refused until the settings fit the policy."""
+    writer = (writer_model or "").strip() or DEFAULT_WRITER
+    search = (search_model or "").strip() or DEFAULT_SEARCH
+    out = []
+    problem = net.check_model(writer, llm.is_local(writer), f"The writing model ({writer})")
+    if problem:
+        out.append(problem)
+    if use_literature:
+        if not net.allows("literature"):
+            out.append(net.blocked_message("literature", "Finding and checking references") +
+                       " Or turn off 'Find and cite papers'.")
+        problem = net.check_model(search, llm.is_local(search), f"The paper-search model ({search})")
+        if problem and problem not in out:
+            out.append(problem)
+    if use_web and use_literature and not net.allows("web_search"):
+        out.append(net.blocked_message("web_search") + " Or turn off web search.")
+    if careful and not llm.is_local(writer) and api_key:  # careful mode adds a second cloud model
+        problem = net.check_model(config.CAREFUL_MODEL, False, f"Careful mode's second model ({config.CAREFUL_MODEL})")
+        if problem and problem not in out:
+            out.append(problem)
+    return out
+
+
 def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT_SEARCH, template="iclr2025",
                 template_rules="", cutoff="", use_literature=True, use_web=False, refine_rounds=1,
                 max_searches=20, budget=1.0, reasoning="", careful=False,
@@ -215,6 +270,10 @@ def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT
     materials: {idea, experimental_log, documents: [{name, role, text}]}
     figures: [(filename, bytes, caption)]; template_uploads: [(path, bytes)] when template == "__custom__"."""
     api_key = (api_key or "").strip() or os.environ.get("OPENROUTER_API_KEY", "")
+    problems = network_problems(writer_model=writer_model, search_model=search_model, use_literature=use_literature,
+                                use_web=use_web, careful=careful, api_key=api_key)
+    if problems:
+        raise RunError(" ".join(problems))
     all_local = llm.is_local(writer_model or DEFAULT_WRITER) and (not use_literature or llm.is_local(search_model or DEFAULT_SEARCH))
     if not api_key and not all_local:
         raise RunError("Add your OpenRouter API key, or use local models (ollama/<model>) for every step.")
@@ -293,6 +352,7 @@ def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT
         "s2_api_key": (s2_api_key or "").strip() or os.environ.get("SEMANTIC_SCHOLAR_API_KEY", ""),
         "openalex_api_key": (openalex_api_key or "").strip() or os.environ.get("OPENALEX_API_KEY", ""),
         "figures": fig_info,
+        "network": net.settings(),
     }
     settings = {k: v for k, v in cfg.items()
                 if k not in ("api_key", "s2_api_key", "openalex_api_key", "idea", "experimental_log")}
@@ -653,6 +713,10 @@ def latex_status():
 
 @app.post("/api/latex/setup")
 def latex_setup():
+    try:
+        net.check("downloads", what="Downloading the LaTeX engine")
+    except net.NetworkBlocked as e:
+        raise HTTPException(400, str(e))
     latex.install_tectonic()
     return latex.status()
 

@@ -48,6 +48,7 @@
     }
     syncWebToggle();
     syncTemplate();
+    if (cfg.network) showNetwork(cfg.network);
     loadModels();
     fetch("/api/prices").then(r => r.json()).then(d => { prices = d.prices || {}; showPrices(); }).catch(() => {});
     defaultModel = cfg.default_writer;
@@ -65,7 +66,56 @@
   for (const id of ["use_literature", "use_web", "careful"]) {
     $(id).addEventListener("change", () => { store.set("draft_" + id, $(id).checked ? "1" : "0"); syncWebToggle(); });
   }
-  function syncWebToggle() { $("use_web").disabled = !$("use_literature").checked; }
+  function syncWebToggle() {
+    $("use_web").disabled = !$("use_literature").checked || $("use_literature").disabled || !netAllows("web_search");
+  }
+
+  // ---------- network policy (offline / hybrid / cloud) ----------
+  let network = null;
+  const netAllows = (id) => !network || network.services.some(s => s.id === id && s.allowed);
+  function showNetwork(s) {
+    network = s;
+    $("networkField").hidden = false;
+    $("network").value = s.mode;
+    const box = $("networkAllow");
+    box.hidden = s.mode !== "hybrid";
+    box.querySelectorAll("label").forEach(l => l.remove());
+    for (const svc of s.services) {
+      const label = document.createElement("label");
+      label.title = `${svc.destination}. Sends: ${svc.data}.`;
+      const input = document.createElement("input");
+      input.type = "checkbox"; input.value = svc.id; input.checked = svc.allowed;
+      input.addEventListener("change", setNetwork);
+      label.append(input, document.createTextNode(svc.name));
+      box.appendChild(label);
+    }
+    const off = s.services.filter(x => !x.allowed).map(x => x.name.toLowerCase());
+    $("networkText").textContent = s.text + (off.length && s.mode !== "cloud" ? ` Off: ${off.join(", ")}.` : "") +
+      (s.source === "PAPERSCRIPTOR_NETWORK" ? " Set in .env." : "");
+    $("networkWarn").innerHTML = "";
+    for (const w of s.warnings) { const li = document.createElement("li"); li.textContent = w; $("networkWarn").appendChild(li); }
+    const lit = netAllows("literature");
+    $("use_literature").disabled = !lit;
+    if (!lit) $("use_literature").checked = false;
+    else if (store.get("draft_use_literature") !== "0") $("use_literature").checked = true;
+    syncWebToggle();
+    if (prices !== null) showPrices();
+  }
+  async function setNetwork(e) {
+    // switching to hybrid starts with nothing allowed; ticking a service adds it
+    const fresh = e?.target === $("network") && network?.mode !== "hybrid";
+    const allow = fresh ? [] : [...$("networkAllow").querySelectorAll("input:checked")].map(i => i.value);
+    try {
+      const r = await fetch("/api/network", { method: "POST", headers: { "Content-Type": "application/json" },
+                                              body: JSON.stringify({ mode: $("network").value, allow }) });
+      if (r.ok) {
+        showNetwork(await r.json());
+        if (netAllows("prices") && !Object.keys(prices || {}).length)
+          fetch("/api/prices").then(r => r.json()).then(d => { prices = d.prices || {}; showPrices(); }).catch(() => {});
+      }
+    } catch (e) { /* the old setting stays */ }
+  }
+  $("network").addEventListener("change", setNetwork);
 
   $("toggleKey").addEventListener("click", () => {
     const show = $("api_key").type === "password";
@@ -533,6 +583,8 @@
   function priceText(model) {
     if (!model) return "";
     if (model.startsWith("ollama/")) return "Free: runs on your computer.";
+    if (!netAllows("remote_models")) return "Off in this network mode: cloud models can't be used.";
+    if (!netAllows("prices")) return "Prices aren't shown: the price list is off in this network mode.";
     if (!prices) return "";
     const p = prices[model];
     if (!p) return "Price not listed on OpenRouter.";

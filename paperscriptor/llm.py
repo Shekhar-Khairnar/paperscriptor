@@ -10,7 +10,7 @@ import time
 
 import requests
 
-from . import config
+from . import config, net
 
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -45,6 +45,8 @@ def openrouter_prices(max_age: float = 6 * 3600) -> dict:
     with _prices_lock:
         if _prices["data"] and time.time() - _prices["at"] < max_age:
             return _prices["data"]
+    if not net.allows("prices"):
+        return _prices["data"]
     try:
         rows = requests.get(MODELS_URL, timeout=8).json().get("data") or []
     except Exception:
@@ -109,6 +111,7 @@ def gpu_memory_gb() -> float | None:
 def hf_gguf_files(repo: str) -> dict:
     """The GGUF builds of a Hugging Face repo with their sizes, which fit the GPU, and the best one that fits:
     the largest that leaves about 2.5 GB of GPU memory for the context (the text the model is working on)."""
+    _allowed("downloads", what="Looking up models on Hugging Face")
     try:
         r = requests.get(f"{HF_API}/{repo}/tree/main", timeout=20)
     except requests.RequestException as e:
@@ -182,6 +185,8 @@ def check_model(name: str) -> str:
 def pull_model(name: str, on_progress=None):
     """Download a model into the local Ollama server. name: 'hf.co/user/repo:quant' or an Ollama library name.
     on_progress(status, completed_bytes, total_bytes) is called as it goes."""
+    _allowed("downloads", what="Downloading models")
+    _allowed("remote_models", config.OLLAMA_URL)
     try:
         r = requests.post(f"{config.OLLAMA_URL}/api/pull", json={"model": name, "stream": True}, stream=True,
                           timeout=(5, 600))
@@ -203,6 +208,20 @@ def pull_model(name: str, on_progress=None):
                 on_progress(d.get("status") or "", int(d.get("completed") or 0), int(d.get("total") or 0))
     finally:
         r.close()
+
+
+def _allowed(service: str, url: str = "", what: str = ""):
+    """Raise LLMError when the network policy blocks this request."""
+    try:
+        net.check(service, url, what)
+    except net.NetworkBlocked as e:
+        raise LLMError(str(e)) from None
+
+
+def _model_allowed(model: str):
+    problem = net.check_model(model, is_local(model))
+    if problem:
+        raise LLMError(problem)
 
 
 def visible_text(text: str) -> str:
@@ -303,8 +322,11 @@ class LLM:
         self.job = job
 
     def chat(self, model, system, user, images=(), temperature=0.7, web=False, history=()) -> str:
+        _model_allowed(model)
         if is_local(model):
             return self._ollama(model, system, user, images=images, temperature=temperature, history=history, web=web)
+        if web:
+            _allowed("web_search")
         if images:
             content = [{"type": "text", "text": user}] + [
                 {"type": "image_url", "image_url": {"url": _data_url(p)}} for p in images
@@ -388,6 +410,7 @@ class LLM:
     def stream_chat(self, model, system, user, temperature=0.7, history=(), on_text=None) -> str:
         """Like chat(), but streams the reply and calls on_text(text_so_far) as it arrives.
         Falls back to chat() (with its retries and error messages) if streaming doesn't work."""
+        _model_allowed(model)
         if is_local(model):
             return self._ollama(model, system, user, temperature=temperature, history=history, on_text=on_text or (lambda t: None))
         messages = ([{"role": "system", "content": system}] if system else []) + list(history) + [
@@ -458,6 +481,7 @@ class LLM:
     def _ollama(self, model, system, user, images=(), temperature=0.7, history=(), web=False, on_text=None) -> str:
         """Call the local Ollama server with its native API, which lets us ask for a context window big enough for
         a whole paper (Ollama's default is small and would silently cut long prompts)."""
+        _model_allowed(model)
         name = local_name(model)
         if web and not getattr(self, "_told_web", False):
             self._told_web = True

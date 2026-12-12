@@ -6,6 +6,7 @@ import time
 
 import requests
 
+from . import net
 from .llm import Cancelled
 
 
@@ -70,6 +71,7 @@ def s2_lookup(title, year_hint, cutoff, s2_key, job):
         "limit": 3,
         "fields": "title,authors,venue,year,abstract,tldr,citationCount,journal,publicationDate",
     }
+    net.check("literature")
     for attempt in range(3):
         job.check()
         try:
@@ -130,6 +132,7 @@ def openalex_lookup(title, year_hint, cutoff, oa_key, job):
     }
     if oa_key:
         params["api_key"] = oa_key
+    net.check("literature")
     for attempt in range(3):
         job.check()
         try:
@@ -164,7 +167,13 @@ def _strong_title(asked: str, found: str) -> bool:
 def verify_paper(title, year_hint, cfg, state, job):
     """Semantic Scholar first; OpenAlex when S2 finds nothing, lacks an abstract, or is rate-limiting.
     A paper found without any abstract is still kept when its title matches almost exactly (it exists;
-    the writer just gets less context). Returns (paper, source_name) or (None, None)."""
+    the writer just gets less context). Returns (paper, source_name) or (None, None).
+    When the network policy blocks the reference check, nothing is looked up and (None, None) is returned."""
+    if not net.allows("literature"):
+        if not state.get("told_blocked"):
+            state["told_blocked"] = True
+            job.log("  " + net.blocked_message("literature"))
+        return None, None
     cutoff = cfg["cutoff"]
     no_abstract = None
     if not state["s2_down"]:

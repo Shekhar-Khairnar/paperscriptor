@@ -7,7 +7,7 @@ import posixpath
 import re
 import time
 
-from .. import guards, latex, llm, pipeline, references
+from .. import guards, latex, llm, net, pipeline, references
 from .project import (
     HISTORY_TURNS,
     MAX_CONTEXT_CHARS,
@@ -286,6 +286,9 @@ def chat(run: str, message: str, selection: str, open_path: str, model: str, api
     message = (message or "").strip()
     if not message:
         raise WorkspaceError("Type a request first.")
+    problem = net.check_model(model, llm.is_local(model))
+    if problem:
+        raise WorkspaceError(problem)
     if not api_key and not llm.is_local(model):
         raise WorkspaceError("Add your OpenRouter API key on the main page or in the .env file, "
                              "or use a local model (ollama/<model>).")
@@ -384,6 +387,9 @@ def _same_title(asked: str, found: str) -> bool:
 
 def _find_papers(run: str, state: dict, files: dict, wanted: list, job) -> dict:
     """Verify suggested titles on Semantic Scholar / OpenAlex and build BibTeX for the real ones."""
+    if not net.allows("literature"):  # nothing is looked up, so nothing can be cited
+        return {"bib": _target_bib(state, files), "bib_text": None, "added": [], "already": [],
+                "missing": [t for t, _ in wanted], "blocked": net.blocked_message("literature", "Looking up papers")}
     cfg = {"cutoff": pipeline.default_cutoff(),
            "s2_api_key": os.environ.get("SEMANTIC_SCHOLAR_API_KEY", ""),
            "openalex_api_key": os.environ.get("OPENALEX_API_KEY", "")}
@@ -585,7 +591,9 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
                 shown = shown | {found["bib"]}
                 notes.append(f"Added {len(found['added'])} verified reference(s) to {found['bib']}: " +
                              "; ".join(f"{p['title']} ({p['year']})" for p in found["added"]) + ".")
-            if found["missing"]:
+            if found.get("blocked"):
+                notes.append(found["blocked"] + " No papers were added or cited.")
+            elif found["missing"]:
                 notes.append(f"Couldn't find {len(found['missing'])} suggested paper(s) on Semantic Scholar or "
                              "OpenAlex, so they weren't cited: " + "; ".join(found["missing"]) + ".")
             lines = [f"{p['citation_key']}: {p['title']} ({p['year']}). {', '.join(p['authors'][:3])}"

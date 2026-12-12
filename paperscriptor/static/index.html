@@ -232,6 +232,19 @@
             <option value="3">3 · same as the original</option>
           </select>
         </div>
+        <div class="field" id="networkField" hidden>
+          <label for="network">Network</label>
+          <select id="network" aria-describedby="networkText">
+            <option value="cloud">Cloud · cloud models and all outside services</option>
+            <option value="hybrid">Hybrid · local models, plus the services you allow</option>
+            <option value="offline">Offline · only models on this computer</option>
+          </select>
+          <fieldset class="net-allow" id="networkAllow" hidden>
+            <legend class="hint">Allowed outside services</legend>
+          </fieldset>
+          <p class="hint" id="networkText" aria-live="polite"></p>
+          <ul class="hint net-warn" id="networkWarn"></ul>
+        </div>
         <details>
           <summary>Advanced</summary>
           <div class="field">

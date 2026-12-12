@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from . import config
+from . import config, net
 
 PACKAGES = ["faster-whisper==1.2.1", "av>=11,<16"]           # faster-whisper 1.2.1 breaks with PyAV 16+
 GPU_PACKAGES = ["nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"]  # CUDA 12 libraries CTranslate2 needs on NVIDIA GPUs
@@ -78,10 +78,17 @@ def _load(device: str):
     _cuda_dlls()  # before CTranslate2 is imported
     from faster_whisper import WhisperModel
     path = find_model()
-    if device == "cuda":
-        model = WhisperModel(path, device="cuda", compute_type="int8_float16")  # about 2 GB of GPU memory
-    else:
-        model = WhisperModel(path, device="cpu", compute_type="int8")
+    local_only = not net.allows("downloads")  # a model name alone would make faster-whisper download it
+    try:
+        if device == "cuda":
+            model = WhisperModel(path, device="cuda", compute_type="int8_float16", local_files_only=local_only)
+        else:
+            model = WhisperModel(path, device="cpu", compute_type="int8", local_files_only=local_only)
+    except Exception as e:
+        if local_only and not os.path.isdir(path):
+            raise RuntimeError(f"No Whisper model was found on this computer, and {net.blocked_message('downloads')} "
+                               "Set WHISPER_MODEL in .env to a faster-whisper model folder.") from e
+        raise
     _state.update(model=model, path=path, device=device)
     return model
 
@@ -154,6 +161,9 @@ def _has_nvidia() -> bool:
 def install(wait: bool = False):
     """pip-install faster-whisper (plus the CUDA libraries on NVIDIA computers) into the app's own environment."""
     if _state["installing"] or installed():
+        return status()
+    if not net.allows("downloads"):
+        _state["error"] = net.blocked_message("downloads", "Installing the voice packages")
         return status()
     pkgs = PACKAGES + (GPU_PACKAGES if _has_nvidia() else [])
     _state.update(installing=True, error="", install_log=f"Installing {', '.join(pkgs)}...\n")

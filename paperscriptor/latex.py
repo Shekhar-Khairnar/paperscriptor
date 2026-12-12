@@ -12,7 +12,7 @@ import zipfile
 
 import requests
 
-from . import config
+from . import config, net
 
 TOOLS_DIR = os.path.join(config.TOOLS_DIR, "tectonic")
 TECTONIC_EXE = os.path.join(TOOLS_DIR, "tectonic.exe" if os.name == "nt" else "tectonic")
@@ -51,6 +51,7 @@ def status() -> dict:
 def download_tectonic() -> None:
     """Download Tectonic, check it against the pinned SHA-256, and put tectonic.exe in tools/tectonic.
     Raises on any problem; nothing is installed unless the checksum matches."""
+    net.check("downloads", what="Downloading the LaTeX engine")
     r = requests.get(TECTONIC_URL, timeout=300)
     r.raise_for_status()
     if hashlib.sha256(r.content).hexdigest() != TECTONIC_SHA256:
@@ -154,6 +155,8 @@ def compile_project(paper_dir: str, main: str = "main.tex", timeout: int = 600, 
             else:
                 exe = shutil.which("tectonic") or TECTONIC_EXE
                 extra = [a for d in search_dirs for a in ("-Z", f"search-path={d}")]
+                if not net.allows("downloads"):  # use only LaTeX packages Tectonic downloaded before
+                    extra.append("--only-cached")
                 cmds = [[exe, "--keep-logs", "--synctex", "-Z", "continue-on-errors", *extra, "--outdir", ".", main]]
             env = dict(os.environ)
             if search_dirs:  # pdflatex/bibtex (TeX Live and MiKTeX): a trailing separator keeps the default paths
@@ -175,5 +178,8 @@ def compile_project(paper_dir: str, main: str = "main.tex", timeout: int = 600, 
         errors = _errors(log_text, out_text)
         fresh = os.path.exists(pdf) and os.path.getmtime(pdf) > before
         msg = "" if fresh else (out_text.strip().splitlines() or ["The PDF was not produced."])[-1][:300]
+        if not fresh and eng == "tectonic" and not net.allows("downloads"):
+            msg += (f" ({net.mode().capitalize()} mode: Tectonic could use only the LaTeX packages it downloaded "
+                    "before. Compile once in cloud mode, or allow 'downloads', to fetch the missing ones.)")
         return {"ok": fresh and not errors, "pdf": pdf if fresh else None, "engine": eng, "errors": errors,
                 "seconds": round(time.time() - t0, 1), "message": msg}

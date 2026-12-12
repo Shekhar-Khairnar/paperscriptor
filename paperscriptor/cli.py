@@ -17,10 +17,20 @@ Examples
   paperscriptor ask last "Tighten the intro" --model ollama/qwen3:14b   # fully local
   paperscriptor pull bartowski/Inkling-2-Mini-GGUF                     # local model from Hugging Face
   paperscriptor write my_study_folder/ --reasoning low                  # think less, pay less
+  paperscriptor --offline write my_study_folder/ --writer ollama/qwen3:14b --no-literature
+  paperscriptor --network hybrid --allow literature write my_study_folder/ --writer ollama/qwen3:14b
+  paperscriptor network                                                 # what is sent where
 
 PROJECT can be "last" (the most recently changed paper), a full id from `list`, or its start or end
 (e.g. the last 8 characters).
 The OpenRouter key comes from --api-key, the OPENROUTER_API_KEY environment variable, or the .env file.
+You need it only for cloud models (OpenRouter). Local models (ollama/<model>) need no key.
+
+Network modes (--network, or PAPERSCRIPTOR_NETWORK in .env):
+  offline  only models on this computer; no reference check, web search, price list or downloads
+  hybrid   models on this computer, plus the services you name with --allow
+           (remote_models, literature, web_search, prices, downloads)
+  cloud    every service (the default, as in earlier versions)
 """
 
 import argparse
@@ -30,7 +40,7 @@ import sys
 import threading
 import time
 
-from . import config, ingest, latex, llm, pipeline, server, workspace
+from . import config, ingest, latex, llm, net, pipeline, server, workspace
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -85,7 +95,12 @@ def split_suffix(arg: str, choices=None) -> tuple[str, str]:
 
 
 def need_key(args, *models) -> str:
-    """The OpenRouter key; not needed when every model used is local (ollama/<model>)."""
+    """The OpenRouter key; not needed when every model used is local (ollama/<model>). Models that the network
+    policy doesn't allow are refused first, with what to do instead."""
+    for m in models:
+        problem = net.check_model(m, llm.is_local(m))
+        if problem:
+            raise CliError(problem)
     key = (args.api_key or os.environ.get("OPENROUTER_API_KEY", "")).strip()
     if not key and not (models and all(llm.is_local(m) for m in models)):
         raise CliError("No OpenRouter key. Pass --api-key, set OPENROUTER_API_KEY or put it in .env, "
@@ -387,6 +402,19 @@ def cmd_setup_latex(args):
     return setup_latex.main()
 
 
+def cmd_network(args):
+    s = net.status()
+    print(f"{s['text']}  (set by: {s['source']})")
+    for svc in s["services"]:
+        print(f"  [{'on ' if svc['allowed'] else 'off'}] {svc['id']:<14} {svc['name']}: {svc['destination']}")
+        print(f"        sends: {svc['data']}")
+    print(f"  Local models: Ollama at {config.OLLAMA_URL}"
+          f"{'' if s['ollama_url_local'] else ' (NOT this computer)'}")
+    for w in s["warnings"]:
+        print(f"  note: {w}")
+    return 0
+
+
 def cmd_serve(args):
     server.serve(port=args.port, open_browser=not args.no_browser)
     return 0
@@ -398,6 +426,11 @@ def build_parser() -> argparse.ArgumentParser:
                                 formatter_class=argparse.RawDescriptionHelpFormatter,
                                 epilog='PROJECT can be "last", a full id from `list`, or its start or end (e.g. the last 8 characters).')
     p.add_argument("--api-key", help="OpenRouter key (default: OPENROUTER_API_KEY or .env)")
+    p.add_argument("--network", choices=net.MODES,
+                   help="offline, hybrid or cloud (default: PAPERSCRIPTOR_NETWORK in .env, else cloud)")
+    p.add_argument("--offline", action="store_true", help="same as --network offline")
+    p.add_argument("--allow", metavar="SERVICES",
+                   help="hybrid mode: outside services to allow, comma-separated: " + ", ".join(net.SERVICES))
     sub = p.add_subparsers(dest="command")
 
     w = sub.add_parser("write", help="write a new paper from your notes and results")
@@ -479,6 +512,8 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("-o", "--output", help="where to save the file")
     e.set_defaults(func=cmd_export)
 
+    sub.add_parser("network", help="show the network mode and what is sent where").set_defaults(func=cmd_network)
+
     sub.add_parser("setup-latex", help="download the LaTeX engine used for PDFs (one time)").set_defaults(func=cmd_setup_latex)
 
     s = sub.add_parser("serve", help="start the web app")
@@ -491,10 +526,24 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     if not args.command:  # no command: start the web app
-        args = build_parser().parse_args(["serve"])
+        args.command, args.func, args.port, args.no_browser = "serve", cmd_serve, config.PORT, False
+    try:
+        if args.offline or args.network:
+            if args.offline and args.network not in (None, "offline"):
+                raise CliError("--offline and --network don't agree.")
+            net.set_mode("offline" if args.offline else args.network, args.allow or os.environ.get("PAPERSCRIPTOR_ALLOW", ""),
+                         source="command line")
+        elif args.allow:
+            raise CliError("--allow works with --network hybrid.")
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 2
+    except CliError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 2
     try:
         return args.func(args) or 0
-    except (CliError, workspace.WorkspaceError, FileNotFoundError) as e:
+    except (CliError, workspace.WorkspaceError, ingest.InputError, FileNotFoundError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 2
 
