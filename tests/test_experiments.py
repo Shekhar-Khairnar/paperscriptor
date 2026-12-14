@@ -284,10 +284,18 @@ def upload(files):
 fl, data_ = upload(FOLDERS)
 r = c.post(f"/api/projects/{pid}/evidence/runs/preview", files=fl, data=data_)
 assert r.status_code == 200 and len(r.json()["runs"]) == 3 and r.json()["n_records"] == 9, r.text
+assert r.json()["config_keys"] == ["dataset", "epochs", "lr", "model", "seed"]          # the editor's choices
+assert r.json()["validation_metrics"] == ["val/f1"]
 assert not evidence.has_store(run)
+r = c.post(f"/api/projects/{pid}/evidence/runs/preview", files=fl, data={**data_, "profile": json.dumps(
+    {**BEST, "checkpoints": [{"rule": "best_validation", "metric": "test/f1", "direction": "max"}]})})
+assert r.status_code == 400 and "never chosen by test" in r.json()["detail"]
 r = c.post(f"/api/projects/{pid}/evidence/runs/import", files=fl, data={**data_, "profile": json.dumps(BEST)})
 assert r.status_code == 200 and r.json()["experiments"]["n_records"] == 9, r.text
 assert evidence.open_store(run).get_source("wandb_runs.json")["mapping_confirmed"]
+evidence.open_store(run).import_table("plain.csv", b"model,f1\nfusion,0.8\n", None)
+kinds_of = {s["display_name"]: s["experiments"] for s in c.get(f"/api/projects/{pid}/evidence").json()["sources"]}
+assert kinds_of == {"wandb_runs.json": True, "plain.csv": False}      # the editor's Refresh takes run folders
 r = c.post(f"/api/projects/{pid}/evidence/runs/import", files=fl, data={**data_, "profile": "{bad"})
 assert r.status_code == 400
 fl2, data2 = upload(rerun)

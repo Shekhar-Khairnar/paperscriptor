@@ -688,7 +688,11 @@ def evidence_sources(pid: str):
     if not evidence.has_store(run):  # projects made before v2 open as before, without creating a store
         return {"sources": [], "excerpts": []}
     store = evidence.open_store(run)
-    return {"sources": store.list_sources(), "excerpts": store.excerpts()}
+    sources = store.list_sources()
+    for s in sources:   # made from experiment runs: a refresh takes run folders, read with the source's settings
+        s["experiments"] = s["kind"] == "table" and (s["display_name"] or "").lower().endswith(".json") and \
+            experiments.source_document(store, s["id"]) is not None
+    return {"sources": sources, "excerpts": store.excerpts()}
 
 
 @app.post("/api/projects/{pid}/evidence/preview")

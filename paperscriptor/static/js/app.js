@@ -839,7 +839,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
 
   // ----- Evidence: every measured number checked against the project's results (verification/) -----
   const ev = { report: null, claims: [], filter: "problems", open: null, seq: 0, version: null, marks: [], timer: null,
-               hasEvidence: false, preview: null, job: null, sources: [], refresh: null, refreshDone: null, refreshFor: "", refreshSeq: 0 };
+               hasEvidence: false, preview: null, job: null, sources: [], refresh: null, refreshDone: null, refreshFor: "", refreshSeq: 0, runs: null, runsSeq: 0 };
   const EV_LABEL = { contradicted: "Contradicted", review: "Needs review", direct: "Verified", derived: "Verified" };
   const EV_ICON = { contradicted: "✕", review: "?", direct: "✓", derived: "✓" };
   const evFilters = [
@@ -935,6 +935,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (!(ev.preview && $("evPreview").contains(document.activeElement))) renderEvPreview();  // keep the form being edited
     renderSources();
     if (!(ev.refresh && $("evRefresh").contains(document.activeElement))) renderRefresh();
+    if (!(ev.runs && $("evRuns").contains(document.activeElement))) renderRuns();
     renderRefreshDone();
     if (!r) { $("evSummary").textContent = ""; $("evFilters").innerHTML = ""; return; }
     const s = r.summary, verified = s.direct + s.derived;
@@ -1147,21 +1148,24 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   function renderSources() {
     const box = $("evSources"); box.innerHTML = "";
     const list = ev.sources || [];
-    box.hidden = !list.length || !!ev.preview || !!ev.refresh;
+    box.hidden = !list.length || !!ev.preview || !!ev.refresh || !!ev.runs;
     for (const s of list) {
       const row = document.createElement("div"); row.className = "ev-source";
       const name = document.createElement("span"); name.className = "ev-source-name"; name.textContent = s.display_name;
       const info = document.createElement("span"); info.className = "ev-source-info";
-      info.textContent = `${s.active?.n_records ?? 0} rows · ` + (s.mapping_confirmed ? "columns checked" : "columns guessed");
-      if (!s.mapping_confirmed) info.classList.add("ev-guessed");
+      info.textContent = s.experiments ? `${s.active?.n_records ?? 0} values · from experiment runs`
+        : `${s.active?.n_records ?? 0} rows · ` + (s.mapping_confirmed ? "columns checked" : "columns guessed");
+      if (!s.mapping_confirmed && !s.experiments) info.classList.add("ev-guessed");
       const b = document.createElement("button"); b.type = "button"; b.className = "btn-sm"; b.textContent = "Columns";
       b.setAttribute("aria-label", `Columns of ${s.display_name}`);
       b.addEventListener("click", () => evOpenSource(s.display_name));
       const rb = document.createElement("button"); rb.type = "button"; rb.className = "btn-sm"; rb.textContent = "Refresh";
       rb.setAttribute("aria-label", `New results for ${s.display_name}`);
-      rb.title = "Choose the rerun's file: see what it changes in the paper before anything is changed";
-      rb.addEventListener("click", () => evRefreshPick(s.display_name));
-      const btns = document.createElement("span"); btns.className = "ev-source-btns"; btns.append(b, rb);
+      rb.title = s.experiments ? "Choose the rerun's exports: see what they change in the paper before anything is changed"
+        : "Choose the rerun's file: see what it changes in the paper before anything is changed";
+      rb.addEventListener("click", () => s.experiments ? evRunsOpen("refresh", s.display_name) : evRefreshPick(s.display_name));
+      const btns = document.createElement("span"); btns.className = "ev-source-btns";
+      if (s.experiments) btns.append(rb); else btns.append(b, rb);   // runs are read with their import settings
       row.append(name, info, btns); box.appendChild(row);
     }
   }
@@ -1173,7 +1177,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   }
   function evOpenEditor(p) {
     p.mapping = JSON.parse(JSON.stringify(p.data.mapping)); p.seq = 0; p.error = "";
-    ev.preview = p; renderEvidence();
+    ev.preview = p; ev.runs = null; renderEvidence();
     $("evPreview").querySelector("select, input")?.focus();
   }
   // the role a dimension has now: a column, a constant, "doesn't apply" or absent
@@ -1385,22 +1389,27 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   function evRefreshPick(source) {
     ev.refreshFor = source; $("evRefreshInput").value = ""; $("evRefreshInput").click();
   }
-  async function evRefreshStage(file, source) {
-    if (ed.dirty && !(await saveFile(false))) return;
+  async function evRefreshStage(file, source, url, form) {   // returns an error message, or "" when staged
+    if (ed.dirty && !(await saveFile(false))) return "";
     const seq = ++ev.refreshSeq;
     $("evSummary").textContent = `Comparing ${file.name} with ${source}…`;
-    const fd = new FormData(); fd.append("file", file, file.name); fd.append("source", source);
-    const r = await fetch(`/api/projects/${ed.id}/evidence/refresh`, { method: "POST", body: fd });
+    let fd = form;
+    if (!fd) { fd = new FormData(); fd.append("file", file, file.name); fd.append("source", source); }
+    const r = await fetch(`/api/projects/${ed.id}${url || "/evidence/refresh"}`, { method: "POST", body: fd });
     const d = await r.json().catch(() => ({}));
     if (seq !== ev.refreshSeq) {           // another file was chosen meanwhile: drop this one
       if (r.ok && d.id) api(`/evidence/refresh/${d.id}/cancel`).catch(() => {});
-      return;
+      return "";
     }
-    if (!r.ok) { $("evSummary").textContent = typeof d.detail === "string" ? d.detail : "Couldn't read that file."; return; }
-    ev.preview = null; ev.refreshDone = null;
+    if (!r.ok) {
+      const msg = typeof d.detail === "string" ? d.detail : d.detail?.message || "Couldn't read that file.";
+      $("evSummary").textContent = msg; return msg;
+    }
+    ev.preview = null; ev.runs = null; ev.refreshDone = null;
     ev.refresh = { prop: d, file, source, accept: new Set(d.items.filter(i => i.patch).map(i => i.id)), error: "", busy: false };
     renderEvidence();
     $("evRefresh").querySelector("h3, button")?.focus();
+    return "";
   }
   function evEl(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
   function evJump(a) {
@@ -1568,15 +1577,270 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     const box = $("evRefreshDone"), done = ev.refreshDone;
     box.innerHTML = ""; box.hidden = !done;
     if (!done) return;
-    const text = done.undone ? `Refresh of ${done.source} undone: text and results are as before.`
+    const text = done.message ? done.message : done.undone ? `Refresh of ${done.source} undone: text and results are as before.`
       : `Switched to the new ${done.source} and updated ${done.n} number${done.n === 1 ? "" : "s"} (version ${done.version}).`;
     box.appendChild(evEl("span", "", text));
     if (done.compileNote && !done.undone) box.appendChild(evEl("span", "ev-note", " " + done.compileNote));
     if (done.error) box.appendChild(evEl("span", "ev-map-err", " " + done.error));
-    if (!done.undone && !done.error) { const b = evEl("button", "btn-sm", "Undo"); b.type = "button"; b.addEventListener("click", evRefreshUndo); box.appendChild(b); }
+    if (!done.undone && !done.error && !done.message) { const b = evEl("button", "btn-sm", "Undo"); b.type = "button"; b.addEventListener("click", evRefreshUndo); box.appendChild(b); }
     const x = evEl("button", "btn-sm", "Dismiss"); x.type = "button"; x.addEventListener("click", () => { ev.refreshDone = null; renderRefreshDone(); });
     box.appendChild(x);
   }
+  // ----- experiment runs (W&B exports): gather the files, preview with editable settings, import or refresh -----
+  // The server reads them (evidence/experiments.py); identity comes from the settings, never from the run id.
+  const RUN_FILE = /(^|\/)(wandb-summary\.json|wandb-metadata\.json|config\.ya?ml|config\.json)$|\.(csv|tsv|jsonl)$|history[^/]*\.json$/i;
+  const RUN_SKIP = /(^|\/)(\.[^/]*|media|artifacts|logs)\//i;   // a run folder's large or binary parts stay local
+  function evRunsOpen(mode, source) {
+    ev.preview = null; ev.refresh = null; ev.refreshDone = null;
+    ev.runs = { mode, source: source || "", files: [], skipped: 0, data: null, profile: null, overrides: {}, name: "", error: "", busy: "" };
+    renderEvidence();
+    $("evRuns").querySelector("h3")?.focus();
+  }
+  function evRunsAdd(list, fromFolder) {
+    const r = ev.runs; if (!r) return;
+    for (const f of list) {
+      const path = (fromFolder && f.webkitRelativePath) || f.name;
+      if (fromFolder && (!RUN_FILE.test(path) || RUN_SKIP.test(path))) { r.skipped++; continue; }
+      r.files = r.files.filter(x => x.path !== path); r.files.push({ path, file: f });
+    }
+    r.error = "";
+    if (fromFolder && !r.files.length) r.error = "That folder has no W&B exports (run folders with config and summary files, or history tables).";
+    if (r.mode === "refresh" || !r.files.length) renderRuns(); else evRunsPreview();
+  }
+  function evRunsForm(extra) {
+    const fd = new FormData();
+    for (const x of ev.runs.files) { fd.append("files", x.file, x.file.name); fd.append("paths", x.path); }
+    for (const [k, v] of Object.entries(extra || {})) fd.append(k, v);
+    return fd;
+  }
+  function evRunsPending() {   // include/exclude choices still waiting for their reason
+    return Object.entries(ev.runs?.overrides || {}).filter(([, o]) => !o.reason.trim()).map(([id]) => id);
+  }
+  function evRunsProfile() {
+    const r = ev.runs; if (!r.profile) return "";
+    const chosen = Object.entries(r.overrides).filter(([, o]) => o.reason.trim())
+      .map(([run, o]) => ({ run, action: o.action, reason: o.reason.trim() }));
+    return JSON.stringify({ ...r.profile, overrides: (r.profile.overrides || []).filter(o => o.action === "set").concat(chosen) });
+  }
+  async function evRunsPreview() {
+    const r = ev.runs; if (!r || !r.files.length) return;
+    const seq = ++ev.runsSeq; r.busy = "Reading the runs…"; renderRuns();
+    const res = await fetch(`/api/projects/${ed.id}/evidence/runs/preview`, { method: "POST", body: evRunsForm({ profile: evRunsProfile() }) });
+    const d = await res.json().catch(() => ({}));
+    if (seq !== ev.runsSeq || ev.runs !== r) return;   // newer settings were sent meanwhile
+    r.busy = "";
+    if (!res.ok) r.error = typeof d.detail === "string" ? d.detail : "Couldn't read those files.";
+    else { r.error = ""; r.data = d; r.profile = d.profile; if (!r.name) r.name = `${d.tracker}_runs.json`; }
+    renderRuns();
+  }
+  function evRunsBlocked() {
+    const r = ev.runs, d = r?.data;
+    if (!d || r.busy || r.error) return "";
+    if ((d.problems || []).some(p => p.blocking)) return "Fix the problem above first.";
+    if (evRunsPending().length) return "Give a reason for each run you include or leave out.";
+    if (!r.name.trim().toLowerCase().endsWith(".json")) return "The name must end in .json.";
+    return "";
+  }
+  function evRunsCanImport() {
+    const b = $("evRunsGo"), why = $("evRunsWhyNot"), r = ev.runs; if (!b || !r) return;
+    const blocked = evRunsBlocked();
+    b.disabled = !r.data || !!r.busy || !!r.error || !!blocked;
+    why.textContent = blocked; why.hidden = !blocked;
+  }
+  function evRunsSpecs(d, cur) {   // where a field can come from: config keys, the run's name or id
+    const opts = [["", "(not set)"], ...d.config_keys.map(k => [`config:${k}`, `config: ${k}`]), ["name", "run name"], ["id", "run id"]];
+    if (cur && !opts.some(([v]) => v === cur)) opts.push([cur, cur.replace(/^constant:/, "always: ")]);
+    return opts;
+  }
+  function renderRuns() {
+    const box = $("evRuns"), r = ev.runs;
+    const focus = box.contains(document.activeElement) ? document.activeElement.id : "";
+    box.innerHTML = ""; box.hidden = !r;
+    if (!r) return;
+    const btn = (label, solid, id) => { const b = evEl("button", "btn-sm" + (solid ? " btn-solid" : ""), label); b.type = "button"; if (id) b.id = id; return b; };
+    const refresh = r.mode === "refresh";
+    const h = evEl("h3", "ev-map-title", refresh ? `New runs for ${r.source}` : "Add experiment runs"); h.tabIndex = -1; box.appendChild(h);
+    box.appendChild(evEl("p", "ev-note", refresh
+      ? "Choose the rerun's exports. They are read with the settings this file was imported with; nothing changes until you apply."
+      : "W&B run folders (wandb/run-*), history tables with a _step column, or the runs export. Nothing is saved until you import."));
+    const pick = evEl("div", "ev-actions-row");
+    const fb = btn("Add folder", false, "evRunsDirBtn"); fb.addEventListener("click", () => { $("evRunsDir").value = ""; $("evRunsDir").click(); });
+    const fl = btn("Add files", false, "evRunsFilesBtn"); fl.addEventListener("click", () => { $("evRunsFiles").value = ""; $("evRunsFiles").click(); });
+    pick.append(fb, fl);
+    if (r.files.length) {
+      const c = btn("Clear", false, "evRunsClear");
+      c.addEventListener("click", () => { Object.assign(r, { files: [], skipped: 0, data: null, error: "", overrides: {} }); ev.runsSeq++; renderRuns(); });
+      pick.appendChild(c);
+    }
+    box.appendChild(pick);
+    if (r.files.length) {
+      const folders = new Set(r.files.map(x => (x.path.match(/(?:^|\/)(run-[^/]+)\//) || [])[1]).filter(Boolean));
+      const loose = r.files.filter(x => !/(?:^|\/)run-[^/]+\//.test(x.path)).map(x => x.path);
+      const bits = [`${r.files.length} file${r.files.length === 1 ? "" : "s"}`];
+      if (folders.size) bits.push(`${folders.size} run folder${folders.size === 1 ? "" : "s"}`);
+      if (loose.length) bits.push(loose.slice(0, 4).join(", ") + (loose.length > 4 ? ` and ${loose.length - 4} more` : ""));
+      if (r.skipped) bits.push(`${r.skipped} other file${r.skipped === 1 ? "" : "s"} in the folder not sent`);
+      box.appendChild(evEl("p", "ev-rf-file", bits.join(" · ")));
+    }
+    const live = evEl("p", "ev-note", r.busy); live.setAttribute("role", "status"); box.appendChild(live);
+    if (r.error) { const e = evEl("p", "ev-map-err", r.error); e.setAttribute("role", "alert"); box.appendChild(e); }
+    const done = evEl("div", "ev-actions-row");
+    const cancel = btn("Cancel", false, "evRunsCancel");
+    cancel.addEventListener("click", () => { ev.runs = null; ev.runsSeq++; renderEvidence(); $("evImportRuns").focus(); });
+    if (refresh) {
+      const go = btn("Compare", true, "evRunsGo"); go.disabled = !r.files.length || !!r.busy;
+      go.addEventListener("click", evRunsRefresh);
+      done.append(go, cancel); box.appendChild(done);
+      if (focus) document.getElementById(focus)?.focus();
+      return;
+    }
+    const d = r.data;
+    if (d && r.profile) {
+      const used = d.runs.filter(x => x.imported).length;
+      box.appendChild(evEl("p", "ev-map-count", `${d.runs.length} run${d.runs.length === 1 ? "" : "s"}, ${used} used · ${d.n_records} value${d.n_records === 1 ? "" : "s"}`));
+      const probs = d.problems || [];
+      if (probs.length) {
+        const pb = evEl("div", "ev-runs-probs");
+        if (probs.some(p => p.blocking)) pb.setAttribute("role", "alert");
+        pb.appendChild(evEl("p", "ev-rf-head", "Check before importing"));
+        for (const p of probs) pb.appendChild(evEl("p", p.blocking ? "ev-map-err" : "ev-map-warn", p.message));
+        box.appendChild(pb);
+      }
+      for (const n of d.notes || []) box.appendChild(evEl("p", "ev-note", n));
+      // what names each value
+      const ids = evEl("fieldset", "ev-map-set ev-map-fields"); ids.appendChild(evEl("legend", "", "What names each value"));
+      for (const [f, label] of [["model", "Model"], ["dataset", "Dataset"], ["seed", "Seed"]]) {
+        const row = evEl("div", "ev-map-row"), id = `evRunsF-${f}`;
+        const lab = evEl("label", "", label); lab.htmlFor = id;
+        const sel = document.createElement("select"); sel.id = id;
+        for (const [v, t] of evRunsSpecs(d, r.profile[f])) { const o = new Option(t, v); o.selected = v === (r.profile[f] || ""); sel.appendChild(o); }
+        sel.addEventListener("change", () => { r.profile[f] = sel.value; evRunsPreview(); });
+        row.append(lab, sel); ids.appendChild(row);
+      }
+      box.appendChild(ids);
+      // which checkpoint is reported
+      const cps = evEl("fieldset", "ev-map-set"); cps.appendChild(evEl("legend", "", "Which checkpoint is reported"));
+      const rules = () => r.profile.checkpoints;
+      const has = rule => rules().find(c => c.rule === rule);
+      const setRule = (rule, on, base) => {
+        r.profile.checkpoints = on ? [...rules().filter(c => c.rule !== rule), base] : rules().filter(c => c.rule !== rule);
+        evRunsPreview();
+      };
+      const vms = d.validation_metrics || [];
+      const firstStep = (d.records.find(x => Number.isInteger(x.step)) || {}).step ?? 0;
+      const kinds = [
+        ["final", "Final checkpoint (the last logged value)", { rule: "final" }],
+        ["summary", "Run summary (what W&B shows for the run)", { rule: "summary" }],
+        ["best_validation", vms.length ? "Best validation score" : "Best validation score (no validation metric logged)",
+          { rule: "best_validation", metric: vms[0], direction: /loss|err|mae|mse|wer|perplex/i.test(vms[0] || "") ? "min" : "max" }],
+        ["step", "A step you choose", { rule: "step", step: firstStep }],
+      ];
+      for (const [rule, label, base] of kinds) {
+        const lab = evEl("label", "ev-map-check"), cb = document.createElement("input");
+        cb.type = "checkbox"; cb.id = `evRunsCp-${rule}`; cb.checked = !!has(rule);
+        cb.disabled = rule === "best_validation" && !vms.length && !cb.checked;
+        cb.addEventListener("change", () => setRule(rule, cb.checked, base));
+        lab.append(cb, document.createTextNode(label)); cps.appendChild(lab);
+        const c = has(rule);
+        if (c && rule === "best_validation") {
+          const sub = evEl("div", "ev-runs-sub ev-map-fields");
+          const mrow = evEl("div", "ev-map-row"), ms = document.createElement("select"); ms.id = "evRunsBvMetric";
+          const ml = evEl("label", "", "Metric"); ml.htmlFor = ms.id;
+          for (const m of vms) { const o = new Option(m, m); o.selected = m === c.metric; ms.appendChild(o); }
+          ms.addEventListener("change", () => { c.metric = ms.value; evRunsPreview(); });
+          const drow = evEl("div", "ev-map-row"), ds = document.createElement("select"); ds.id = "evRunsBvDir";
+          const dl = evEl("label", "", "Best is"); dl.htmlFor = ds.id;
+          for (const [v, t] of [["max", "the highest"], ["min", "the lowest"]]) { const o = new Option(t, v); o.selected = v === c.direction; ds.appendChild(o); }
+          ds.addEventListener("change", () => { c.direction = ds.value; evRunsPreview(); });
+          mrow.append(ml, ms); drow.append(dl, ds); sub.append(mrow, drow);
+          sub.appendChild(evEl("p", "ev-note", "Chosen on validation only: test results never pick the checkpoint."));
+          cps.appendChild(sub);
+        }
+        if (c && rule === "step") {
+          const sub = evEl("div", "ev-runs-sub ev-map-fields");
+          const srow = evEl("div", "ev-map-row"), si = document.createElement("input"); si.type = "number"; si.min = "0"; si.step = "1"; si.id = "evRunsStep";
+          si.value = String(c.step); const sl = evEl("label", "", "Step"); sl.htmlFor = si.id;
+          si.addEventListener("change", () => { const v = parseInt(si.value, 10); if (Number.isInteger(v) && v >= 0) { c.step = v; evRunsPreview(); } });
+          const wrow = evEl("div", "ev-map-row"), wi = document.createElement("input"); wi.type = "text"; wi.id = "evRunsStepWhy";
+          wi.value = c.reason || ""; wi.placeholder = "e.g. the early-stopping step";
+          const wl = evEl("label", "", "Why"); wl.htmlFor = wi.id;
+          wi.addEventListener("change", () => { if (wi.value.trim()) c.reason = wi.value.trim(); else delete c.reason; evRunsPreview(); });
+          srow.append(sl, si); wrow.append(wl, wi); sub.append(srow, wrow); cps.appendChild(sub);
+        }
+      }
+      box.appendChild(cps);
+      // which runs are used; a change from the default needs a reason, kept with the values
+      const rs = evEl("fieldset", "ev-map-set"); rs.appendChild(evEl("legend", "", "Runs"));
+      d.runs.forEach((run, i) => {
+        const o = r.overrides[run.id];
+        const lab = evEl("label", "ev-map-check"), cb = document.createElement("input");
+        cb.type = "checkbox"; cb.id = `evRunsUse-${i}`; cb.checked = o ? o.action === "include" : run.imported;
+        const bits = [run.name || run.id, run.state, run.model, run.seed ? `seed ${run.seed}` : ""].filter(x => x && x !== "unknown");
+        lab.append(cb, document.createTextNode(bits.join(" · ")));
+        if (["crashed", "failed", "killed", "running", "pending"].includes(run.state)) lab.classList.add("ev-guessed");
+        cb.addEventListener("change", () => {
+          const sent = o && o.reason.trim();
+          if (o) delete r.overrides[run.id]; else r.overrides[run.id] = { action: cb.checked ? "include" : "exclude", reason: "" };
+          if (sent) evRunsPreview(); else { renderRuns(); document.getElementById(`evRunsWhy-${i}`)?.focus(); }
+        });
+        rs.appendChild(lab);
+        if (o) {
+          const sub = evEl("div", "ev-runs-sub ev-map-fields"), row = evEl("div", "ev-map-row");
+          const wi = document.createElement("input"); wi.type = "text"; wi.id = `evRunsWhy-${i}`; wi.value = o.reason;
+          const wl = evEl("label", "", o.action === "include" ? "Why include" : "Why leave out"); wl.htmlFor = wi.id;
+          const hint = evEl("p", o.reason.trim() ? "ev-note" : "ev-map-warn", "Required. The reason is kept with this run's values.");
+          hint.id = `evRunsWhyHint-${i}`; wi.setAttribute("aria-describedby", hint.id); wi.required = true;
+          wi.addEventListener("input", () => { o.reason = wi.value; hint.className = wi.value.trim() ? "ev-note" : "ev-map-warn"; evRunsCanImport(); });
+          wi.addEventListener("change", () => { if (o.reason.trim()) evRunsPreview(); });
+          row.append(wl, wi); sub.append(row, hint); rs.appendChild(sub);
+        }
+      });
+      box.appendChild(rs);
+      // the first values, as they will be kept
+      if (d.records.length) {
+        box.appendChild(evEl("p", "ev-rf-head", "First values"));
+        const ul = evEl("ul", "ev-map-obs"); ul.setAttribute("aria-label", "First values");
+        for (const x of d.records.slice(0, 8)) {
+          const ctx = [x.model, x.dataset, `${x.split} ${x.metric}`, x.seed, x.checkpoint].filter(v => v && v !== "<unknown>").join(" · ");
+          ul.appendChild(evEl("li", "", `${ctx}: ${x.value}${Number.isInteger(x.step) ? ` (step ${x.step})` : ""}`));
+        }
+        box.appendChild(ul);
+      }
+      const nrow = evEl("div", "ev-map-row"), ni = document.createElement("input"); ni.type = "text"; ni.id = "evRunsName"; ni.value = r.name;
+      const nl = evEl("label", "", "Save as"); nl.htmlFor = ni.id;
+      ni.addEventListener("input", () => { r.name = ni.value; evRunsCanImport(); });
+      nrow.append(nl, ni); box.appendChild(nrow);
+    }
+    const go = btn(d ? `Import ${d.n_records} value${d.n_records === 1 ? "" : "s"}` : "Import", true, "evRunsGo");
+    go.addEventListener("click", evRunsImport);
+    done.append(go, cancel); box.appendChild(done);
+    const why = evEl("p", "ev-map-warn", ""); why.id = "evRunsWhyNot"; box.appendChild(why);
+    evRunsCanImport();
+    if (focus) document.getElementById(focus)?.focus();
+  }
+  async function evRunsImport() {
+    const r = ev.runs; if (!r || evRunsBlocked() || !r.data) return;
+    r.busy = "Importing…"; renderRuns();
+    const res = await fetch(`/api/projects/${ed.id}/evidence/runs/import`, { method: "POST", body: evRunsForm({ profile: evRunsProfile(), name: r.name.trim() }) });
+    const d = await res.json().catch(() => ({}));
+    if (ev.runs !== r) return;
+    r.busy = "";
+    if (!res.ok) { r.error = typeof d.detail === "string" ? d.detail : "Import failed."; renderRuns(); return; }
+    ev.runs = null;
+    ev.refreshDone = { message: d.reused ? `These runs were already imported as ${r.name.trim()}; nothing changed.`
+      : `Imported ${d.experiments?.n_records ?? r.data.n_records} values from ${r.data.runs.filter(x => x.imported).length} runs as ${r.name.trim()}.` };
+    renderEvidence(); await loadSources(); await evScan();
+  }
+  async function evRunsRefresh() {
+    const r = ev.runs; if (!r || !r.files.length) return;
+    r.busy = "Comparing with the imported runs…"; r.error = ""; renderRuns();
+    const err = await evRefreshStage({ name: `${r.files.length} run file${r.files.length === 1 ? "" : "s"}` }, r.source,
+      "/evidence/runs/refresh", evRunsForm({ source: r.source }));
+    if (ev.runs === r) { r.busy = ""; r.error = err; renderRuns(); }
+  }
+  $("evImportRuns").addEventListener("click", () => evRunsOpen("new"));
+  $("evRunsDir").addEventListener("change", () => evRunsAdd($("evRunsDir").files, true));
+  $("evRunsFiles").addEventListener("change", () => evRunsAdd($("evRunsFiles").files, false));
   $("evRefreshInput").addEventListener("change", () => {
     const f = $("evRefreshInput").files[0]; if (f && ev.refreshFor) evRefreshStage(f, ev.refreshFor);
   });

@@ -410,7 +410,7 @@ def guess_profile(runs: list) -> tuple[Profile, list[str]]:
     rule: dict = {"rule": "final"} if has_history else {"rule": "summary"}
     if vals and has_history:
         notes.append("The final checkpoint is reported. If the paper reports the checkpoint with the best "
-                     f"validation result, choose best_validation with one of: {', '.join(vals)}.")
+                     f"validation score, choose that rule instead (best_validation; validation metrics: {', '.join(vals)}).")
     return Profile(model=model, dataset=dataset, seed=seed, checkpoints=[rule]), notes
 
 
@@ -642,6 +642,8 @@ def preview(files: list, profile=None, tracker: str = "wandb") -> dict:
     doc = build(runs, p, tracker)
     return {"tracker": tracker, "profile": p.to_json(), "notes": notes, "problems": read_problems + doc["problems"],
             "runs": doc["runs"], "metrics": metric_names(runs), "n_records": len(doc["records"]),
+            "config_keys": sorted({k for r in runs for k in r.config}),
+            "validation_metrics": [m for m in metric_names(runs) if split_metric(m)[0] == "validation"],
             "records": doc["records"][:30]}
 
 
