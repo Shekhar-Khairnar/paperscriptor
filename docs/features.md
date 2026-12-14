@@ -33,6 +33,13 @@ No model is used for these checks.
   form and its place (row, column, line or JSON path). Import new results later and see which values changed, by
   what they measure (dataset, model, metric, split), not by row. Notes are kept as text you can quote exactly.
   Nothing in `evidence/` goes into the exported `.zip`.
+- **Import experiment runs from W&B** (`paperscriptor evidence last runs`): local run folders (`wandb/run-*`),
+  history tables and the API's runs export. You choose which checkpoint each value comes from (final, run summary,
+  best validation score, or a step you name), and test results never choose it. Each seed stays its own value,
+  never averaged. Before import you see each run, its checkpoint and what is missing or doubtful (no git commit,
+  unfinished runs, the same step logged twice, metric names that disagree). Excluding or including a run needs a
+  reason, which is kept with its values. The original files are kept, and a rerun can refresh the paper like any
+  results file.
 - **Check the paper against the results** (`paperscriptor verify`). Each measured number is matched by its
   context (model, dataset, split, metric) from the sentence, table header or caption, then compared at the
   precision shown. It finds swapped metrics, wrong signs and counts, validation values reported as test, wrong

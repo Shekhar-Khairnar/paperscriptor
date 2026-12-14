@@ -51,6 +51,35 @@ A mapping says which column holds the dataset, model, metric, split, aggregation
 `tests/fixtures/evidence_demo/mapping.json`). Without one, PaperScriptor guesses and asks you to check it
 (`evidence last preview results.csv`, or **Columns** beside the file in the editor's Evidence tab).
 
+### Experiment runs from W&B
+
+```bash
+paperscriptor evidence last runs wandb/ history.csv --preview         # runs, checkpoints and problems; saves nothing
+paperscriptor evidence last runs wandb/ history.csv --profile runs.json   # import (kept as wandb_runs.json)
+paperscriptor evidence last refresh wandb/ history.csv --name wandb_runs.json   # after a rerun
+```
+
+Give run folders (`wandb/run-*/files`: `config.yaml` or `config.json`, `wandb-summary.json`,
+`wandb-metadata.json`), history tables with a `_step` column (CSV, JSON or JSON lines, with a `run_id` column when
+there are several runs), or the API's runs export (`name`, `config`, `summary` columns). `--preview` prints the
+settings it guessed; save them to a file, change them, and import with `--profile`:
+
+```json
+{"model": "config:model", "dataset": "config:dataset", "seed": "config:seed",
+ "checkpoints": [{"rule": "best_validation", "metric": "val/f1", "direction": "max"}, {"rule": "final"}],
+ "overrides": [{"run": "fus3jkl", "action": "include", "reason": "stopped after the last evaluation"}]}
+```
+
+- Fields come from `config:<key>`, `name`, `id` or `constant:<value>`.
+- Checkpoint rules are `final`, `summary`, `best_validation` (on a validation metric only) and `step`
+  (with `"step"`, and an optional `"reason"` that is shown with each value).
+- Overrides `include`, `exclude` or `set` a field of one run; each needs a reason.
+- Unfinished runs are left out unless you include them.
+
+The refresh reads new exports with the same settings. The run id is kept as provenance only, so a rerun with a new
+id still updates the same statements. Reading `config.yaml` works best with PyYAML installed; without it, nested
+settings are skipped and named.
+
 ### Refresh results after a rerun
 
 ```bash
