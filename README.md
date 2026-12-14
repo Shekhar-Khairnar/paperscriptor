@@ -131,6 +131,7 @@ Set `WHISPER_MODEL` in `.env` to use a model you already have (a faster-whisper 
   suggested value, link it to another result, or explain an exception. Check or change which column holds what
   in each results file (Columns). **Refresh** a results file with a rerun's output: every statement it affects is
   listed first, numbers can be replaced one by one, conclusions that no longer hold are flagged for you to rewrite,
+  a copy with the new numbers is compiled first (new LaTeX errors are shown before anything is written),
   and one Undo puts back both the text and the old results. Saving checks the paper again; long papers
   are checked in the background, with a Stop button. Export a
   short report (Markdown or JSON) without file contents or local paths.
