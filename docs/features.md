@@ -22,6 +22,11 @@
 - Automatic edits that add a number found nowhere in your notes (and not computable from them) are refused. So are
   edits that give a named measure a value your results give for a different measure (F1 and recall swapped), the
   opposite sign, or another count (ten folds instead of five).
+- **References are kept whole.** For every cited paper the project keeps what Semantic Scholar or OpenAlex
+  returned: DOI and other identifiers, authors, year, venue, the full abstract (prompts get a shortened copy), where
+  the abstract came from, and the date it was looked up (`references.json` in the project folder). Suggested titles
+  that couldn't be verified are listed there with the reason. A venue the databases don't give stays unknown: the
+  BibTeX entry becomes `@misc` instead of guessing arXiv.
 - **Careful mode** (`--careful`) has a second, different model approve each automatic edit first.
 
 ## Check numbers against your results
