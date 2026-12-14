@@ -30,14 +30,14 @@ Semantic Scholar and OpenAlex. API keys are never written to the run folder, its
 
 **Local models and offline mode are not the same thing.** A local model keeps the writing on your computer, but the
 app can still use outside services: the reference check (Semantic Scholar, OpenAlex), web search, the model price
-list and downloads. **Offline mode** turns all of them off and allows only models on this computer
+list, reading runs from W&B and downloads. **Offline mode** turns all of them off and allows only models on this computer
 (`OLLAMA_URL` must point to `127.0.0.1` or `localhost`).
 
 | Network mode | What is allowed |
 |---|---|
 | `cloud` (default) | Everything above, as in earlier versions |
-| `hybrid` | Models on this computer, plus the services you name: `remote_models`, `literature`, `web_search`, `prices`, `downloads` |
-| `offline` | Only models on this computer. No reference check, web search, price list, or downloads of models, tools or LaTeX packages (Tectonic uses only packages it downloaded before) |
+| `hybrid` | Models on this computer, plus the services you name: `remote_models`, `literature`, `web_search`, `prices`, `trackers` (W&B), `downloads` |
+| `offline` | Only models on this computer. No reference check, web search, price list, W&B, or downloads of models, tools or LaTeX packages (Tectonic uses only packages it downloaded before) |
 
 Choose the mode under Settings > Network, with `paperscriptor --offline ...` or `--network hybrid --allow
 literature`, or with `PAPERSCRIPTOR_NETWORK` in `.env`. Settings that need an outside service are refused with an
@@ -79,7 +79,7 @@ Set in `.env` (copy `.env.example`):
 | `OPENALEX_API_KEY` | **Recommended.** Raises the backup database's small free daily limit ([free key](https://openalex.org/settings/api)) |
 | `OLLAMA_URL` | Local Ollama server (default `http://127.0.0.1:11434`) |
 | `PAPERSCRIPTOR_NETWORK` | `offline`, `hybrid` or `cloud` (default `cloud`) |
-| `PAPERSCRIPTOR_ALLOW` | Hybrid mode: the services to allow, comma-separated (`remote_models,literature,web_search,prices,downloads`) |
+| `PAPERSCRIPTOR_ALLOW` | Hybrid mode: the services to allow, comma-separated (`remote_models,literature,web_search,prices,trackers,downloads`) |
 | `OLLAMA_NUM_CTX` | Largest context window for local models (default 32768) |
 | `WHISPER_MODEL` | Voice requests: a faster-whisper model folder or name (default: found next to the app, else `large-v3`) |
 | `PORT` | Web app port (default 8000) |

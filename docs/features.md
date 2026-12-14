@@ -58,7 +58,8 @@ No model is used for these checks.
   in the background, with a Stop button.
 - **Add runs:** choose a W&B folder (only the config, summary, metadata and history files are sent, never logs or
   media), then pick what names each value, which checkpoint is reported and which runs are used, and see the first
-  values before you import. Refresh on an imported set of runs takes the rerun's folder.
+  values before you import. Or read the runs from W&B itself (optional client; not in offline mode). Refresh on
+  an imported set of runs takes the rerun's folder.
 - **Columns:** check or change which column holds what in each results file. The editor shows how many values each
   choice reads before you save.
 - **Refresh** a results file with a rerun's output:

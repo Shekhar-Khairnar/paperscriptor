@@ -59,6 +59,18 @@ paperscriptor evidence last runs wandb/ history.csv --profile runs.json   # impo
 paperscriptor evidence last refresh wandb/ history.csv --name wandb_runs.json   # after a rerun
 ```
 
+Or read the runs from W&B itself (`pip install ".[wandb]"`, then `wandb login`):
+
+```bash
+paperscriptor evidence last runs --wandb lab/toy --preview                 # all runs of entity/project
+paperscriptor evidence last runs --wandb lab/toy --run-ids a1b2,c3d4 --profile runs.json
+paperscriptor evidence last refresh --wandb lab/toy --name wandb_runs.json # after a rerun
+```
+
+The full history is read (not W&B's sampled one) and kept with the import like exported files. This sends your
+W&B login and the project name to W&B, so it needs cloud mode or `--allow trackers` in hybrid mode; offline, it
+is refused and nothing is sent. In the editor, **Add runs** has the same under "Read from W&B instead".
+
 Give run folders (`wandb/run-*/files`: `config.yaml` or `config.json`, `wandb-summary.json`,
 `wandb-metadata.json`), history tables with a `_step` column (CSV, JSON or JSON lines, with a `run_id` column when
 there are several runs), or the API's runs export (`name`, `config`, `summary` columns). `--preview` prints the
