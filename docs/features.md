@@ -33,13 +33,13 @@ No model is used for these checks.
   form and its place (row, column, line or JSON path). Import new results later and see which values changed, by
   what they measure (dataset, model, metric, split), not by row. Notes are kept as text you can quote exactly.
   Nothing in `evidence/` goes into the exported `.zip`.
-- **Import experiment runs from W&B** (`paperscriptor evidence last runs`): local run folders (`wandb/run-*`),
-  history tables and the API's runs export. You choose which checkpoint each value comes from (final, run summary,
-  best validation score, or a step you name), and test results never choose it. Each seed stays its own value,
-  never averaged. Before import you see each run, its checkpoint and what is missing or doubtful (no git commit,
-  unfinished runs, the same step logged twice, metric names that disagree). Excluding or including a run needs a
-  reason, which is kept with its values. The original files are kept, and a rerun can refresh the paper like any
-  results file.
+- **Import experiment runs from W&B** (**Add runs** in the Evidence tab, or `paperscriptor evidence last runs`):
+  local run folders (`wandb/run-*`), history tables and the API's runs export. You choose which checkpoint each
+  value comes from (final, run summary, best validation score, or a step you name), and test results never choose
+  it. Each seed stays its own value, never averaged. Before import you see each run, its checkpoint and what is
+  missing or doubtful (no git commit, unfinished runs, the same step logged twice, metric names that disagree).
+  Excluding or including a run needs a reason, which is kept with its values. The original files are kept, and a
+  rerun can refresh the paper like any results file.
 - **Check the paper against the results** (`paperscriptor verify`). Each measured number is matched by its
   context (model, dataset, split, metric) from the sentence, table header or caption, then compared at the
   precision shown. It finds swapped metrics, wrong signs and counts, validation values reported as test, wrong
@@ -56,6 +56,9 @@ No model is used for these checks.
   places). Click one to jump to it in the source and see the result row it was compared with; apply the suggested
   value, link it to another result, or explain an exception. Saving checks the paper again; long papers are checked
   in the background, with a Stop button.
+- **Add runs:** choose a W&B folder (only the config, summary, metadata and history files are sent, never logs or
+  media), then pick what names each value, which checkpoint is reported and which runs are used, and see the first
+  values before you import. Refresh on an imported set of runs takes the rerun's folder.
 - **Columns:** check or change which column holds what in each results file. The editor shows how many values each
   choice reads before you save.
 - **Refresh** a results file with a rerun's output:
