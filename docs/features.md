@@ -1,0 +1,84 @@
+# Features
+
+[Back to the README](../README.md)
+
+- [Write a paper](#write-a-paper)
+- [Check numbers against your results](#check-numbers-against-your-results)
+- [Edit in the browser](#edit-in-the-browser)
+
+## Write a paper
+
+- **Point it at a folder** of notes, results and figures: documents are read, images become figures, and captions
+  come from any file with "caption" in its name. Or add files one by one: Markdown, PDF, Word, CSV, JSON, LaTeX.
+- Templates: ICLR 2025, CVPR 2025, Nature (Springer Nature), or **your own journal kit** (.zip / folder).
+- Tables use only your numbers. A revision is kept only if the AI reviewer's score doesn't drop and it keeps every
+  figure, table and most of the text.
+- Pick the **reasoning effort** (off, low, medium, high). Each model shows its price per 1M input and output tokens,
+  and the run shows the tokens it used, so you can see what the model and the effort cost.
+- An **editor pass** reads the whole paper and removes repeated caveats, adds headline results the text left out
+  (including where your method loses) and references every figure and table.
+- A **fact check** compares every claim with your notes and tones down what they don't support (overreaching
+  conclusions, invented figure details, repeated caveats). What only you can provide goes into `TODO.md`.
+- Automatic edits that add a number found nowhere in your notes (and not computable from them) are refused. So are
+  edits that give a named measure a value your results give for a different measure (F1 and recall swapped), the
+  opposite sign, or another count (ten folds instead of five).
+- **Careful mode** (`--careful`) has a second, different model approve each automatic edit first.
+
+## Check numbers against your results
+
+No model is used for these checks.
+
+- **Results are kept as evidence.** Each CSV, TSV or JSON results file you give a run is saved as a fixed snapshot
+  (with its SHA-256) in the project's `evidence/` folder, before prompts shorten it. Every value keeps its exact
+  form and its place (row, column, line or JSON path). Import new results later and see which values changed, by
+  what they measure (dataset, model, metric, split), not by row. Notes are kept as text you can quote exactly.
+  Nothing in `evidence/` goes into the exported `.zip`.
+- **Check the paper against the results** (`paperscriptor verify`). Each measured number is matched by its
+  context (model, dataset, split, metric) from the sentence, table header or caption, then compared at the
+  precision shown. It finds swapped metrics, wrong signs and counts, validation values reported as test, wrong
+  differences ("4%" vs "4 percentage points") and comparisons the results don't support ("outperforms"). When the
+  context is unclear, it asks for review instead of guessing.
+- The same check refuses automatic fixes that would contradict your results, warns on chat edits that do, and runs
+  on every finished paper (findings go to `TODO.md`).
+- **Check the paper against itself**, even without a results file. Numbers in the abstract and text are compared with
+  the paper's own tables and with each other; counts (enrolled and analyzed are kept apart), folds, training
+  settings and dataset spellings must agree; "improves MAE from 2.7 to 3.1" and "outperforms all baselines" are
+  checked against the metric's direction and the tables.
+- **Evidence tab** in the editor: every number checked against your results, sorted into contradicted, needs review
+  and verified, plus the places where the paper disagrees with itself ("Between parts", with links to the other
+  places). Click one to jump to it in the source and see the result row it was compared with; apply the suggested
+  value, link it to another result, or explain an exception. Saving checks the paper again; long papers are checked
+  in the background, with a Stop button.
+- **Columns:** check or change which column holds what in each results file. The editor shows how many values each
+  choice reads before you save.
+- **Refresh** a results file with a rerun's output:
+  - every statement it affects is listed first, and numbers can be replaced one by one;
+  - conclusions that no longer hold are flagged for you to rewrite (prose is never rewritten for you);
+  - a copy with the new numbers is compiled first, and new LaTeX errors are shown before anything is written;
+  - one Undo puts back both the text and the old results.
+- **Export** a short report (Markdown or JSON) without file contents or local paths.
+
+## Edit in the browser
+
+Works with any LaTeX project, including Overleaf downloads.
+
+- **Visual mode**: read and type in the paper itself, not the code. Headings, citations (hover for the paper),
+  math, figures and tables are shown as they will look; click a figure, table or equation to edit its LaTeX.
+  Switch to Code any time (Alt+V).
+- **Watch the AI edit**: the document scrolls to the passage being changed, strikes out the old text and types the
+  new text. Afterwards every change stays highlighted with **Keep / Reject** until you have reviewed it. The changes
+  the editor pass and fact check made while writing the paper are listed the same way.
+- Select text for quick requests (Rewrite, Shorten, More formal, Less AI-sounding, Add citation) or to leave a
+  **comment**; "Ask AI to resolve" turns a comment into an edit.
+- **Outline** of sections, figures and tables with words per section and the PDF's page count (and the venue's page
+  limit); click to jump to the source and the PDF. **Compare** any two versions in readable text and bring back
+  single parts.
+- See every file; choose which `.tex` to compile (main paper or supplementary).
+- Multi-file AI edits with diffs, **verified citations**, file attachments ("address these reviews").
+- **Voice requests**: press the microphone in the chat and say what to change (a local Whisper model; see
+  [configuration](configuration.md#voice-requests)).
+- Safe edits: each AI edit is compiled; one that breaks the build gets one automatic fix or is undone. New numbers
+  that aren't in your notes are flagged, and any single change can be undone on its own.
+- CodeMirror editor, PDF.js preview that keeps your place, PDF ↔ source jumps (SyncTeX).
+- Compiles past errors like Overleaf, with clickable error lines. Missing figures become placeholders.
+- Every version of the whole project is saved. Export a `.zip` for Overleaf any time.

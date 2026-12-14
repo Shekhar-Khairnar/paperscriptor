@@ -1,0 +1,86 @@
+# Configuration
+
+[Back to the README](../README.md)
+
+- [Local models](#local-models)
+- [Privacy and network modes](#privacy-and-network-modes)
+- [Voice requests](#voice-requests)
+- [Costs and limits](#costs-and-limits)
+- [Environment variables](#environment-variables)
+
+## Local models
+
+Install [Ollama](https://ollama.com), run `ollama pull qwen3:14b`, then type `ollama/qwen3:14b` in the model boxes,
+or pass `--writer ollama/qwen3:14b`. `paperscriptor models` lists what you have installed. Local models need no
+API key.
+
+**Models from Hugging Face:** on the home page open "Run a model on this computer", paste a GGUF repo (for example
+`bartowski/Inkling-2-Mini-GGUF`) and pick a build: the app marks the largest one that fits your GPU, downloads it
+through Ollama and tests that it writes text. Or: `paperscriptor pull bartowski/Inkling-2-Mini-GGUF`. With a local
+writer, Careful mode double-checks with the same local model, so nothing leaves your computer.
+
+Local models cost nothing but need a capable machine. 14B+ models work best for writing; smaller ones are fine for
+quick edits.
+
+## Privacy and network modes
+
+Everything is stored in `runs/` on your machine. With cloud models your text goes to OpenRouter (and the model
+you pick); with Ollama models on this computer it stays here. The reference check sends only paper titles to
+Semantic Scholar and OpenAlex. API keys are never written to the run folder, its log or the exported `.zip`.
+
+**Local models and offline mode are not the same thing.** A local model keeps the writing on your computer, but the
+app can still use outside services: the reference check (Semantic Scholar, OpenAlex), web search, the model price
+list and downloads. **Offline mode** turns all of them off and allows only models on this computer
+(`OLLAMA_URL` must point to `127.0.0.1` or `localhost`).
+
+| Network mode | What is allowed |
+|---|---|
+| `cloud` (default) | Everything above, as in earlier versions |
+| `hybrid` | Models on this computer, plus the services you name: `remote_models`, `literature`, `web_search`, `prices`, `downloads` |
+| `offline` | Only models on this computer. No reference check, web search, price list, or downloads of models, tools or LaTeX packages (Tectonic uses only packages it downloaded before) |
+
+Choose the mode under Settings > Network, with `paperscriptor --offline ...` or `--network hybrid --allow
+literature`, or with `PAPERSCRIPTOR_NETWORK` in `.env`. Settings that need an outside service are refused with an
+explanation; nothing falls back to the cloud. `paperscriptor network` shows what is sent where.
+
+Two things the modes can't control: MiKTeX can download missing LaTeX packages by itself (turn this off in MiKTeX
+Console), and the editor page loads its code editor, PDF viewer and math fonts from cdnjs.cloudflare.com (no paper
+data is sent, but without internet they don't load).
+
+## Voice requests
+
+Press the microphone in the chat and say what to change. Speech is turned into text by a local Whisper model
+([faster-whisper](https://github.com/SYSTRAN/faster-whisper)); the first press offers a one-time setup. Set
+`WHISPER_MODEL` in `.env` to use a model you already have (a faster-whisper folder), otherwise a
+`models/**/faster-whisper-large-v3` folder next to the app is used, or `large-v3` is downloaded once.
+
+## Costs and limits
+
+| | `gpt-6-luna` (default writer) | `claude-sonnet-5.5` | `ollama/...` (local) |
+|---|---|---|---|
+| Full paper | ~$0.08 | ~$1.00–1.50 | free |
+| Chat edit | ~$0.001 | ~$0.02 | free |
+
+Paper search uses `inkling-2-small` by default. Higher reasoning effort means more output tokens and a higher cost;
+`--reasoning none` is the cheapest. Reference checks are free.
+
+Built-in limits keep costs predictable: at most **20 paper searches** (the most important first), web search
+**off** by default (turn it on for newer papers, about $0.25 more), and a **$1 spending limit** per paper that
+stops optional steps. All three can be changed in Settings or with `--max-searches`, `--web` and `--budget`.
+
+## Environment variables
+
+Set in `.env` (copy `.env.example`):
+
+| Variable | Purpose |
+|---|---|
+| `OPENROUTER_API_KEY` | Your OpenRouter key (cloud models only) |
+| `SEMANTIC_SCHOLAR_API_KEY` | **Recommended.** Without it, reference checks share a busy public limit ([free key](https://www.semanticscholar.org/product/api)) |
+| `OPENALEX_API_KEY` | **Recommended.** Raises the backup database's small free daily limit ([free key](https://openalex.org/settings/api)) |
+| `OLLAMA_URL` | Local Ollama server (default `http://127.0.0.1:11434`) |
+| `PAPERSCRIPTOR_NETWORK` | `offline`, `hybrid` or `cloud` (default `cloud`) |
+| `PAPERSCRIPTOR_ALLOW` | Hybrid mode: the services to allow, comma-separated (`remote_models,literature,web_search,prices,downloads`) |
+| `OLLAMA_NUM_CTX` | Largest context window for local models (default 32768) |
+| `WHISPER_MODEL` | Voice requests: a faster-whisper model folder or name (default: found next to the app, else `large-v3`) |
+| `PORT` | Web app port (default 8000) |
+| `PAPERSCRIPTOR_HOME` | Where `runs/`, `tools/` and `.env` live (default: the repo folder) |
