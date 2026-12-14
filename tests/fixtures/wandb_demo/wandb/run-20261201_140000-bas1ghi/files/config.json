@@ -1,0 +1,22 @@
+{
+ "_wandb": {
+  "value": {
+   "cli_version": "0.18.7"
+  }
+ },
+ "dataset": {
+  "value": "toy"
+ },
+ "model": {
+  "value": "baseline"
+ },
+ "seed": {
+  "value": 1
+ },
+ "lr": {
+  "value": 0.001
+ },
+ "epochs": {
+  "value": 2
+ }
+}

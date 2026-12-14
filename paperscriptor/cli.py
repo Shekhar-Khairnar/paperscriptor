@@ -22,6 +22,7 @@ Examples
   paperscriptor network                                                 # what is sent where
   paperscriptor evidence last import results.csv --mapping mapping.json  # keep a results file as evidence
   paperscriptor evidence last show results.csv                          # its values and where each one is
+  paperscriptor evidence last runs wandb/ history.csv --preview         # W&B runs: what would be imported
   paperscriptor evidence last refresh rerun.csv --name results.csv      # new results: what they change in the paper
   paperscriptor evidence last apply r_1a2b3c4d5e --accept i1,i2         # write those replacements (undo RID: back)
   paperscriptor verify last                                             # check the paper's numbers against them
@@ -48,6 +49,7 @@ import time
 import json
 
 from . import config, evidence, ingest, latex, llm, net, pipeline, server, workspace
+from .evidence import experiments
 from .verification import refresh as vrefresh
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -440,6 +442,21 @@ def _dims(o: dict) -> str:
     return ", ".join(f"{k}={v}" for k, v in sorted(o["dims"].items()) if k != "metric")
 
 
+def _print_runs(runs: list, problems: list, notes: list) -> None:
+    used = [r for r in runs if r["imported"]]
+    print(f"Runs: {len(runs)} ({len(used)} imported)")
+    for r in runs:
+        bits = [r.get("model") or "", f"seed {r['seed']}" if r.get("seed") else "", r.get("state") or "",
+                f"commit {str(r['commit'])[:10]}" if r.get("commit") else "", r.get("hardware") or ""]
+        print(f"  {r['id']}  {r['name']}  " + "  ".join(b for b in bits if b) + ("" if r["imported"] else "  (left out)"))
+        for o in r.get("overrides") or []:
+            print(f"      override {o}")
+    for n in notes:
+        print(f"  note: {n}")
+    for p in problems:
+        print(f"  {'problem' if p.get('blocking') else 'check'}: {p['message']}")
+
+
 def _print_refresh(p: dict) -> None:
     if p["status"] == "unchanged":
         print(f"The new file gives the same results as {p['source']}. Nothing to refresh.")
@@ -559,18 +576,57 @@ def cmd_evidence(args):
                 if k != "unchanged":
                     for d in v:
                         print(f"    {d['key']}")
+    elif args.action == "runs":
+        if not rest:
+            raise CliError("Give the exported runs (files or run folders): paperscriptor evidence PROJECT runs "
+                           "wandb/ history.csv [--profile settings.json] [--preview]")
+        files = experiments.collect(rest)
+        profile = None
+        if args.profile:
+            with open(args.profile, encoding="utf-8") as f:
+                profile = json.load(f)
+        if args.preview:
+            out = experiments.preview(files, profile, tracker=args.tracker)
+            if not args.json:
+                _print_runs(out["runs"], out["problems"], out["notes"])
+                print("Settings" + (" (guessed: check them)" if profile is None else "") + ":")
+                print("  " + json.dumps(out["profile"]))
+                print(f"Metrics: {', '.join(out['metrics'])}")
+                print(f"{out['n_records']} value(s) would be kept. Nothing was saved.")
+        else:
+            name = args.name or f"{args.tracker}_runs.json"
+            out = experiments.import_runs(run, name, files, profile, tracker=args.tracker, origin="cli-runs",
+                                          confirm=profile is not None)
+            if not args.json:
+                ex = out["experiments"]
+                _print_runs(ex["runs"], ex["problems"], [])
+                print(f"{'Already kept' if out['reused'] else 'Kept'} {ex['n_records']} value(s) as {name}, snapshot "
+                      f"{out['id']}. The original files are kept with it.")
+                if profile is None:
+                    print("  The settings were guessed. Check them with --preview, then import with --profile FILE.")
     elif args.action == "refresh":
         if not rest:
             raise CliError("Name the new results file: paperscriptor evidence PROJECT refresh rerun.csv "
                            "[--name results.csv]")
-        with open(rest[0], "rb") as f:
-            data = f.read()
-        mapping = None
-        if args.mapping:
-            with open(args.mapping, encoding="utf-8") as f:
-                mapping = json.load(f)
-        out = vrefresh._public(vrefresh.stage(run, args.name or os.path.basename(rest[0]), data, mapping,
-                                              origin="cli-file"))
+        name = args.name or os.path.basename(rest[0])
+        doc = None
+        if evidence.has_store(run):
+            try:
+                doc = experiments.source_document(evidence.open_store(run), name)
+            except evidence.EvidenceError:
+                doc = None
+        if doc is not None:   # new exports of experiment runs, read with the source's own settings
+            data, mapping, _ = experiments.refresh_data(evidence.open_store(run), name, experiments.collect(rest))
+            origin = "cli-runs"
+        else:
+            with open(rest[0], "rb") as f:
+                data = f.read()
+            mapping = None
+            if args.mapping:
+                with open(args.mapping, encoding="utf-8") as f:
+                    mapping = json.load(f)
+            origin = "cli-file"
+        out = vrefresh._public(vrefresh.stage(run, name, data, mapping, origin=origin))
         if not args.json:
             _print_refresh(out)
     elif args.action in ("apply", "cancel", "undo"):
@@ -732,19 +788,25 @@ def build_parser() -> argparse.ArgumentParser:
 
     ev = sub.add_parser("evidence", help="keep results files (CSV, TSV, JSON) as evidence and look at their values",
                         description="Actions: list (default); preview FILE; import FILE; show [SOURCE]; "
-                                    "diff OLD NEW (snapshot ids); rebuild; refresh FILE (new results for a file "
+                                    "diff OLD NEW (snapshot ids); rebuild; runs PATH... (experiment runs exported "
+                                    "from W&B: run folders, history tables, the API's runs export); refresh FILE "
+                                    "(new results for a file "
                                     "already kept: lists what they change in the paper, changes nothing); apply RID "
                                     "(compile a copy with the replacements, then write them and use the new results, "
                                     "as one version); cancel RID; "
                                     "undo RID (text and results back together)")
     ev.add_argument("project")
-    ev.add_argument("action", nargs="?", choices=["list", "preview", "import", "show", "diff", "rebuild", "refresh",
-                                                  "apply", "cancel", "undo"])
+    ev.add_argument("action", nargs="?", choices=["list", "preview", "import", "runs", "show", "diff", "rebuild",
+                                                  "refresh", "apply", "cancel", "undo"])
     ev.add_argument("args", nargs="*")
     ev.add_argument("--mapping", metavar="FILE", help="column mapping JSON (see tests/fixtures/evidence_demo/mapping.json)")
     ev.add_argument("--confirm", action="store_true", help="mark the mapping as checked by you")
     ev.add_argument("--name", help="import or refresh the file as this source, e.g. new results for results.csv")
     ev.add_argument("--accept", metavar="IDS", help="apply: only these replacements, e.g. i1,i3 (default: all)")
+    ev.add_argument("--profile", metavar="FILE", help="runs: import settings JSON (model, dataset, seed, checkpoints, "
+                                                     "overrides); without it they are guessed")
+    ev.add_argument("--preview", action="store_true", help="runs: show what would be imported, save nothing")
+    ev.add_argument("--tracker", default="wandb", choices=["wandb"], help="runs: where the exports come from")
     ev.add_argument("--allow-errors", action="store_true",
                     help="apply: write the replacements even if the new text adds LaTeX errors (checked by "
                          "compiling a copy first)")

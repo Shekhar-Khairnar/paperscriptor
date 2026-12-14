@@ -1,0 +1,1 @@
+{"_step": 200, "_runtime": 812.5, "_timestamp": 1764590400.1, "val/f1": 0.853, "test/f1": 0.826, "train/loss": 0.22, "_wandb": {"runtime": 812}}

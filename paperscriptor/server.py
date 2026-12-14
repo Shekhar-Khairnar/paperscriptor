@@ -22,6 +22,7 @@ from . import config, ingest, latex, llm, net, pipeline, voice, workspace
 from .config import DEFAULT_SEARCH, DEFAULT_WRITER, TEMPLATE_LABELS
 from . import evidence
 from .evidence import capture
+from .evidence import experiments
 from .verification import jobs as vjobs
 from .verification import refresh as vrefresh
 from .verification import report as vreport
@@ -915,6 +916,54 @@ def evidence_decision(pid: str, body: DecisionBody):
                                               body.reason.strip()[:1000])
     new = vreport.verify_project(run)
     return {"decision": d, "claim": vreport.find_claim(new, body.claim_id)}
+
+
+# ----- experiment runs (W&B exports) -----
+async def _run_files(files: list[UploadFile], paths: list[str]) -> list:
+    """Uploaded files with their paths inside the chosen folder (sent apart: browsers send only the base name)."""
+    out = []
+    for i, f in enumerate(files):
+        rel = paths[i] if i < len(paths) and paths[i] else (f.filename or f"file{i}")
+        out.append((rel.replace("\\", "/"), await f.read()))
+    return out
+
+
+def _ev_profile(text: str):
+    if not (text or "").strip():
+        return None
+    try:
+        return json.loads(text)
+    except ValueError:
+        raise HTTPException(400, "The import settings aren't valid JSON.")
+
+
+@app.post("/api/projects/{pid}/evidence/runs/preview")
+async def evidence_runs_preview(pid: str, files: list[UploadFile] = File(...), paths: list[str] = Form([]),
+                                profile: str = Form(""), tracker: str = Form("wandb")):
+    """What importing these exported runs would give (runs, settings, checks, first values); saves nothing."""
+    _run(pid)
+    return _ev(experiments.preview, await _run_files(files, paths), _ev_profile(profile), tracker)
+
+
+@app.post("/api/projects/{pid}/evidence/runs/import")
+async def evidence_runs_import(pid: str, files: list[UploadFile] = File(...), paths: list[str] = Form([]),
+                               profile: str = Form(""), name: str = Form(""), tracker: str = Form("wandb")):
+    """Import exported runs as one results source (default name <tracker>_runs.json)."""
+    p = _ev_profile(profile)
+    return _ev(experiments.import_runs, _run(pid), name.strip() or f"{tracker}_runs.json",
+               await _run_files(files, paths), p, tracker, origin="web", confirm=p is not None)
+
+
+@app.post("/api/projects/{pid}/evidence/runs/refresh")
+async def evidence_runs_refresh(pid: str, source: str = Form(...), files: list[UploadFile] = File(...),
+                                paths: list[str] = Form([])):
+    """New exports for a source made from runs: read with its own settings and staged like any refresh."""
+    run = _run(pid)
+    if not evidence.has_store(run):
+        raise HTTPException(404, "This project has no results yet.")
+    data, mapping, _ = _ev(experiments.refresh_data, evidence.open_store(run), source,
+                           await _run_files(files, paths))
+    return vrefresh._public(_rf(vrefresh.stage, run, source, data, mapping, origin="web-runs"))
 
 
 # ----- results refresh: a rerun's file replaces a source after the author reviewed what it changes in the paper -----

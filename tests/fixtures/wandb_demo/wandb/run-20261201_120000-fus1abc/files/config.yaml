@@ -1,0 +1,19 @@
+_wandb:
+  value:
+    cli_version: 0.18.7
+    python_version: 3.11.9
+dataset:
+  desc: null
+  value: toy
+model:
+  desc: null
+  value: fusion
+seed:
+  desc: null
+  value: 1
+lr:
+  desc: null
+  value: 0.001
+epochs:
+  desc: null
+  value: 2

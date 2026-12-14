@@ -70,6 +70,7 @@ _COST_BEFORE = re.compile(r"\b(?:costs?|costing|gains?|gaining|loses?|losing|add
                           r"(?:about|approximately|roughly|nearly)?\s*\$?\s*$", re.I)
 _PARAM_BEFORE = re.compile(r"\\(?:sigma|alpha|beta|lambda|gamma|tau|epsilon|varepsilon|eta|mu|theta|delta)\s*=\s*"
                            r"\$?\s*$|\b(?:k|T|lr)\s*=\s*\$?\s*$")
+_NAMED_BY_BEFORE = re.compile(r"\b(?:seed|fold|run|split|epoch|step|checkpoint)s?\s*(?:=|:|#|no\.?)?\s*\$?\s*$", re.I)
 _UNIT_AFTER = re.compile(r"\s*(?:\\,|~|\\ )?\s*(?:ms|s|sec|seconds?|minutes?|min|h|hours?|days?|GB|MB|KB|TB|GiB|MiB|"
                          r"GHz|MHz|M|B|K|k|params?|parameters|tokens?|px|pixels?|W|kWh|FLOPs?)\b")
 _UNIT_METRICS = {"latency", "latency_ms", "throughput", "loss", "perplexity", "ppl"}
@@ -126,6 +127,10 @@ class Evidence:
         for d, values in self.dims.items():
             pats = []
             for v in sorted(values, key=len, reverse=True):
+                if d in ("seed", "fold", "run") and re.fullmatch(r"\d+", v):
+                    # a bare number names a seed or fold only after its word ("seed 1"), never "Table 1"
+                    pats.append((re.compile(rf"(?<![\w-]){d}s?\s*(?:=|:|#|no\.?)?\s*{v}(?![\w.-])", re.I), v))
+                    continue
                 words = SPLIT_ALIASES.get(v.lower(), (v,)) if d == "split" else (v,)
                 for w in words:
                     pats.append((re.compile(r"(?<![\w-])" + re.escape(norm(w)).replace(r"\ ", r"[\s_\-]+") +
@@ -345,6 +350,8 @@ def check_scan(scan, ev: Evidence) -> list:
                 continue  # "0.931 $\\pm$ 0.004": the spread, not a result
             if re.search(r"[A-Za-z][-‐]$", before) or _PARAM_BEFORE.search(before):
                 continue  # part of a name ("Blur-3", "CIFAR-10") or a setting ("$\\sigma=2.0$")
+            if n.decimals == 0 and not n.percent and _NAMED_BY_BEFORE.search(before):
+                continue  # "with seed 1", "fold 3": names a run, not a result
             if _POINTS_DELTA.match(after) or re.match(r"\s*\$?\s*[\w\\{}-]{1,15}\$?\s+points?\b", after) or \
                     re.search(r"\+\s*\$?\s*$", before):
                 continue  # "2.4 points higher than": a difference, not a value

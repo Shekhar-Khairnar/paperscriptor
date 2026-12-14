@@ -1,0 +1,9 @@
+{
+ "os": "Linux-6.8.0-x86_64",
+ "python": "3.11.9",
+ "startedAt": "2026-12-01T14:00:00.000000",
+ "program": "train.py",
+ "host": "node01",
+ "gpu": "NVIDIA A100-SXM4-40GB",
+ "gpu_count": 1
+}

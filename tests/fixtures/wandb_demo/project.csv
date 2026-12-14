@@ -1,0 +1,5 @@
+name,state,config,summary
+fus1abc,finished,"{'dataset': 'toy', 'model': 'fusion', 'seed': 1, 'lr': 0.001}","{'_step': 200, '_runtime': 812.5, 'val/f1': 0.853, 'test/f1': 0.826, 'train/loss': 0.22, 'grad_norm': nan}"
+fus2def,finished,"{'dataset': 'toy', 'model': 'fusion', 'seed': 2, 'lr': 0.001}","{'_step': 200, '_runtime': 790.0, 'val/f1': 0.857, 'test/f1': 0.801, 'train/loss': 0.25, 'grad_norm': nan}"
+bas1ghi,finished,"{'dataset': 'toy', 'model': 'baseline', 'seed': 1, 'lr': 0.001}","{'_step': 200, '_runtime': 640.25, 'val/f1': 0.801, 'test/f1': 0.776, 'train/loss': 0.39, 'grad_norm': nan}"
+fus3jkl,crashed,"{'dataset': 'toy', 'model': 'fusion', 'seed': 3, 'lr': 0.001}","{'_step': 100, '_runtime': 301.0, 'val/f1': 0.85, 'test/f1': 0.805, 'train/loss': 0.44, 'grad_norm': nan}"
