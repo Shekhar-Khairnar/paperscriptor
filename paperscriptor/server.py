@@ -941,6 +941,20 @@ def _ev_profile(text: str):
         raise HTTPException(400, "The import settings aren't valid JSON.")
 
 
+class RunsFetchBody(BaseModel):
+    project: str
+    runs: list[str] = []
+
+
+@app.post("/api/projects/{pid}/evidence/runs/fetch")
+def evidence_runs_fetch(pid: str, body: RunsFetchBody):
+    """Runs read from W&B with its client (blocked unless the network mode allows 'trackers'), returned as the
+    export files the browser then previews and imports like files it chose itself."""
+    _run(pid)
+    files = _ev(experiments.fetch_wandb, body.project, body.runs)
+    return {"files": [{"path": p, "text": data.decode("utf-8")} for p, data in files]}
+
+
 @app.post("/api/projects/{pid}/evidence/runs/preview")
 async def evidence_runs_preview(pid: str, files: list[UploadFile] = File(...), paths: list[str] = Form([]),
                                 profile: str = Form(""), tracker: str = Form("wandb")):

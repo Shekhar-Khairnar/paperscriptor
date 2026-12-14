@@ -634,6 +634,8 @@ a.btn-sm { display: inline-flex; align-items: center; text-decoration: none; col
 .ev-runs .ev-map-row input[type=number] { min-height: 32px; padding: 4px 10px; font-size: .76rem; border-radius: 8px; width: 100%; }
 .ev-runs .ev-map-row input[type=text] { width: 100%; }
 #evRunsWhyNot { font-size: .74rem; }
+.ev-runs > .ev-map-err { font-size: .76rem; }
+#evRunsWbGo { justify-self: start; }
 .ev-rf-done .btn-sm { min-height: 30px; padding: 2px 12px; font-size: .78rem; }
 .ev-filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px; }
 .ev-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 2px 10px; border-radius: 999px;

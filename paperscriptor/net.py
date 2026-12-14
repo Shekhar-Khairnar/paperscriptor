@@ -29,6 +29,8 @@ SERVICES = {
                    "titles of the papers the model suggests (and your API keys for these services)"),
     "web_search": ("Web search for papers", "openrouter.ai (web search plugin)", "search queries about your topic"),
     "prices": ("Model price list", "openrouter.ai", "nothing about you or your paper (a public list)"),
+    "trackers": ("Experiment trackers", "api.wandb.ai (or the W&B server you are logged in to)",
+                 "your W&B login and the names of the project and runs to read"),
     "downloads": ("Downloads", "huggingface.co, ollama.com, github.com, pypi.org and the Tectonic package server",
                   "names of the models, tools and LaTeX packages to download"),
 }

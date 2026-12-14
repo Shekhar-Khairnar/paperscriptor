@@ -305,4 +305,113 @@ r = c.post(f"/api/projects/{pid}/evidence/runs/refresh", files=fl2, data={**data
 assert r.status_code == 404
 print("api ok")
 
+
+# ---------------------------------------------------------------- 9. reading runs from W&B with its client (mocked)
+class FakeSummary(dict):
+    @property
+    def _json_dict(self):
+        return dict(self)
+
+
+class FakeRun:
+    def __init__(self, rid, state, config, summary, meta, hist):
+        self.id, self.name, self.state, self.config = rid, rid, state, config
+        self.summary, self.metadata, self._hist = FakeSummary(summary), meta, hist
+
+    def scan_history(self, page_size=1000):
+        return iter(self._hist)
+
+
+class FakeApi:
+    def __init__(self, runs, fail=None):
+        self._runs, self.calls, self.fail = runs, [], fail
+
+    def runs(self, path):
+        self.calls.append(("runs", path))
+        if self.fail:
+            raise self.fail
+        return iter(self._runs)
+
+    def run(self, path):
+        self.calls.append(("run", path))
+        return next(r for r in self._runs if path.endswith("/" + r.id))
+
+
+def fake_runs():
+    meta = {"git": {"commit": "a1b2c3d1f", "remote": "https://example.org/lab/toy.git"}, "gpu": "NVIDIA A100",
+            "gpu_count": 1}
+    return [
+        FakeRun("fus1abc", "finished", {"model": "fusion", "dataset": "toy", "seed": 1, "lr": 0.001},
+                {"test/f1": 0.826, "_step": 200, "_wandb": {"runtime": 812}}, meta,
+                [{"_step": 100, "_runtime": 400.0, "val/f1": 0.861, "test/f1": 0.812, "img": {"_type": "image-file"}},
+                 {"_step": 200, "_runtime": 800.0, "val/f1": 0.853, "test/f1": 0.826, "grad": float("nan")}]),
+        FakeRun("fus2def", "finished", {"model": "fusion", "dataset": "toy", "seed": 2, "lr": 0.001},
+                {"test/f1": 0.801}, meta,
+                [{"_step": 100, "val/f1": 0.848, "test/f1": 0.809}, {"_step": 200, "val/f1": 0.857, "test/f1": 0.801}]),
+        FakeRun("fus3jkl", "crashed", {"model": "fusion", "dataset": "toy", "seed": 3}, {"test/f1": 0.79}, {},
+                [{"_step": 100, "val/f1": 0.85, "test/f1": 0.79}]),
+    ]
+
+
+from paperscriptor import net  # noqa: E402
+
+net.set_mode("cloud")
+api = FakeApi(fake_runs())
+got = ex.fetch_wandb("lab/toy", api=api)
+assert [p for p, _ in got] == ["wandb_api/runs.csv", "wandb_api/history.jsonl", "wandb_api/fus1abc/files/wandb-metadata.json",
+                               "wandb_api/fus2def/files/wandb-metadata.json"] and api.calls == [("runs", "lab/toy")]
+wr, probs = ex.read_wandb(got)
+wby = {r.id: r for r in wr}
+assert probs == [] and sorted(wby) == ["fus1abc", "fus2def", "fus3jkl"] and wby["fus3jkl"].state == "crashed"
+assert wby["fus1abc"].meta["commit"] == "a1b2c3d1f" and wby["fus1abc"].config["lr"] == "0.001"
+assert [h["values"] for h in wby["fus1abc"].history] == [{"val/f1": "0.861", "test/f1": "0.812"},
+                                                         {"val/f1": "0.853", "test/f1": "0.826"}]   # no media, no NaN
+wdoc = ex.build(wr, ex.Profile.from_json(BEST))
+assert value(wdoc, "fus1abc", "test/f1")["value"] == "0.812" and value(wdoc, "fus1abc", "test/f1")["step"] == 100
+assert "unfinished" in kinds(wdoc["problems"])                                 # the crashed run is left out
+one = FakeApi(fake_runs())
+assert len(ex.read_wandb(ex.fetch_wandb("lab/toy", ["fus2def"], api=one))[0]) == 1 and one.calls == [("run", "lab/toy/fus2def")]
+assert "entity/project" in fails(ex.fetch_wandb, "toy", api=FakeApi([]))
+assert "Run ids" in fails(ex.fetch_wandb, "lab/toy", ["../x"], api=FakeApi([]))
+assert "W&B didn't answer" in fails(ex.fetch_wandb, "lab/toy", api=FakeApi([], ValueError("Could not find project")))
+assert "has no runs" in fails(ex.fetch_wandb, "lab/toy", api=FakeApi([]))
+many = FakeApi([FakeRun(f"r{i}", "finished", {}, {}, {}, []) for i in range(ex.FETCH_MAX_RUNS + 1)])
+assert "Name the runs" in fails(ex.fetch_wandb, "lab/toy", api=many)
+# the network mode decides; a blocked read sends nothing and never falls back
+for mode, allow in (("offline", None), ("hybrid", ["literature"])):
+    net.set_mode(mode, allow)
+    blocked = FakeApi(fake_runs())
+    msg = fails(ex.fetch_wandb, "lab/toy", api=blocked)
+    assert "nothing was sent" in msg and "trackers" in msg and blocked.calls == [], msg
+net.set_mode("hybrid", ["trackers"])
+assert ex.fetch_wandb("lab/toy", api=FakeApi(fake_runs()))
+net.set_mode("cloud")
+saved = sys.modules.get("wandb")
+sys.modules["wandb"] = None                                                     # the optional client isn't installed
+assert "pip install wandb" in fails(ex.fetch_wandb, "lab/toy")
+if saved is None:
+    del sys.modules["wandb"]
+else:
+    sys.modules["wandb"] = saved
+# the CLI and the API, with the client mocked
+real_fetch = ex.fetch_wandb
+ex.fetch_wandb = lambda project, run_ids=None, api=None: real_fetch(project, run_ids, api=FakeApi(fake_runs()))
+pid, run = project()
+code, out = run_cli("evidence", pid, "runs", "--wandb", "lab/toy", "--preview")
+assert code == 0 and "Runs: 3 (2 imported)" in out and "Nothing was saved" in out, out
+code, out = run_cli("evidence", pid, "runs", "--wandb", "lab/toy", "--profile", prof)
+assert code == 0 and "Kept 4 value(s) as wandb_runs.json" in out, out
+code, out = run_cli("evidence", pid, "refresh", "--wandb", "lab/toy")
+assert "gives the same results" in out, out                       # fetched again, nothing changed
+code, out = run_cli("evidence", pid, "refresh", "--wandb", "lab/toy", "--name", "nope.json")
+assert code != 0
+r = c.post(f"/api/projects/{pid}/evidence/runs/fetch", json={"project": "lab/toy", "runs": []})
+assert r.status_code == 200 and r.json()["files"][0]["path"] == "wandb_api/runs.csv", r.text
+net.set_mode("offline")
+r = c.post(f"/api/projects/{pid}/evidence/runs/fetch", json={"project": "lab/toy"})
+assert r.status_code == 403 and "nothing was sent" in r.json()["detail"]
+net.set_mode("cloud")
+ex.fetch_wandb = real_fetch
+print("wandb client ok")
+
 print("ALL EXPERIMENT TESTS PASSED")

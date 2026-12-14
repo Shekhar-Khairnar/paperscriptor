@@ -1599,8 +1599,8 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   function evRunsAdd(list, fromFolder) {
     const r = ev.runs; if (!r) return;
     for (const f of list) {
-      const path = (fromFolder && f.webkitRelativePath) || f.name;
-      if (fromFolder && (!RUN_FILE.test(path) || RUN_SKIP.test(path))) { r.skipped++; continue; }
+      const path = f.runPath || (fromFolder && f.webkitRelativePath) || f.name;
+      if (fromFolder && !f.runPath && (!RUN_FILE.test(path) || RUN_SKIP.test(path))) { r.skipped++; continue; }
       r.files = r.files.filter(x => x.path !== path); r.files.push({ path, file: f });
     }
     r.error = "";
@@ -1673,6 +1673,22 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       pick.appendChild(c);
     }
     box.appendChild(pick);
+    // or read them from W&B on the server (its client and login; the network mode must allow it)
+    const wb = evEl("details", "ev-map-more"); wb.open = !!r.wbOpen;
+    wb.addEventListener("toggle", () => { r.wbOpen = wb.open; });
+    wb.appendChild(evEl("summary", "", "Read from W&B instead"));
+    const wbf = evEl("div", "ev-map-fields");
+    for (const [id, label, ph, val] of [["evRunsWbProject", "Project", "entity/project", r.wbProject || ""],
+                                         ["evRunsWbIds", "Run ids", "all runs, or ids with commas", r.wbIds || ""]]) {
+      const row = evEl("div", "ev-map-row"), inp = document.createElement("input"); inp.type = "text"; inp.id = id;
+      inp.placeholder = ph; inp.value = val; inp.autocomplete = "off"; inp.spellcheck = false;
+      const lab = evEl("label", "", label); lab.htmlFor = id; row.append(lab, inp); wbf.appendChild(row);
+    }
+    const wbGo = btn("Read runs", false, "evRunsWbGo"); wbGo.disabled = !!r.busy;
+    wbGo.addEventListener("click", evRunsFetch);
+    wbf.appendChild(wbGo);
+    wbf.appendChild(evEl("p", "ev-note", "Uses the W&B client and login on the computer running PaperScriptor (pip install wandb, then wandb login). The full history is read, not a sample."));
+    wb.appendChild(wbf); box.appendChild(wb);
     if (r.files.length) {
       const folders = new Set(r.files.map(x => (x.path.match(/(?:^|\/)(run-[^/]+)\//) || [])[1]).filter(Boolean));
       const loose = r.files.filter(x => !/(?:^|\/)run-[^/]+\//.test(x.path)).map(x => x.path);
@@ -1817,6 +1833,18 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     const why = evEl("p", "ev-map-warn", ""); why.id = "evRunsWhyNot"; box.appendChild(why);
     evRunsCanImport();
     if (focus) document.getElementById(focus)?.focus();
+  }
+  async function evRunsFetch() {
+    const r = ev.runs; if (!r) return;
+    r.wbProject = $("evRunsWbProject").value.trim(); r.wbIds = $("evRunsWbIds").value;
+    if (!r.wbProject) { r.error = "Give the W&B project as entity/project."; renderRuns(); $("evRunsWbProject").focus(); return; }
+    r.busy = "Reading the runs from W&B…"; r.error = ""; renderRuns();
+    let d;
+    try { d = await api("/evidence/runs/fetch", { project: r.wbProject, runs: r.wbIds.split(",").map(x => x.trim()).filter(Boolean) }); }
+    catch (err) { if (ev.runs === r) { r.busy = ""; r.error = err.message; renderRuns(); } return; }
+    if (ev.runs !== r) return;
+    r.busy = "";
+    evRunsAdd(d.files.map(f => Object.assign(new File([f.text], f.path.split("/").pop()), { runPath: f.path })), false);
   }
   async function evRunsImport() {
     const r = ev.runs; if (!r || evRunsBlocked() || !r.data) return;

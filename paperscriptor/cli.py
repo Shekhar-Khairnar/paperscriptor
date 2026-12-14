@@ -23,6 +23,7 @@ Examples
   paperscriptor evidence last import results.csv --mapping mapping.json  # keep a results file as evidence
   paperscriptor evidence last show results.csv                          # its values and where each one is
   paperscriptor evidence last runs wandb/ history.csv --preview         # W&B runs: what would be imported
+  paperscriptor evidence last runs --wandb lab/toy --preview           # the same, read from W&B (pip install wandb)
   paperscriptor evidence last refresh rerun.csv --name results.csv      # new results: what they change in the paper
   paperscriptor evidence last apply r_1a2b3c4d5e --accept i1,i2         # write those replacements (undo RID: back)
   paperscriptor verify last                                             # check the paper's numbers against them
@@ -33,9 +34,9 @@ The OpenRouter key comes from --api-key, the OPENROUTER_API_KEY environment vari
 You need it only for cloud models (OpenRouter). Local models (ollama/<model>) need no key.
 
 Network modes (--network, or PAPERSCRIPTOR_NETWORK in .env):
-  offline  only models on this computer; no reference check, web search, price list or downloads
+  offline  only models on this computer; no reference check, web search, price list, W&B or downloads
   hybrid   models on this computer, plus the services you name with --allow
-           (remote_models, literature, web_search, prices, downloads)
+           (remote_models, literature, web_search, prices, trackers, downloads)
   cloud    every service (the default, as in earlier versions)
 """
 
@@ -442,6 +443,12 @@ def _dims(o: dict) -> str:
     return ", ".join(f"{k}={v}" for k, v in sorted(o["dims"].items()) if k != "metric")
 
 
+def _wandb_files(args) -> list:
+    ids = [x for x in (args.run_ids or "").split(",") if x.strip()]
+    print(f"Reading {len(ids) or 'all'} run(s) of {args.wandb} from W&B…", file=sys.stderr)
+    return experiments.fetch_wandb(args.wandb, ids)
+
+
 def _print_runs(runs: list, problems: list, notes: list) -> None:
     used = [r for r in runs if r["imported"]]
     print(f"Runs: {len(runs)} ({len(used)} imported)")
@@ -577,10 +584,11 @@ def cmd_evidence(args):
                     for d in v:
                         print(f"    {d['key']}")
     elif args.action == "runs":
-        if not rest:
+        if not rest and not args.wandb:
             raise CliError("Give the exported runs (files or run folders): paperscriptor evidence PROJECT runs "
-                           "wandb/ history.csv [--profile settings.json] [--preview]")
-        files = experiments.collect(rest)
+                           "wandb/ history.csv [--profile settings.json] [--preview], or read them from W&B with "
+                           "--wandb entity/project")
+        files = _wandb_files(args) if args.wandb else experiments.collect(rest)
         profile = None
         if args.profile:
             with open(args.profile, encoding="utf-8") as f:
@@ -605,18 +613,21 @@ def cmd_evidence(args):
                 if profile is None:
                     print("  The settings were guessed. Check them with --preview, then import with --profile FILE.")
     elif args.action == "refresh":
-        if not rest:
+        if not rest and not args.wandb:
             raise CliError("Name the new results file: paperscriptor evidence PROJECT refresh rerun.csv "
                            "[--name results.csv]")
-        name = args.name or os.path.basename(rest[0])
+        name = args.name or ("wandb_runs.json" if args.wandb else os.path.basename(rest[0]))
         doc = None
         if evidence.has_store(run):
             try:
                 doc = experiments.source_document(evidence.open_store(run), name)
             except evidence.EvidenceError:
                 doc = None
+        if args.wandb and doc is None:
+            raise CliError(f"'{name}' wasn't imported from experiment runs. Name the runs source with --name.")
         if doc is not None:   # new exports of experiment runs, read with the source's own settings
-            data, mapping, _ = experiments.refresh_data(evidence.open_store(run), name, experiments.collect(rest))
+            data, mapping, _ = experiments.refresh_data(evidence.open_store(run), name,
+                                                        _wandb_files(args) if args.wandb else experiments.collect(rest))
             origin = "cli-runs"
         else:
             with open(rest[0], "rb") as f:
@@ -807,6 +818,9 @@ def build_parser() -> argparse.ArgumentParser:
                                                      "overrides); without it they are guessed")
     ev.add_argument("--preview", action="store_true", help="runs: show what would be imported, save nothing")
     ev.add_argument("--tracker", default="wandb", choices=["wandb"], help="runs: where the exports come from")
+    ev.add_argument("--wandb", metavar="ENTITY/PROJECT", help="runs, refresh: read the runs from W&B with its client "
+                    "(pip install wandb; uses your W&B login; needs the 'trackers' service or cloud mode)")
+    ev.add_argument("--run-ids", metavar="IDS", help="with --wandb: only these runs, comma-separated")
     ev.add_argument("--allow-errors", action="store_true",
                     help="apply: write the replacements even if the new text adds LaTeX errors (checked by "
                          "compiling a copy first)")

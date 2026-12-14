@@ -21,12 +21,15 @@ import ast
 import csv
 import hashlib
 import io
+import itertools
 import json
+import math
 import os
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal
 
+from .. import net
 from .ingestion import decode, parse_number
 from .mapping import UNKNOWN, Mapping
 from .store import EvidenceError, EvidenceStore
@@ -731,3 +734,79 @@ def collect(paths: list) -> list:
                 out.append((os.path.basename(p), f.read()))
     return out
 
+
+FETCH_MAX_RUNS = 200
+
+
+def _plain(v):
+    """A JSON-safe copy of what the W&B client returns: numbers, text, lists and dictionaries; NaN, infinity and
+    objects (media, tables) left out."""
+    if isinstance(v, bool) or v is None or isinstance(v, str):
+        return v
+    if isinstance(v, (int, float)):
+        return v if math.isfinite(v) else None
+    if isinstance(v, dict):
+        out = {str(k): _plain(x) for k, x in v.items()}
+        return {k: x for k, x in out.items() if x is not None}
+    if isinstance(v, (list, tuple)):
+        return [x for x in (_plain(x) for x in v) if x is not None]
+    return None
+
+
+def fetch_wandb(project: str, run_ids=None, api=None) -> list:
+    """Runs read from W&B with its client (an optional extra, using the login already on this computer), written as
+    the files read_wandb reads: a runs table (id, name, state, config, summary), the full history (scan_history,
+    never the sampled history()) and each run's metadata. Returns [(relative path, bytes)]. project:
+    "entity/project". Blocked unless the network mode allows "trackers"; nothing falls back."""
+    project = (project or "").strip().strip("/")
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", project):
+        raise EvidenceError("Give the W&B project as entity/project.")
+    ids = [str(i).strip() for i in (run_ids or []) if str(i).strip()]
+    if any(not re.fullmatch(r"[\w-]+", i) for i in ids):
+        raise EvidenceError("Run ids are letters, digits, '-' and '_' (the last part of a run's W&B address).")
+    try:
+        net.check("trackers", what="Reading runs from W&B")
+    except net.NetworkBlocked as e:
+        raise EvidenceError(str(e), 403)
+    if api is None:
+        try:
+            import wandb  # optional: pip install wandb
+        except ImportError:
+            raise EvidenceError("Reading runs from W&B needs its client (pip install wandb), logged in with "
+                                "'wandb login'. Or export the runs and add the files.")
+        api = wandb.Api(timeout=30)
+    try:
+        if ids:
+            runs = [api.run(f"{project}/{i}") for i in ids]
+        else:
+            runs = list(itertools.islice(api.runs(project), FETCH_MAX_RUNS + 1))
+            if len(runs) > FETCH_MAX_RUNS:
+                raise EvidenceError(f"{project} has more than {FETCH_MAX_RUNS} runs. Name the runs to read.")
+        table, history, files = [], [], []
+        for r in runs:
+            rid = str(r.id)
+            summary = getattr(r.summary, "_json_dict", None)
+            table.append({"id": rid, "name": str(r.name or rid), "state": str(r.state or ""),
+                          "config": json.dumps(_plain(dict(r.config)) or {}),
+                          "summary": json.dumps(_plain(dict(summary if isinstance(summary, dict) else r.summary)) or {})})
+            meta = _plain(getattr(r, "metadata", None) or {})
+            if meta:
+                files.append((f"wandb_api/{rid}/files/wandb-metadata.json", json.dumps(meta, indent=1).encode()))
+            for row in r.scan_history(page_size=1000):
+                rec = {k: v for k, v in (_plain(dict(row)) or {}).items() if not isinstance(v, (dict, list))}
+                if "_step" in rec:
+                    history.append({"run_id": rid, **rec})
+    except EvidenceError:
+        raise
+    except Exception as e:   # the client's own errors: no login, no such project or run, no connection
+        raise EvidenceError(f"W&B didn't answer for {project}: {type(e).__name__}: {str(e)[:200]}", 502)
+    if not table:
+        raise EvidenceError(f"{project} has no runs.")
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, ["id", "name", "state", "config", "summary"], lineterminator="\n")
+    w.writeheader()
+    w.writerows(table)
+    files.insert(0, ("wandb_api/runs.csv", buf.getvalue().encode("utf-8")))
+    if history:
+        files.insert(1, ("wandb_api/history.jsonl", "".join(json.dumps(h) + "\n" for h in history).encode("utf-8")))
+    return files
