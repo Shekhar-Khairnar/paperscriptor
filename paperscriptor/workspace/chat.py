@@ -388,6 +388,7 @@ def _same_title(asked: str, found: str) -> bool:
 def _find_papers(run: str, state: dict, files: dict, wanted: list, job) -> dict:
     """Verify suggested titles on Semantic Scholar / OpenAlex and build BibTeX for the real ones."""
     if not net.allows("literature"):  # nothing is looked up, so nothing can be cited
+        references.save_library(run, [], [{"title": t, "year": y, "why": "blocked", "where": "chat"} for t, y in wanted])
         return {"bib": _target_bib(state, files), "bib_text": None, "added": [], "already": [],
                 "missing": [t for t, _ in wanted], "blocked": net.blocked_message("literature", "Looking up papers")}
     cfg = {"cutoff": pipeline.default_cutoff(),
@@ -397,16 +398,18 @@ def _find_papers(run: str, state: dict, files: dict, wanted: list, job) -> dict:
     existing = _bib_entries(files)
     keys = {k for k, _ in existing}
     known = {references._norm(t): k for k, t in existing if t}
-    added, already, missing = [], [], []
+    added, already, missing, records, unresolved = [], [], [], [], []
     for i, (title, year) in enumerate(wanted, 1):
         job.check()
         job.stage = f"Checking papers on Semantic Scholar and OpenAlex… {i}/{len(wanted)}"
         if vstate["s2_down"] and vstate["oa_down"]:
             missing.append(title)
             continue
-        paper, _source = references.verify_paper(title, year, cfg, vstate, job)
+        paper, source = references.verify_paper(title, year, cfg, vstate, job)
         if not paper or not _same_title(title, paper["title"]):
             missing.append(title)
+            unresolved.append({"title": title, "year": year, "where": "chat",
+                               "why": (vstate.get("last") or "not_found") if not paper else "title_mismatch"})
             continue
         norm = references._norm(paper["title"])
         if norm in known:
@@ -419,13 +422,17 @@ def _find_papers(run: str, state: dict, files: dict, wanted: list, job) -> dict:
         keys.add(key)
         known[norm] = key
         journal = paper.get("journal") or {}
+        full = references.record(paper, source, key, title, year)
+        records.append(full)
         added.append({
             "citation_key": key, "title": paper["title"],
             "authors": [a["name"] for a in paper.get("authors") or [] if a.get("name")],
-            "venue": paper.get("venue") or "arXiv", "year": paper.get("year") or year,
+            "venue": paper.get("venue") or None, "year": paper.get("year") or year,
             "abstract": (paper.get("abstract") or "")[:600],
             "journal": journal.get("name"), "volume": journal.get("volume"), "pages": journal.get("pages"),
+            "doi": full["doi"],
         })
+    references.save_library(run, records, unresolved)
     bib = _target_bib(state, files)
     text = None
     if added:

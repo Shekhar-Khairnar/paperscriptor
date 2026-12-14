@@ -1,6 +1,10 @@
-"""Checking that papers exist (Semantic Scholar, then OpenAlex) and turning them into BibTeX."""
+"""Checking that papers exist (Semantic Scholar, then OpenAlex), keeping what was found about each one (the
+project's reference library, references.json) and turning them into BibTeX."""
 
+import datetime
 import difflib
+import json
+import os
 import re
 import time
 
@@ -58,7 +62,7 @@ def _best_match(title, year_hint, cutoff, papers):
         # Publishers sometimes withhold abstracts; borrow one from a same-titled copy (e.g. the arXiv preprint)
         for p in papers:
             if p is not best and p.get("abstract") and _norm(p.get("title")) == _norm(best["title"]):
-                best = {**best, "abstract": p["abstract"]}
+                best = {**best, "abstract": p["abstract"], "abstract_from": "a same-titled copy"}
                 break
     return best
 
@@ -69,7 +73,7 @@ def s2_lookup(title, year_hint, cutoff, s2_key, job):
     params = {
         "query": title,
         "limit": 3,
-        "fields": "title,authors,venue,year,abstract,tldr,citationCount,journal,publicationDate",
+        "fields": "title,authors,venue,year,abstract,tldr,citationCount,journal,publicationDate,externalIds,url",
     }
     net.check("literature")
     for attempt in range(3):
@@ -86,7 +90,8 @@ def s2_lookup(title, year_hint, cutoff, s2_key, job):
             return None, "error"
         best = _best_match(title, year_hint, cutoff, r.json().get("data") or [])
         if best and not best.get("abstract") and (best.get("tldr") or {}).get("text"):
-            best = {**best, "abstract": best["tldr"]["text"]}  # many journals withhold abstracts; S2's TLDR helps
+            # many journals withhold abstracts; S2's TLDR (a generated one-sentence summary) helps
+            best = {**best, "abstract": best["tldr"]["text"], "abstract_from": "Semantic Scholar TLDR"}
         return best, ("ok" if best else "nomatch")
     return None, "ratelimited"
 
@@ -104,6 +109,7 @@ def _openalex_to_paper(w: dict) -> dict:
     venue = (src.get("display_name") or "").split("/")[0].strip()
     if "arxiv" in venue.lower():
         venue = "arXiv"
+    ids = {k: str(v) for k, v in (w.get("ids") or {}).items() if v}
     bib = w.get("biblio") or {}
     first, last = bib.get("first_page"), bib.get("last_page")
     pages = f"{first}--{last}" if first and last and first != last else first
@@ -112,8 +118,12 @@ def _openalex_to_paper(w: dict) -> dict:
         "title": w.get("display_name") or "",
         "authors": [{"name": a["author"]["display_name"]} for a in w.get("authorships") or []
                     if (a.get("author") or {}).get("display_name")],
-        "venue": venue or "arXiv",
+        "venue": venue,               # "" when OpenAlex has no venue: unknown, never guessed
         "year": w.get("publication_year"),
+        "externalIds": {**({"DOI": _doi(w.get("doi") or ids.get("doi"))} if (w.get("doi") or ids.get("doi")) else {}),
+                        **({"OpenAlex": ids["openalex"].rsplit("/", 1)[-1]} if ids.get("openalex") else {}),
+                        **({"PubMed": ids["pmid"].rsplit("/", 1)[-1]} if ids.get("pmid") else {})},
+        "url": w.get("id") or "",
         "publicationDate": w.get("publication_date"),
         "abstract": _openalex_abstract(w.get("abstract_inverted_index")),
         "citationCount": w.get("cited_by_count") or 0,
@@ -127,7 +137,7 @@ def openalex_lookup(title, year_hint, cutoff, oa_key, job):
     params = {
         "filter": f"title.search:{clean}",
         "per-page": 5,
-        "select": "display_name,publication_year,publication_date,authorships,primary_location,"
+        "select": "id,doi,ids,display_name,publication_year,publication_date,authorships,primary_location,"
                   "cited_by_count,biblio,abstract_inverted_index",
     }
     if oa_key:
@@ -168,8 +178,11 @@ def verify_paper(title, year_hint, cfg, state, job):
     """Semantic Scholar first; OpenAlex when S2 finds nothing, lacks an abstract, or is rate-limiting.
     A paper found without any abstract is still kept when its title matches almost exactly (it exists;
     the writer just gets less context). Returns (paper, source_name) or (None, None).
-    When the network policy blocks the reference check, nothing is looked up and (None, None) is returned."""
+    When the network policy blocks the reference check, nothing is looked up and (None, None) is returned.
+    state["last"] says why the last title was not verified: blocked, not_found, unavailable or weak_title."""
+    state["last"] = ""
     if not net.allows("literature"):
+        state["last"] = "blocked"
         if not state.get("told_blocked"):
             state["told_blocked"] = True
             job.log("  " + net.blocked_message("literature"))
@@ -203,7 +216,82 @@ def verify_paper(title, year_hint, cfg, state, job):
             no_abstract = (paper, "OpenAlex")
     if no_abstract and _strong_title(title, no_abstract[0].get("title") or ""):
         return {**no_abstract[0], "abstract": no_abstract[0].get("abstract") or ""}, no_abstract[1]
+    state["last"] = "weak_title" if no_abstract else (
+        "unavailable" if state["s2_down"] and state["oa_down"] else "not_found")
     return None, None
+
+
+# --------------------------------------------------------------------------- #
+# The project's reference library: everything found about each cited paper, kept before any prompt shortens it
+# --------------------------------------------------------------------------- #
+LIBRARY_FILE = "references.json"
+WHY_UNRESOLVED = {
+    "blocked": "the reference check is off in this network mode",
+    "not_found": "no paper with this title in Semantic Scholar or OpenAlex",
+    "unavailable": "Semantic Scholar and OpenAlex were unavailable",
+    "weak_title": "only a paper with a different title and no abstract was found",
+    "title_mismatch": "the paper found has a different title",
+}
+
+
+def _doi(value) -> str:
+    """A DOI without its resolver prefix ("https://doi.org/10.1/x" -> "10.1/x"); "" when there is none."""
+    v = str(value or "").strip()
+    return re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:)", "", v, flags=re.I)
+
+
+def record(paper: dict, source: str, key: str, asked: str = "", year_hint=None) -> dict:
+    """The library entry of a verified paper: its identity, provenance and full abstract. Unknown stays unknown:
+    no venue is invented, and the abstract's origin is named (the database, its TLDR, or a same-titled copy)."""
+    ext = {k: str(v) for k, v in (paper.get("externalIds") or {}).items() if v not in (None, "")}
+    if ext.get("DOI"):
+        ext["DOI"] = _doi(ext["DOI"])
+    journal = paper.get("journal") or {}
+    abstract = paper.get("abstract") or ""
+    return {
+        "citation_key": key, "title": paper.get("title") or "", "asked_title": asked or paper.get("title") or "",
+        "authors": [a["name"] for a in paper.get("authors") or [] if a.get("name")],
+        "year": paper.get("year") or year_hint, "publication_date": paper.get("publicationDate") or None,
+        "venue": paper.get("venue") or None, "journal": journal.get("name") or None,
+        "volume": journal.get("volume") or None, "pages": journal.get("pages") or None,
+        "doi": ext.get("DOI") or None, "external_ids": ext, "url": paper.get("url") or None,
+        "abstract": abstract,
+        "abstract_from": (paper.get("abstract_from") or source) if abstract else None,
+        "citation_count": paper.get("citationCount") or 0,
+        "source": source, "retrieved": datetime.date.today().isoformat(),
+    }
+
+
+def load_library(run: str) -> dict:
+    try:
+        with open(os.path.join(run, LIBRARY_FILE), encoding="utf-8") as f:
+            lib = json.load(f)
+    except (OSError, ValueError):
+        lib = {}
+    return {"version": 1, "papers": dict(lib.get("papers") or {}), "unresolved": list(lib.get("unresolved") or [])}
+
+
+def save_library(run: str, papers=(), unresolved=()) -> dict:
+    """Add verified papers (records) and titles that couldn't be verified to the project's library. A title that is
+    verified later leaves the unresolved list."""
+    lib = load_library(run)
+    for p in papers:
+        lib["papers"][p["citation_key"]] = p
+    found = {_norm(p.get("asked_title") or "") for p in lib["papers"].values()} | \
+        {_norm(p.get("title") or "") for p in lib["papers"].values()}
+    old = [u for u in lib["unresolved"] if _norm(u["title"]) not in found]
+    for u in unresolved:
+        if _norm(u["title"]) in found:
+            continue
+        old = [x for x in old if _norm(x["title"]) != _norm(u["title"])]
+        old.append({"title": u["title"], "year": u.get("year"), "why": u.get("why") or "not_found",
+                    "where": u.get("where") or "", "time": u.get("time") or datetime.date.today().isoformat()})
+    lib["unresolved"] = old
+    tmp = os.path.join(run, LIBRARY_FILE + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(lib, f, indent=1, ensure_ascii=False)
+    os.replace(tmp, os.path.join(run, LIBRARY_FILE))
+    return lib
 
 
 def _norm(title: str) -> str:
@@ -231,9 +319,11 @@ def make_bibtex(papers: list) -> str:
         if p.get("journal"):
             venue_line = f"  journal={{{_bib_escape(p['journal'])}}},\n"
             kind = "article"
-        else:
-            venue_line = f"  booktitle={{{_bib_escape(p['venue'] or 'arXiv')}}},\n"
+        elif p.get("venue"):
+            venue_line = f"  booktitle={{{_bib_escape(p['venue'])}}},\n"
             kind = "inproceedings"
+        else:                       # venue unknown: no venue is invented
+            venue_line, kind = "", "misc"
         entry = (
             f"@{kind}{{{p['citation_key']},\n"
             f"  title={{{{{_bib_escape(p['title'])}}}}},\n"
@@ -244,5 +334,7 @@ def make_bibtex(papers: list) -> str:
             entry += f",\n  volume={{{_bib_escape(p['volume'])}}}"
         if p.get("pages"):
             entry += f",\n  pages={{{_bib_escape(p['pages'])}}}"
+        if p.get("doi"):
+            entry += f",\n  doi={{{_bib_escape(p['doi'])}}}"
         entries.append(entry + "\n}")
     return "\n\n".join(entries) + "\n"

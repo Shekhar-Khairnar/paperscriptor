@@ -117,6 +117,11 @@ assert calls.get("check") == 1 and calls.get("editor") == 1, calls
 assert r"Checked~\cite{He2016DeepResidual}" in main, main                # fix applied, citation kept
 assert "Vaswani2017AttentionAll" not in bib and bib.count("@") == 1, bib  # uncited paper trimmed
 assert "TODO.md" in names
+lib = json.load(open(os.path.join(s["run_dir"], "references.json"), encoding="utf-8"))   # M6: the reference library
+he = lib["papers"]["He2016DeepResidual"]
+assert he["abstract"] == "Residual nets & stuff_50%." and he["venue"] == "CVPR" and he["source"] == "Semantic Scholar"
+assert [(u["title"], u["why"]) for u in lib["unresolved"]] == [("A Totally Made Up Paper", "not_found")], lib["unresolved"]
+assert "references.json" not in names                                     # kept with the project, not exported
 auto = json.load(open(os.path.join(s["run_dir"], "auto_edits.json")))     # the editor lists these for review
 assert "Checked~\\cite" not in auto["before"] and any(i.get("applied") for i in auto["issues"]), auto["issues"]
 todo = z.read("TODO.md").decode()

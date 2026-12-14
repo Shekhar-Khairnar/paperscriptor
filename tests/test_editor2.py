@@ -87,6 +87,10 @@ assert "\\cite{Beltagy2020LongformerLongdocument,Kitaev2020ReformerEfficient,vas
 follow = calls[-1]["user"]
 assert "Beltagy2020LongformerLongdocument: Longformer" in follow and "vaswani2017: Attention Is All You Need (already" in follow
 assert "Not found, do not cite: A Totally Made Up Paper" in follow
+lib = references.load_library(run)                                  # M6: what was found is kept with the project
+assert sorted(lib["papers"]) == ["Beltagy2020LongformerLongdocument", "Kitaev2020ReformerEfficient"], lib["papers"]
+assert lib["papers"]["Kitaev2020ReformerEfficient"]["venue"] == "ICLR"
+assert [(u["title"], u["where"]) for u in lib["unresolved"]] == [("A Totally Made Up Paper About Sparse Things", "chat")]
 assert calls[-1]["history"][-1]["role"] == "assistant" and "FIND PAPERS" in calls[-1]["history"][-1]["content"]
 last = d["messages"][-1]
 assert sorted(last["diff"]["files"]) == ["refs.bib", "sections/intro.tex"], last["diff"]["files"]

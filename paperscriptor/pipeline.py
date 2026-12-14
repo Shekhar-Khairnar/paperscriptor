@@ -938,7 +938,7 @@ def _run(job: Job, cfg: dict):
         job.log(f"  Verifying {len(unique)} unique candidates on Semantic Scholar, with OpenAlex as backup "
                 "(about 1 per second)...")
 
-        registry, keys = {}, set()
+        registry, keys, full, unresolved = {}, set(), {}, []
         state = {"s2_down": False, "s2_streak": 0, "oa_down": False}
         by_source = {"Semantic Scholar": 0, "OpenAlex": 0}
         for i, (c, t) in enumerate(unique, 1):
@@ -948,6 +948,9 @@ def _run(job: Job, cfg: dict):
                 break
             year = c.get("year") if isinstance(c.get("year"), int) else None
             s2, source = references.verify_paper(c["title"], year, cfg, state, job)
+            if not s2:
+                unresolved.append({"title": c["title"], "year": year, "why": state.get("last") or "not_found",
+                                   "where": t.get("section") or ""})
             if s2 and _norm(s2["title"]) not in registry:
                 by_source[source] += 1
                 key = base = _make_key(s2.get("authors") or [], s2.get("year"), s2["title"])
@@ -958,11 +961,12 @@ def _run(job: Job, cfg: dict):
                 keys.add(key)
                 journal = s2.get("journal") or {}
                 abstract = s2["abstract"]
+                full[key] = references.record(s2, source, key, c["title"], year)  # kept whole, before the prompt cut
                 registry[_norm(s2["title"])] = {
                     "citation_key": key,
                     "title": s2["title"],
                     "authors": [a["name"] for a in s2.get("authors") or [] if a.get("name")],
-                    "venue": s2.get("venue") or "arXiv",
+                    "venue": s2.get("venue") or None,      # unknown stays unknown (no arXiv guess)
                     "year": s2.get("year") or year,
                     "abstract": abstract[:1500] + ("... [Truncated]" if len(abstract) > 1500 else ""),
                     "citation_count": s2.get("citationCount") or 0,
@@ -972,6 +976,7 @@ def _run(job: Job, cfg: dict):
                     "journal": journal.get("name"),
                     "volume": journal.get("volume"),
                     "pages": journal.get("pages"),
+                    "doi": full[key]["doi"],
                 }
             if i % 10 == 0 or i == len(unique):
                 job.log(f"  Checked {i}/{len(unique)} · {len(registry)} verified papers "
@@ -984,6 +989,10 @@ def _run(job: Job, cfg: dict):
             job.log("  ! No papers could be verified (both paper databases may be rate-limiting). "
                     "The paper will be written without citations.")
 
+        references.save_library(run, [full[p["citation_key"]] for p in papers], unresolved)
+        if unresolved:
+            job.log(f"  {len(unresolved)} suggested paper(s) couldn't be verified and are not cited; they are listed "
+                    "in references.json.")
         citation_map = {p["citation_key"]: {k: p[k] for k in ("citation_key", "title", "authors", "venue", "year", "abstract")} for p in papers}
         _write(os.path.join(run, "citation_map.json"), json.dumps(citation_map, indent=2))
         _write(os.path.join(paper_dir, "references.bib"), make_bibtex(papers) if papers else "")

@@ -52,4 +52,58 @@ p, _ = check("Effects of team training on surgical outcomes")
 assert p is None                                              # near-miss title without abstract: dropped
 p, _ = check("A Paper That Does Not Exist")
 assert p is None
+OA_LIMITED["on"] = False
+
+# M6: what was found is kept whole, with where it came from; unknown stays unknown
+S2["Long Abstract Paper"] = {"title": "Long Abstract Paper", "year": 2021, "abstract": "x" * 2400, "venue": "",
+                             "authors": [{"name": "I J"}], "externalIds": {"DOI": "10.1234/ABC.5", "ArXiv": "2101.00001",
+                                                                           "CorpusId": 42},
+                             "url": "https://www.semanticscholar.org/paper/abc", "publicationDate": "2021-03-04"}
+st = {"s2_down": False, "s2_streak": 0, "oa_down": False}
+p, src = references.verify_paper("Long Abstract Paper", None, cfg, st, job)
+rec = references.record(p, src, "J2021Long", "Long abstract paper", None)
+assert rec["abstract"] == "x" * 2400 and rec["abstract_from"] == "Semantic Scholar"   # not cut at 1,500
+assert rec["doi"] == "10.1234/ABC.5" and rec["external_ids"] == {"DOI": "10.1234/ABC.5", "ArXiv": "2101.00001", "CorpusId": "42"}
+assert rec["venue"] is None and rec["source"] == "Semantic Scholar" and len(rec["retrieved"]) == 10   # no arXiv guess
+assert rec["asked_title"] == "Long abstract paper" and rec["publication_date"] == "2021-03-04"
+p, src = check("Only A Tldr Here")
+assert references.record(p, src, "k")["abstract_from"] == "Semantic Scholar TLDR"
+p, src = check("No Abstract At All In This Journal")
+assert references.record(p, src, "k")["abstract_from"] is None
+# why a title wasn't verified
+st = {"s2_down": False, "s2_streak": 0, "oa_down": False}
+assert references.verify_paper("A Paper That Does Not Exist", None, cfg, st, job) == (None, None) and st["last"] == "not_found"
+OA_LIMITED["on"] = True
+st = {"s2_down": False, "s2_streak": 0, "oa_down": False}
+references.verify_paper("Effects of team training on surgical outcomes", None, cfg, st, job)
+assert st["last"] == "weak_title"
+OA_LIMITED["on"] = False
+# OpenAlex: identifiers kept, a missing venue is not called arXiv
+w = {"id": "https://openalex.org/W123", "doi": "https://doi.org/10.5555/xyz", "display_name": "A Work", "publication_year": 2019,
+     "ids": {"openalex": "https://openalex.org/W123", "pmid": "https://pubmed.ncbi.nlm.nih.gov/999"}, "authorships": [],
+     "primary_location": {"source": None}}
+op = references._openalex_to_paper(w)
+assert op["venue"] == "" and op["externalIds"] == {"DOI": "10.5555/xyz", "OpenAlex": "W123", "PubMed": "999"}
+orec = references.record(op, "OpenAlex", "Anon2019Work")
+assert orec["venue"] is None and orec["doi"] == "10.5555/xyz" and orec["url"] == "https://openalex.org/W123"
+w["primary_location"] = {"source": {"display_name": "arXiv (Cornell University)", "type": "repository"}}
+assert references._openalex_to_paper(w)["venue"] == "arXiv"                     # a real arXiv venue is kept
+# BibTeX: unknown venue -> @misc without a made-up booktitle; the DOI is kept
+bib = references.make_bibtex([{"citation_key": "Anon2019Work", "title": "A Work", "authors": ["A B"], "year": 2019,
+                               "venue": None, "doi": "10.5555/xyz"},
+                              {"citation_key": "C2020", "title": "Conf Paper", "authors": [], "year": 2020, "venue": "NeurIPS"}])
+assert "@misc{Anon2019Work," in bib and "booktitle" not in bib.split("@inproceedings")[0] and "doi={10.5555/xyz}" in bib
+assert "@inproceedings{C2020," in bib and "booktitle={NeurIPS}" in bib and "arXiv" not in bib
+# the project's library: merged, and a title verified later leaves the unresolved list
+run = tempfile.mkdtemp()
+references.save_library(run, [rec], [{"title": "Missing One", "year": 2020, "why": "not_found", "where": "Introduction"},
+                                     {"title": "Later Found", "why": "unavailable"}])
+lib = references.load_library(run)
+assert list(lib["papers"]) == ["J2021Long"] and [u["title"] for u in lib["unresolved"]] == ["Missing One", "Later Found"]
+assert lib["unresolved"][0]["where"] == "Introduction" and lib["unresolved"][1]["why"] == "unavailable"
+later = {**rec, "citation_key": "K2022Later", "title": "Later Found", "asked_title": "Later Found"}
+lib = references.save_library(run, [later], [{"title": "missing one", "why": "blocked"}])
+assert sorted(lib["papers"]) == ["J2021Long", "K2022Later"]
+assert [(u["title"], u["why"]) for u in lib["unresolved"]] == [("missing one", "blocked")]   # updated, not doubled
+assert references.load_library(tempfile.mkdtemp()) == {"version": 1, "papers": {}, "unresolved": []}
 print("ALL REFERENCE TESTS PASSED")
