@@ -28,6 +28,7 @@ import uuid
 from typing import Any
 
 from .. import evidence
+from ..workspace import build as wbuild
 from ..workspace import project as wsp
 from . import report as vreport
 from .extract import reachable_files
@@ -40,9 +41,10 @@ _locks_guard = threading.Lock()
 
 
 class RefreshError(Exception):
-    def __init__(self, msg: str, code: int = 400):
+    def __init__(self, msg: str, code: int = 400, details: dict | None = None):
         super().__init__(msg)
         self.code = code
+        self.details = details or {}
 
 
 def _lock(run: str) -> threading.Lock:
@@ -295,8 +297,13 @@ def _figures(files: dict, diff: dict) -> list:
 
 
 # --------------------------------------------------------------------------- applying, cancelling, undoing
-def apply(run: str, rid: str, accept: list | None = None) -> dict:
-    """Write the accepted replacements (None: all of them) and make the staged results active, as one version."""
+def apply(run: str, rid: str, accept: list | None = None, allow_new_errors: bool = False) -> dict:
+    """Write the accepted replacements (None: all of them) and make the staged results active, as one version.
+
+    Before writing, the new text is compiled in run/build (never in the project) and its LaTeX errors are compared
+    with the current build's. New errors (or a PDF that is no longer produced) refuse the apply with code 422 and
+    the errors in details["compile"], unless allow_new_errors. Without a LaTeX engine the check is skipped and the
+    result says so."""
     with _lock(run):
         prop = get(run, rid)
         if prop["status"] != "open":
@@ -324,6 +331,13 @@ def apply(run: str, rid: str, accept: list | None = None) -> dict:
         state = wsp.load_state(run)
         for path, text in new_texts.items():
             wsp._check_main(state, path, text)
+        check = wbuild.compile_check(run, new_texts) if new_texts else None
+        if check and check["new_errors"] and not allow_new_errors:
+            raise RefreshError(f"{check['note']} Nothing was written.", 422, {"compile": check})
+        files = _paper_files(run)   # compiling takes time: the paper must still be what the proposal was made from
+        if vreport.manuscript_revision(files) != prop["revision"]:
+            raise RefreshError("The paper changed since this refresh was prepared. Prepare it again.", 409)
+        state = wsp.load_state(run)
         before = {p: files[p] for p in new_texts}
         _journal(run, {"refresh": rid, "action": "apply", "files": before, "source_id": prop["source_id"],
                        "snapshot": prop["old_snapshot"]})
@@ -339,11 +353,12 @@ def apply(run: str, rid: str, accept: list | None = None) -> dict:
                           f"left to review (version {n}).", n)
         wsp.save_state(run, state)
         prop.update(status="applied", applied=[p["id"] for p in patches], version=n, applied_at=time.time(),
-                    before=before, after={p: _sha(t) for p, t in new_texts.items()})
+                    before=before, after={p: _sha(t) for p, t in new_texts.items()}, compile=check)
         _save(run, prop)
         _clear_journal(run)
     rep = vreport.verify_project(run)
-    return {"refresh": _public(prop), "version": n, "report": {k: rep[k] for k in ("summary", "message", "revision")}}
+    return {"refresh": _public(prop), "version": n, "compile": check,
+            "report": {k: rep[k] for k in ("summary", "message", "revision")}}
 
 
 def cancel(run: str, rid: str) -> dict:

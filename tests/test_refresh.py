@@ -12,12 +12,13 @@ import uuid
 from contextlib import redirect_stderr, redirect_stdout
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from paperscriptor import cli, config, evidence, server, workspace  # noqa: E402
+from paperscriptor import cli, config, evidence, latex, server, workspace  # noqa: E402
 from paperscriptor.verification import refresh  # noqa: E402
 from paperscriptor.verification import report as vreport  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 config.RUNS_DIR = tempfile.mkdtemp()
+latex.engine = lambda: None   # no LaTeX engine until section 10 (never the real one on this computer)
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "evidence_demo")
 MAPPING = json.load(open(os.path.join(FIX, "mapping.json"), encoding="utf-8"))
 R = "sections/results.tex"
@@ -103,6 +104,7 @@ assert not os.path.exists(os.path.join(bare, "evidence"))
 ids = [patches[0]["id"], patches[1]["id"]]
 out = refresh.apply(run, prop["id"], accept=ids)
 after = paper(run)
+assert out["compile"]["checked"] is False and "No LaTeX engine" in out["compile"]["note"]   # skipped, with a note
 assert "test F1 of 0.760, compared" in after["main.tex"]
 assert "with a test F1 of 0.760 against 0.780" in after[R]
 assert "Fusion reaches 0.820.}" in after[R] and "Fusion & 0.820" in after[R]      # rejected: left as they were
@@ -273,5 +275,122 @@ code, out = run_cli("evidence", pid, "apply")
 assert code == 2 and "refresh id" in out
 code, out = run_cli("evidence", pid, "cancel", "r_0000000000")
 assert code == 2 and "Unknown refresh" in out
+
+# ---------------------------------------------------------------- 10. compile check before writing
+calls: list = []
+MODE: dict = {}
+
+
+def fake_compile(paper_dir, main="main.tex", timeout=600, search_dirs=()):
+    """A fake LaTeX: one error that is always there; with MODE["bad"] a new error once 0.760 is in the text;
+    with MODE["nopdf"] no PDF then; with MODE["edit"] the author saves a file while the copy compiles."""
+    calls.append(paper_dir)
+    text = "".join(open(os.path.join(r, f), encoding="utf-8").read()
+                   for r, _, fs in os.walk(paper_dir) for f in fs if f.endswith(".tex"))
+    if MODE.get("edit") and os.sep + "staged" + os.sep in paper_dir:
+        full = os.path.join(MODE["edit"], "paper", *R.split("/"))
+        open(full, "a", encoding="utf-8").write("\n% a save during the compile\n")
+    errors = [{"file": "main.tex", "line": 2, "message": "Overfull \\hbox (near: abstract)"}]
+    if MODE.get("bad") and "0.760" in text:
+        errors.append({"file": R, "line": 4, "message": "Missing $ inserted (near: 0.760)"})
+    made = not (MODE.get("nopdf") and "0.760" in text)
+    pdf = os.path.join(paper_dir, "main.pdf")
+    if made:
+        open(pdf, "wb").write(b"%PDF-1.4 fake")
+    return {"ok": made and not errors, "pdf": pdf if made else None, "engine": "pdflatex", "errors": errors,
+            "seconds": 0.1, "message": "" if made else "Fatal error occurred, no output PDF file produced!"}
+
+
+def failure(fn, *args, **kw):
+    try:
+        fn(*args, **kw)
+    except refresh.RefreshError as e:
+        return e
+    raise AssertionError(f"{fn.__name__} didn't fail")
+
+
+latex.engine = lambda: "pdflatex"
+latex.compile_project = fake_compile
+build_dir = lambda run: os.path.join(run, "build") + os.sep  # noqa: E731
+
+# no new errors: the text is compiled in a copy under run/build, never in the project; the old error isn't new
+pid, run = project()
+prop = refresh.stage(run, "results.csv", NEW)
+calls.clear()
+out = refresh.apply(run, prop["id"])
+assert out["compile"]["checked"] and out["compile"]["new_errors"] == [], out["compile"]
+assert out["compile"]["note"] == "Compiled with pdflatex: no new LaTeX errors."
+assert len(calls) == 2 and all(p.startswith(build_dir(run)) for p in calls)   # the current text, then the new one
+assert not os.path.exists(os.path.join(run, "paper", "main.pdf")) and "0.760, compared" in read(run, "main.tex")
+assert refresh.get(run, prop["id"])["compile"]["checked"]
+# a compile of the current text is the baseline: only the new text is compiled
+pid, run = project()
+workspace.compile_run(run)
+prop = refresh.stage(run, "results.csv", NEW)
+calls.clear()
+assert refresh.apply(run, prop["id"])["compile"]["new_errors"] == [] and len(calls) == 1
+# no replacement accepted: no text changes, nothing to compile
+pid, run = project()
+prop = refresh.stage(run, "results.csv", NEW)
+calls.clear()
+out = refresh.apply(run, prop["id"], accept=[])
+assert out["compile"] is None and calls == [] and active(run) == prop["new_snapshot"]
+
+# compilation regression: refused with the new error, nothing written; then written on request
+MODE.update(bad=True)
+pid, run = project()
+before, snap0 = paper(run), active(run)
+prop = refresh.stage(run, "results.csv", NEW)
+e = failure(refresh.apply, run, prop["id"])
+assert e.code == 422 and "adds 1 LaTeX error." in str(e) and "Nothing was written" in str(e), str(e)
+assert [x["message"] for x in e.details["compile"]["new_errors"]] == ["Missing $ inserted (near: 0.760)"]
+assert e.details["compile"]["new_errors"][0]["file"] == R and not e.details["compile"]["pdf_lost"]
+assert paper(run) == before and active(run) == snap0 and refresh.get(run, prop["id"])["status"] == "open"
+assert not os.path.exists(os.path.join(run, "evidence", "refresh", "journal.json"))
+out = refresh.apply(run, prop["id"], allow_new_errors=True)
+assert out["refresh"]["status"] == "applied" and len(out["compile"]["new_errors"]) == 1
+assert "0.760, compared" in read(run, "main.tex") and active(run) == prop["new_snapshot"]
+MODE.clear()
+
+# the PDF is no longer produced: refused too
+MODE.update(nopdf=True)
+pid, run = project()
+prop = refresh.stage(run, "results.csv", NEW)
+e = failure(refresh.apply, run, prop["id"])
+assert e.code == 422 and e.details["compile"]["pdf_lost"] and "no PDF is produced" in str(e), str(e)
+assert e.details["compile"]["new_errors"][0]["message"].startswith("Fatal error")
+MODE.clear()
+
+# the author saved a file while the copy compiled: refused, their text kept, results unchanged
+pid, run = project()
+MODE.update(edit=run)
+before, snap0 = paper(run), active(run)
+prop = refresh.stage(run, "results.csv", NEW)
+assert "changed since" in raises(409, refresh.apply, run, prop["id"])
+assert read(run, R).endswith("% a save during the compile\n") and "0.820, compared" in read(run, "main.tex")
+assert active(run) == snap0 and refresh.get(run, prop["id"])["status"] == "open"
+MODE.clear()
+
+# the API: 422 with the errors, then allow_new_errors
+MODE.update(bad=True)
+pid, run = project()
+base = f"/api/projects/{pid}/evidence/refresh"
+d = c.post(base, files={"file": ("results.csv", NEW)}).json()
+r = c.post(f"{base}/{d['id']}/apply", json={})
+assert r.status_code == 422 and r.json()["detail"]["compile"]["new_errors"][0]["line"] == 4, r.text
+assert "Nothing was written" in r.json()["detail"]["message"]
+r = c.post(f"{base}/{d['id']}/apply", json={"allow_new_errors": True})
+assert r.status_code == 200 and r.json()["compile"]["new_errors"], r.text
+
+# the CLI: the new error is printed; --allow-errors writes anyway
+pid, run = project()
+code, out = run_cli("evidence", pid, "refresh", rerun, "--name", "results.csv")
+rid = out.split("apply ")[-1].split()[0]
+code, out = run_cli("evidence", pid, "apply", rid)
+assert code == 2 and f"new LaTeX error: {R}:4: Missing $" in out and "--allow-errors" in out, out
+assert "0.820, compared" in read(run, "main.tex")
+code, out = run_cli("evidence", pid, "apply", rid, "--allow-errors")
+assert code == 0 and "adds 1 LaTeX error" in out and "Updated 4 numbers" in out, out
+MODE.clear()
 
 print("ALL REFRESH TESTS PASSED")

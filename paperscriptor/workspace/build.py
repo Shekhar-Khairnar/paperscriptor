@@ -116,11 +116,12 @@ def _placeholder_pdf(label: str) -> bytes:
     return out.encode("latin-1")
 
 
-def _make_placeholders(run: str, missing: list[dict]) -> str | None:
-    """Write placeholder images for missing figures into run/build/placeholders (never into the project)."""
+def _make_placeholders(run: str, missing: list[dict], root: str | None = None) -> str | None:
+    """Write placeholder images for missing figures into run/build/placeholders, or into root (never into the
+    project)."""
     if not missing:
         return None
-    root = os.path.join(run, "build", "placeholders")
+    root = root or os.path.join(run, "build", "placeholders")
     shutil.rmtree(root, ignore_errors=True)
     png = None
     for m in missing:
@@ -143,16 +144,13 @@ def _make_placeholders(run: str, missing: list[dict]) -> str | None:
     return root
 
 
-def compile_record(run: str, main: str) -> dict:
-    """Compile the project's main file. Returns the compile record kept in state["compile"] (without its version);
-    copies a fresh PDF to run/paper.pdf. Doesn't touch the state, so the chat can call it mid-request."""
-    missing = missing_figures(run, main)
-    holder = _make_placeholders(run, missing)
-    res = latex.compile_project(_paper(run), main, search_dirs=[holder] if holder else [])
+def _compile_in(paper_dir: str, main: str, missing: list[dict], holder: str | None) -> dict:
+    """Compile paper_dir/main with placeholders for the missing figures; error files relative to paper_dir."""
+    res = latex.compile_project(paper_dir, main, search_dirs=[holder] if holder else [])
     names = {posixpath.basename(m["name"]) for m in missing}
     res["errors"] = [e for e in res["errors"]  # placeholders stand in for these
                      if not (names and "picture" in e["message"].lower() and any(n in e["message"] for n in names))]
-    paper_abs = os.path.abspath(_paper(run)).replace("\\", "/").rstrip("/") + "/"
+    paper_abs = os.path.abspath(paper_dir).replace("\\", "/").rstrip("/") + "/"
     for e in res["errors"]:
         f = (e.get("file") or "").replace("\\", "/")
         if f and (os.path.isabs(f) or ":" in f[:3]):
@@ -162,11 +160,81 @@ def compile_record(run: str, main: str) -> dict:
                 e["message"] = f"{posixpath.basename(f)}: {e['message']}"
         elif not f and e.get("line"):
             e["file"] = main
+    return res
+
+
+def compile_record(run: str, main: str) -> dict:
+    """Compile the project's main file. Returns the compile record kept in state["compile"] (without its version);
+    copies a fresh PDF to run/paper.pdf. Doesn't touch the state, so the chat can call it mid-request."""
+    missing = missing_figures(run, main)
+    res = _compile_in(_paper(run), main, missing, _make_placeholders(run, missing))
     if res["pdf"]:
         shutil.copy(res["pdf"], os.path.join(run, "paper.pdf"))
     return {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
             "engine": res["engine"], "seconds": res["seconds"], "time": time.time(),
             "pdf": bool(res["pdf"]), "main": main, "missing": missing}
+
+
+STAGED_DIR = "staged"
+
+
+def compile_staged(run: str, main: str, changes: dict[str, str], name: str = STAGED_DIR) -> dict:
+    """Compile the project with some files replaced by new text (changes: path -> text), in a copy under
+    run/build/<name>. The project, its PDF and its compile record stay as they are. Returns a compile record
+    without "time"; "pdf" is True when a PDF was produced."""
+    root = os.path.join(run, "build", name)
+    shutil.rmtree(root, ignore_errors=True)
+    copy = os.path.join(root, "paper")
+    files = _all_files(run)
+    all_set = set(files)
+    for rel in files:
+        if _hidden(rel, all_set):
+            continue   # old build outputs
+        dest = os.path.join(copy, *rel.split("/"))
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        shutil.copyfile(_abs(run, rel), dest)
+    for rel, text in changes.items():
+        dest = os.path.join(copy, *safe_rel(rel).split("/"))
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+    missing = missing_figures(run, main)
+    res = _compile_in(copy, main, missing, _make_placeholders(run, missing, os.path.join(root, "placeholders")))
+    return {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
+            "engine": res["engine"], "seconds": res["seconds"], "pdf": bool(res["pdf"]), "main": main}
+
+
+def _error_key(e: dict) -> tuple:
+    """An error's identity across two builds: the text near it may differ (a replaced number), the place doesn't."""
+    return (e.get("file"), e.get("line"), re.sub(r"\s*\(near: .*\)$", "", e.get("message") or ""))
+
+
+def compile_check(run: str, changes: dict[str, str]) -> dict:
+    """Would these new file texts add LaTeX errors? Compiles them in run/build (never in the project) and compares
+    the errors with the current build: the last compile when it is of the current text, else a fresh compile.
+    Returns {checked, engine, new_errors, pdf_lost, note}; checked is False when there is no LaTeX engine."""
+    eng = latex.engine()
+    if not eng:
+        return {"checked": False, "engine": None, "new_errors": [], "pdf_lost": False,
+                "note": "No LaTeX engine is installed, so the new text was not compiled before it was written."}
+    state = load_state(run)
+    main = state["main"]
+    last = state.get("compile") or {}
+    if last.get("version") == state["version"] and last.get("main") == main and last.get("engine") == eng:
+        base = last
+    else:
+        base = compile_staged(run, main, {}, name=STAGED_DIR + "-before")
+    after = compile_staged(run, main, changes)
+    known = {_error_key(e) for e in base.get("errors") or []}
+    new_errors = [e for e in after["errors"] if _error_key(e) not in known]
+    pdf_lost = bool(base.get("pdf")) and not after["pdf"]
+    if pdf_lost and not new_errors:
+        new_errors = [{"file": None, "line": None, "message": after["message"] or "The PDF was not produced."}]
+    n = len(new_errors)
+    note = (f"Compiled with {eng}: no new LaTeX errors." if not n else
+            f"Compiled with {eng}: the new text adds {n} LaTeX error{'' if n == 1 else 's'}"
+            + (" and no PDF is produced." if pdf_lost else "."))
+    return {"checked": True, "engine": eng, "new_errors": new_errors, "pdf_lost": pdf_lost, "note": note}
 
 
 def compile_run(run: str) -> dict:

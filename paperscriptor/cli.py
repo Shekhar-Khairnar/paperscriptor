@@ -578,9 +578,19 @@ def cmd_evidence(args):
             raise CliError(f"Give the refresh id: paperscriptor evidence PROJECT {args.action} r_...")
         if args.action == "apply":
             accept = [x.strip() for x in args.accept.split(",") if x.strip()] if args.accept else None
-            out = vrefresh.apply(run, rest[0], accept)
+            try:
+                out = vrefresh.apply(run, rest[0], accept, allow_new_errors=args.allow_errors)
+            except vrefresh.RefreshError as e:
+                for err in (e.details.get("compile") or {}).get("new_errors", []):
+                    where = f"{err['file']}:{err['line']}: " if err.get("file") and err.get("line") else ""
+                    print(f"  new LaTeX error: {where}{err['message']}", file=sys.stderr)
+                if e.details.get("compile"):
+                    raise CliError(f"{e} Fix the text, or write it anyway with --allow-errors.")
+                raise
             if not args.json:
                 n = len(out["refresh"]["applied"])
+                if out.get("compile"):
+                    print(out["compile"]["note"])
                 print(f"Updated {n} number{'' if n == 1 else 's'} and switched to the new results (version "
                       f"{out['version']}). {out['report']['message']}")
                 print(f"Undo both with: paperscriptor evidence PROJECT undo {rest[0]}")
@@ -724,7 +734,8 @@ def build_parser() -> argparse.ArgumentParser:
                         description="Actions: list (default); preview FILE; import FILE; show [SOURCE]; "
                                     "diff OLD NEW (snapshot ids); rebuild; refresh FILE (new results for a file "
                                     "already kept: lists what they change in the paper, changes nothing); apply RID "
-                                    "(write the replacements and use the new results, as one version); cancel RID; "
+                                    "(compile a copy with the replacements, then write them and use the new results, "
+                                    "as one version); cancel RID; "
                                     "undo RID (text and results back together)")
     ev.add_argument("project")
     ev.add_argument("action", nargs="?", choices=["list", "preview", "import", "show", "diff", "rebuild", "refresh",
@@ -734,6 +745,9 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--confirm", action="store_true", help="mark the mapping as checked by you")
     ev.add_argument("--name", help="import or refresh the file as this source, e.g. new results for results.csv")
     ev.add_argument("--accept", metavar="IDS", help="apply: only these replacements, e.g. i1,i3 (default: all)")
+    ev.add_argument("--allow-errors", action="store_true",
+                    help="apply: write the replacements even if the new text adds LaTeX errors (checked by "
+                         "compiling a copy first)")
     ev.add_argument("--json", action="store_true", help="print machine-readable JSON")
     ev.set_defaults(func=cmd_evidence)
 

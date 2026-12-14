@@ -922,7 +922,7 @@ def _rf(fn, *args, **kw):
     try:
         return fn(*args, **kw)
     except vrefresh.RefreshError as e:
-        raise HTTPException(e.code, str(e))
+        raise HTTPException(e.code, {"message": str(e), **e.details} if e.details else str(e))
     except workspace.WorkspaceError as e:
         raise HTTPException(e.code, str(e))
 
@@ -944,14 +944,17 @@ def evidence_refresh_get(pid: str, rid: str):
 
 class RefreshApplyBody(BaseModel):
     accept: list[str] | None = None   # replacement ids to write; None: all of them
+    allow_new_errors: bool = False    # write even if the new text adds LaTeX errors
 
 
 @app.post("/api/projects/{pid}/evidence/refresh/{rid}/apply")
 def evidence_refresh_apply(pid: str, rid: str, body: RefreshApplyBody | None = None):
     """Write the accepted replacements and make the new results active, as one version (409 when the paper or the
-    results changed since the refresh was prepared)."""
+    results changed since the refresh was prepared; 422 with detail.compile when the new text adds LaTeX errors,
+    unless allow_new_errors)."""
     vjobs.cancel_run(_run(pid))
-    return _rf(vrefresh.apply, _run(pid), rid, body.accept if body else None)
+    return _rf(vrefresh.apply, _run(pid), rid, body.accept if body else None,
+               bool(body and body.allow_new_errors))
 
 
 @app.post("/api/projects/{pid}/evidence/refresh/{rid}/cancel")

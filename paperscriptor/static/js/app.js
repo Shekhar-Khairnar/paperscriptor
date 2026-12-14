@@ -1487,7 +1487,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (!p.items.length && !checks.length) box.appendChild(evEl("p", "ev-note", "No statement in the paper uses the changed results."));
     const st = evEl("div", "ev-map-status"); st.id = "evRfStatus"; st.setAttribute("role", "status"); box.appendChild(st);
     const row = evEl("div", "ev-actions-row");
-    const ok = close("", true); ok.id = "evRfApply"; ok.addEventListener("click", evRefreshApply);
+    const ok = close("", true); ok.id = "evRfApply"; ok.addEventListener("click", () => evRefreshApply(false));
     const no = close("Cancel"); no.addEventListener("click", evRefreshCancel);
     row.append(ok, no); box.appendChild(row);
     renderRefreshFoot();
@@ -1501,22 +1501,43 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (rf.error) {
       st.appendChild(evEl("p", "ev-map-err", rf.error));
       if (rf.stale) { const b = evEl("button", "btn-sm", "Prepare again"); b.type = "button"; b.addEventListener("click", () => evRefreshStage(rf.file, rf.source)); st.appendChild(b); }
+      if (rf.compileErrors) {   // the new text adds LaTeX errors: show them, let the author decide
+        const list = evEl("ul", "ev-rf-errs");
+        for (const e of rf.compileErrors) {
+          const li = evEl("li", "");
+          li.appendChild(evEl("span", "", e.message));
+          if (e.file && e.line) li.appendChild(evJump({ path: e.file, line: e.line }));
+          list.appendChild(li);
+        }
+        st.appendChild(list);
+        const b = evEl("button", "btn-sm", "Apply anyway"); b.type = "button"; b.disabled = rf.busy;
+        b.addEventListener("click", () => evRefreshApply(true)); st.appendChild(b);
+      }
     } else {
       const left = rf.prop.items.length - n;
       st.appendChild(evEl("p", "ev-note", `Applying switches to the new results and saves one version you can undo.${left ? ` ${left} statement${left === 1 ? "" : "s"} will stay flagged in the list below until you fix them.` : ""}`));
     }
   }
-  async function evRefreshApply() {
+  async function evRefreshApply(force) {
     const rf = ev.refresh; if (!rf || rf.busy) return;
     if (ed.dirty && !(await saveFile(false))) return;
-    rf.busy = true; rf.error = ""; renderRefreshFoot();
+    rf.busy = true; rf.error = ""; rf.compileErrors = null; renderRefreshFoot();
+    $("evRfStatus").appendChild(evEl("p", "ev-note", "Compiling a copy with the new numbers before writing them…"));
     try {
       const r = await fetch(`/api/projects/${ed.id}/evidence/refresh/${rf.prop.id}/apply`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accept: [...rf.accept] }) });
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accept: [...rf.accept], allow_new_errors: force === true }) });
       const d = await r.json().catch(() => ({}));
-      if (!r.ok) { rf.busy = false; rf.error = typeof d.detail === "string" ? d.detail : "Couldn't apply the refresh."; rf.stale = r.status === 409; renderRefreshFoot(); return; }
+      if (!r.ok) {
+        const det = d.detail;
+        rf.busy = false; rf.stale = r.status === 409;
+        rf.error = typeof det === "string" ? det : (det?.message || "Couldn't apply the refresh.");
+        rf.compileErrors = r.status === 422 && det?.compile ? det.compile.new_errors : null;
+        renderRefreshFoot(); return;
+      }
       ev.refresh = null;
-      ev.refreshDone = { id: rf.prop.id, version: d.version, source: rf.prop.source, n: d.refresh.applied.length };
+      ev.refreshDone = { id: rf.prop.id, version: d.version, source: rf.prop.source, n: d.refresh.applied.length,
+        compileNote: d.compile ? d.compile.note : "" };
       await evReloadProject();
     } catch (err) { rf.busy = false; rf.error = err.message; renderRefreshFoot(); }
   }
@@ -1550,6 +1571,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     const text = done.undone ? `Refresh of ${done.source} undone: text and results are as before.`
       : `Switched to the new ${done.source} and updated ${done.n} number${done.n === 1 ? "" : "s"} (version ${done.version}).`;
     box.appendChild(evEl("span", "", text));
+    if (done.compileNote && !done.undone) box.appendChild(evEl("span", "ev-note", " " + done.compileNote));
     if (done.error) box.appendChild(evEl("span", "ev-map-err", " " + done.error));
     if (!done.undone && !done.error) { const b = evEl("button", "btn-sm", "Undo"); b.type = "button"; b.addEventListener("click", evRefreshUndo); box.appendChild(b); }
     const x = evEl("button", "btn-sm", "Dismiss"); x.type = "button"; x.addEventListener("click", () => { ev.refreshDone = null; renderRefreshDone(); });

@@ -601,6 +601,8 @@ a.btn-sm { display: inline-flex; align-items: center; text-decoration: none; col
 .ev-map-count { margin: 0; font-weight: 600; }
 .ev-map-warn { margin: 0; color: var(--warn); line-height: 1.4; }
 .ev-map-err { margin: 0; color: var(--danger); line-height: 1.4; }
+.ev-rf-errs { margin: 4px 0 8px; padding-left: 18px; display: grid; gap: 4px; color: var(--danger); }
+.ev-rf-errs li span { margin-right: 6px; }
 .ev-map-obs { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; font-family: var(--font-mono); font-size: .7rem;
               color: var(--muted); overflow-wrap: anywhere; }
 .ev-source-btns { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 4px; }
