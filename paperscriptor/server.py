@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, ingest, latex, llm, net, pipeline, voice, workspace
+from . import config, ingest, journal, latex, llm, locking, net, pipeline, voice, workspace
 from .config import DEFAULT_SEARCH, DEFAULT_WRITER, TEMPLATE_LABELS
 from . import evidence
 from .evidence import capture
@@ -470,16 +470,23 @@ def download(job_id: str, name: str):
 # Editor: chat edits, versions, PDF preview
 # --------------------------------------------------------------------------- #
 def _run(pid: str) -> str:
+    """The project's folder. A change that was interrupted (a crash, a power cut) is rolled back first, so the
+    project is never shown or changed half written."""
     try:
-        return workspace.run_dir(config.RUNS_DIR, pid)
+        run = workspace.run_dir(config.RUNS_DIR, pid)
     except workspace.WorkspaceError as e:
         raise HTTPException(e.code, str(e))
+    try:
+        journal.recover(run)
+    except locking.ProjectBusy as e:
+        raise HTTPException(409, str(e))
+    return run
 
 
 def _ws(fn, *args):
     try:
         return fn(*args)
-    except workspace.WorkspaceError as e:
+    except (workspace.WorkspaceError, locking.ProjectBusy) as e:
         raise HTTPException(e.code, str(e))
 
 
@@ -488,9 +495,17 @@ class Attachment(BaseModel):
     text: str
 
 
+class SelectionSpan(BaseModel):
+    path: str
+    start: int     # code points into the saved file (the editor converts from UTF-16)
+    end: int
+    text: str
+
+
 class ChatBody(BaseModel):
     message: str
     selection: str = ""
+    selection_span: SelectionSpan | None = None   # where the selection is: an edit changes that occurrence
     open_path: str = ""
     model: str = ""
     reasoning: str = ""
@@ -514,6 +529,7 @@ class PathBody(BaseModel):
 
 class RestoreBody(BaseModel):
     version: int
+    text_only: bool = False   # a version saved before versions kept their results: bring back its text only
 
 
 @app.get("/api/projects")
@@ -596,7 +612,7 @@ def project_chat(pid: str, body: ChatBody):
     key = body.api_key.strip() or os.environ.get("OPENROUTER_API_KEY", "")
     return _ws(workspace.chat, _run(pid), body.message, body.selection, body.open_path,
                body.model.strip() or DEFAULT_WRITER, key, [a.model_dump() for a in body.attachments],
-               body.reasoning)
+               body.reasoning, body.selection_span.model_dump() if body.selection_span else None)
 
 
 @app.get("/api/projects/{pid}/chat/status")
@@ -627,7 +643,9 @@ def project_stop(pid: str):
 
 @app.post("/api/projects/{pid}/restore")
 def project_restore(pid: str, body: RestoreBody):
-    return _ws(workspace.restore, _run(pid), body.version)
+    run = _run(pid)
+    vjobs.cancel_run(run)   # a check of the text before the restore is of no use
+    return _ws(workspace.restore, run, body.version, body.text_only)
 
 
 class UndoChangeBody(BaseModel):
@@ -1002,6 +1020,12 @@ async def evidence_refresh(pid: str, file: UploadFile = File(...), source: str =
     name = source.strip() or os.path.basename((file.filename or "").replace("\\", "/"))
     prop = _rf(vrefresh.stage, run, name, await file.read(), _ev_mapping(mapping))
     return vrefresh._public(prop)
+
+
+@app.get("/api/projects/{pid}/evidence/refresh")
+def evidence_refresh_undoable(pid: str):
+    """The latest applied refresh that can still be undone on its own (after reopening the project), or null."""
+    return {"undoable": _rf(vrefresh.undoable, _run(pid))}
 
 
 @app.get("/api/projects/{pid}/evidence/refresh/{rid}")

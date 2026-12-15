@@ -7,7 +7,7 @@ import posixpath
 import re
 import time
 
-from .. import guards, latex, llm, net, pipeline, references
+from .. import guards, latex, llm, locking, net, pipeline, references
 from .project import (
     HISTORY_TURNS,
     MAX_CONTEXT_CHARS,
@@ -72,6 +72,8 @@ the new lines
    - Use the exact path from the project file list. You may edit several files in one reply.
    - SEARCH must match the file exactly (copy it character for character, including indentation).
    - Include enough lines in SEARCH to be unique, but keep each block small. Use several blocks for several places.
+     A SEARCH that matches more than one place is not applied, unless it matches the passage the author
+     selected. To change every occurrence on purpose, write <<<<<<< SEARCH ALL instead of <<<<<<< SEARCH.
    - To delete text, leave the part after ======= empty. To insert text, put the neighbouring line in SEARCH and
      repeat it in the replacement together with the new text.
    - To create a new file, or to replace the whole content of a file, leave SEARCH empty and put the full file
@@ -195,19 +197,40 @@ def _context(run: str, state: dict, files: dict, open_path: str | None) -> tuple
     return "\n\n".join(parts), shown
 
 
-def _apply_one(text: str, search: str, replace: str) -> str | None:
-    if search in text:
-        i = text.index(search)
-        return text[:i] + replace + text[i + len(search):]
-    pattern = r"\s+".join(re.escape(tok) for tok in search.split())  # same text, different whitespace
-    m = re.search(pattern, text)
-    if m:
-        return text[:m.start()] + replace + text[m.end():]
-    return None
+def _matches(text: str, search: str) -> list[tuple[int, int]]:
+    """Where search occurs: exact matches, or else the same words with different whitespace."""
+    found = [(m.start(), m.start() + len(search)) for m in re.finditer(re.escape(search), text)]
+    if found:
+        return found
+    pattern = r"\s+".join(re.escape(tok) for tok in search.split())
+    return [(m.start(), m.end()) for m in re.finditer(pattern, text)] if pattern else []
 
 
-def parse_edits(text: str, default_path: str) -> list[tuple[str, str, str]]:
-    """Return [(path, search, replace)] from a reply. The path is the line just before each block."""
+def _apply_one(text: str, search: str, replace: str, span: list | None = None,
+               every: bool = False) -> tuple[str | None, str, tuple[int, int, int] | None]:
+    """(new text, "", (start, end, new length)) or (None, why, None). A SEARCH found more than once changes the
+    occurrence that overlaps the author's selection (span: [path, start, end]); without one that does it changes
+    nothing ("ambiguous"), never the first by chance. every=True (SEARCH ALL) changes every occurrence."""
+    found = _matches(text, search)
+    if not found:
+        return None, "text not found", None
+    if every:
+        for a, b in reversed(found):
+            text = text[:a] + replace + text[b:]
+        return text, "", None
+    if len(found) > 1:
+        hit = [f for f in found if span and f[0] < span[2] and span[1] < f[1]]
+        if len(hit) != 1:
+            return None, (f"ambiguous: the text appears {len(found)} times"
+                          + (", and not once in the selected passage" if span else "")), None
+        found = hit
+    a, b = found[0]
+    return text[:a] + replace + text[b:], "", (a, b, len(replace))
+
+
+def parse_edits(text: str, default_path: str) -> list[tuple[str, str, str, bool]]:
+    """Return [(path, search, replace, every)] from a reply. The path is the line just before each block; every is
+    True for a "SEARCH ALL" block (change every occurrence on purpose)."""
     edits, last_path, prev_end = [], default_path, 0
     for m in BLOCK_RE.finditer(text):
         between = [l for l in text[prev_end:m.start()].splitlines() if l.strip()]
@@ -216,14 +239,18 @@ def parse_edits(text: str, default_path: str) -> list[tuple[str, str, str]]:
             hint = re.sub(r"^(file|path|filename)\s*[:=]?\s*", "", hint, flags=re.I).strip().rstrip(":").strip("`")
             if PATH_LINE_RE.fullmatch(hint):
                 last_path = hint
-        edits.append((last_path, m.group(1), m.group(2)))
+        every = bool(re.match(r"<{5,9}[ \t]*SEARCH[ \t]+ALL\b", m.group(0)))
+        edits.append((last_path, m.group(1), m.group(2), every))
         prev_end = m.end()
     return edits
 
 
-def apply_edits(files: dict, edits: list, shown: set) -> tuple[dict, int, list]:
+def apply_edits(files: dict, edits: list, shown: set, span: list | None = None) -> tuple[dict, int, list]:
+    """Apply edit blocks to file texts. span: the author's selection, [path, start, end] in code points of that
+    file; it follows earlier edits to the same file."""
     files, applied, failed = dict(files), 0, []
-    for path, search, replace in edits:
+    for path, search, replace, *rest in edits:
+        every = bool(rest and rest[0])
         try:
             rel = safe_rel(path)
         except WorkspaceError:
@@ -239,11 +266,21 @@ def apply_edits(files: dict, edits: list, shown: set) -> tuple[dict, int, list]:
         if rel not in files:
             failed.append((rel, search, replace, "file not found"))
             continue
-        new = _apply_one(files[rel], search, replace)
+        here = span if span and span[0] == rel else None
+        new, why, where = _apply_one(files[rel], search, replace, here, every)
         if new is None:
-            failed.append((rel, search, replace, "text not found"))
-        else:
-            files[rel], applied = new, applied + 1
+            failed.append((rel, search, replace, why))
+            continue
+        files[rel], applied = new, applied + 1
+        if here and where is None:
+            span[:] = []                      # changed everywhere: the selection has no single place any more
+        elif here and where:
+            a, b, n = where
+            delta = n - (b - a)
+            if b <= here[1]:
+                span[1:] = [here[1] + delta, here[2] + delta]
+            elif a < here[2]:
+                span[1:] = [min(a, here[1]), max(here[2] + delta, a + n)]
     return files, applied, failed
 
 
@@ -281,7 +318,9 @@ def _history(state: dict) -> list[dict]:
 
 
 def chat(run: str, message: str, selection: str, open_path: str, model: str, api_key: str,
-         attachments: list | None = None, reasoning: str = "") -> dict:
+         attachments: list | None = None, reasoning: str = "", selection_span: dict | None = None) -> dict:
+    """One chat request. selection_span: where the selected passage is, {path, start, end, text} with offsets in
+    code points of the saved file; an edit then changes that occurrence of a repeated passage."""
     pid = os.path.basename(run)
     message = (message or "").strip()
     if not message:
@@ -300,7 +339,7 @@ def chat(run: str, message: str, selection: str, open_path: str, model: str, api
         _busy[pid] = job
     try:
         return _chat(run, job, message, (selection or "").strip(), open_path, model, api_key, attachments or [],
-                     reasoning)
+                     reasoning, selection_span)
     finally:
         with _busy_guard:
             _busy.pop(pid, None)
@@ -573,13 +612,49 @@ def _compile_check(run, job, state, old, new, changed, ask, hist, notes):
     return dict(old), [], None, True
 
 
-def _chat(run, job, message, selection, open_path, model, api_key, attachments, reasoning="") -> dict:
+def _locate(old: dict, sel: dict | None) -> tuple[list | None, str]:
+    """The selected passage in the saved files: ([path, start, end], "") or (None, why it can't be found). A
+    passage that moved is found again only when it now occurs exactly once."""
+    if not sel or not isinstance(sel, dict) or not str(sel.get("text") or "").strip():
+        return None, ""
+    try:
+        rel = safe_rel(str(sel.get("path") or ""))
+    except WorkspaceError:
+        return None, "The selection's file isn't in the project. Select the passage again."
+    text, want = old.get(rel), str(sel["text"])
+    if text is None:
+        return None, f"{rel} isn't in the project any more. Select the passage again."
+    try:
+        a, b = int(sel.get("start")), int(sel.get("end"))
+    except (TypeError, ValueError):
+        a = b = -1
+    if 0 <= a < b <= len(text) and text[a:b] == want:
+        return [rel, a, b], ""
+    n = text.count(want)
+    if n == 1:
+        a = text.index(want)
+        return [rel, a, a + len(want)], ""
+    return None, (f"The passage you selected in {rel} changed since you selected it"
+                  + (f", and it now appears {n} times" if n else "") + ", so nothing was sent. Select it again.")
+
+
+def _chat(run, job, message, selection, open_path, model, api_key, attachments, reasoning="", selection_span=None):
     state = load_state(run)
     old = _snapshot(run)
     try:
         open_path = safe_rel(open_path) if open_path else None
     except WorkspaceError:
         open_path = None
+    span, stale = _locate(old, selection_span)
+    if stale:   # a stale selection: a clear conflict, before any model call or cost
+        with locking.project_lock(run):
+            fresh = load_state(run)
+            fresh["messages"] += [{"role": "user", "text": message, "time": time.time(), "selection": selection[:4000]},
+                                  {"role": "assistant", "text": stale, "error": True, "time": time.time()}]
+            save_state(run, fresh)
+        return summary(run)
+    if span:
+        open_path = span[0]
     history = _history(state)
     user_msg = {"role": "user", "text": message, "time": time.time()}
     if selection:
@@ -603,7 +678,13 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
     if att_text:
         prompt += "--- FILES THE AUTHOR ATTACHED TO THIS MESSAGE ---\n" + "\n\n".join(att_text) + "\n\n"
     if selection:
-        prompt += f"--- THE AUTHOR HAS SELECTED THIS PASSAGE{f' IN {open_path}' if open_path else ''} ---\n{selection[:4000]}\n\n"
+        where = f" IN {open_path}" if open_path else ""
+        if span:
+            line = old[span[0]].count("\n", 0, span[1]) + 1
+            repeats = old[span[0]].count(old[span[0]][span[1]:span[2]])
+            where = f" IN {span[0]}, LINE {line}" + (f" (the same text appears {repeats} times in this file: change "
+                                                    "only this one)" if repeats > 1 else "")
+        prompt += f"--- THE AUTHOR HAS SELECTED THIS PASSAGE{where} ---\n{selection[:4000]}\n\n"
     prompt += f"--- AUTHOR'S REQUEST ---\n{message}\n"
 
     client = llm.LLM(api_key, job, reasoning)
@@ -652,8 +733,8 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
         edits = parse_edits(text, state["main"])
         if edits:
             job.stage = "Applying edits…"
-            new, _, failed = apply_edits(new, edits, shown)
-            retryable = [f for f in failed if f[3] in ("text not found", "file not found")]
+            new, _, failed = apply_edits(new, edits, shown, span)
+            retryable = [f for f in failed if f[3] in ("text not found", "file not found") or f[3].startswith("ambiguous")]
             failed = [f for f in failed if f not in retryable]
             if retryable:  # one retry for edits whose SEARCH text did not match
                 involved = sorted({f[0] for f in retryable if f[0] in new})
@@ -661,10 +742,12 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
                 retry = (f"{len(retryable)} of your edit blocks could not be applied, so they were skipped:\n\n" +
                          "\n\n".join(f"{p} ({why}):\n{srch}" for p, srch, _, why in retryable) +
                          f"\n\nHere are the affected files as they are now, with your other edits applied:\n\n{current}\n\n"
-                         "Send ONLY the failed edits again, each with its file path line, and SEARCH text copied exactly.")
+                         "Send ONLY the failed edits again, each with its file path line, and SEARCH text copied exactly. "
+                         "When a SEARCH text appears more than once, include more of the surrounding lines so it matches "
+                         "only the place to change (or write SEARCH ALL to change every occurrence on purpose).")
                 hist2 = last_hist + [{"role": "user", "content": last_prompt}, {"role": "assistant", "content": text}]
                 text2 = ask(retry, hist2, stage="Fixing edits that didn't match…", temperature=0.2)
-                new, _, failed2 = apply_edits(new, parse_edits(text2, state["main"]), shown)
+                new, _, failed2 = apply_edits(new, parse_edits(text2, state["main"]), shown, span)
                 failed += failed2
         elif not wanted:
             full = pipeline.extract_latex(text)
@@ -688,11 +771,26 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
             for p in changed:
                 if p.lower().endswith(".tex"):
                     new[p] = pipeline.fix_citations(new[p], valid, job)
-            for p in changed:
-                _write(_abs(run, p), new[p])
+            with locking.project_lock(run):
+                # the author may have saved a file while the reply was being written: keep their text
+                moved = [p for p in changed if (_read(_abs(run, p)) if os.path.isfile(_abs(run, p)) else None)
+                         != old.get(p)]
+                if moved:
+                    notes.append(f"You changed {', '.join(moved)} while the reply was being written, so the edit "
+                                 f"to {'it' if len(moved) == 1 else 'them'} was not applied. Ask again to edit the "
+                                 "current text.")
+                    for p in moved:
+                        if p in old:
+                            new[p] = old[p]
+                        else:
+                            new.pop(p, None)
+                    changed = [p for p in changed if p not in moved]
+                for p in changed:
+                    _write(_abs(run, p), new[p])
             if latex.engine():
                 hist3 = last_hist + [{"role": "user", "content": last_prompt}, {"role": "assistant", "content": text}]
                 new, changed, record, reverted = _compile_check(run, job, state, old, new, changed, ask, hist3, notes)
+        commit = None
         if changed:
             changes = guards.hunks(old, {p: new[p] for p in changed})
             materials = "\n\n".join([_read(os.path.join(run, "inputs", "idea.md"), MAX_INPUT_CHARS),
@@ -704,26 +802,33 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
             evidence_note = _evidence_note(run, changes, old, new, changed)
             if evidence_note:
                 notes.append(evidence_note)
-            diff = _diff(old, {**old, **{p: new[p] for p in changed}})
-            reply_msg["prev_version"] = state["version"]
-            reply_msg["version"] = _commit(run, state, message)
-            reply_msg["diff"] = diff
+            reply_msg["diff"] = _diff(old, {**old, **{p: new[p] for p in changed}})
             reply_msg["changes"] = changes
-        if record:  # the PDF already shows this version; the page doesn't need to compile again
-            state["compile"] = {**record, "version": state["version"]}
-        elif reverted:  # the last PDF was built from the undone edit
-            state["compile"] = None
+            commit = message
         reply_msg["text"] = "\n\n".join(x for x in [reply or ("Done." if changed else "(The model sent an empty reply.)")] + notes)
     except llm.Cancelled:
         reply_msg.update(text="Stopped. No changes were made.", error=True)
+        commit, record, reverted = None, None, False
     except llm.LLMError as e:
         reply_msg.update(text=str(e), error=True)
+        commit, record, reverted = None, None, False
     reply_msg["cost"] = round(job.cost, 5)
     reply_msg["tokens"] = dict(job.tokens)
-    state["cost"] = state.get("cost", 0.0) + job.cost
-    totals = state.setdefault("tokens", {"input": 0, "output": 0, "reasoning": 0})
-    for k, v in job.tokens.items():
-        totals[k] = totals.get(k, 0) + v
-    state["messages"] += [user_msg, reply_msg]
-    save_state(run, state)
+    with locking.project_lock(run):
+        state = load_state(run)   # saved again from disk: changes made while the reply was written are kept
+        if commit is not None:
+            reply_msg["prev_version"] = state["version"]
+            reply_msg["version"] = _commit(run, state, commit)
+        if record:  # the PDF already shows this version; the page doesn't need to compile again
+            state["compile"] = {**record, "version": state["version"]}
+            if record.get("pdf"):
+                state["pdf_version"] = state["version"]
+        elif reverted:  # the last PDF was built from the undone edit
+            state["compile"] = None
+        state["cost"] = state.get("cost", 0.0) + job.cost
+        totals = state.setdefault("tokens", {"input": 0, "output": 0, "reasoning": 0})
+        for k, v in job.tokens.items():
+            totals[k] = totals.get(k, 0) + v
+        state["messages"] += [user_msg, reply_msg]
+        save_state(run, state)
     return summary(run)

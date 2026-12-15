@@ -133,7 +133,11 @@ def _errors(log_text: str, out_text: str) -> list[dict]:
 
 
 def compile_project(paper_dir: str, main: str = "main.tex", timeout: int = 600, search_dirs=()) -> dict:
-    """Compile paper_dir/main. Returns {ok, pdf, engine, errors, seconds, message}.
+    """Compile paper_dir/main. Returns {ok, pdf, engine, errors, seconds, message, status}.
+    status: ok (a fresh PDF, no errors), errors (a fresh PDF, with errors), no_pdf (the engine ran and produced
+    no fresh, non-empty PDF), timeout, crashed (the engine couldn't run) or no_engine. pdf is the path of a PDF
+    this run produced, never an older one left in the folder; message keeps the engine's last words when no PDF
+    was produced (a missing format file gives no LaTeX error to parse).
     search_dirs: extra folders LaTeX also looks in (used for placeholder images of missing figures).
     Like Overleaf, compiling continues past errors so a PDF is produced whenever possible."""
     eng = engine()
@@ -141,7 +145,7 @@ def compile_project(paper_dir: str, main: str = "main.tex", timeout: int = 600, 
     pdf = os.path.join(paper_dir, stem + ".pdf")
     if not eng:
         return {"ok": False, "pdf": None, "engine": None, "errors": [], "seconds": 0,
-                "message": "No LaTeX engine is installed yet."}
+                "message": "No LaTeX engine is installed yet.", "status": "no_engine"}
     with _lock(paper_dir):
         t0 = time.time()
         before = os.path.getmtime(pdf) if os.path.exists(pdf) else 0
@@ -166,20 +170,21 @@ def compile_project(paper_dir: str, main: str = "main.tex", timeout: int = 600, 
                 p = subprocess.run(cmd, cwd=paper_dir, capture_output=True, text=True,
                                    encoding="utf-8", errors="replace", timeout=left, env=env)
                 out_parts.append((p.stdout or "") + (p.stderr or ""))
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "pdf": pdf if os.path.exists(pdf) else None, "engine": eng, "errors": [],
-                    "seconds": round(time.time() - t0, 1), "message": "Compiling took too long and was stopped."}
+        except subprocess.TimeoutExpired:   # a PDF in the folder is from an earlier run: never reported as new
+            return {"ok": False, "pdf": None, "engine": eng, "errors": [], "seconds": round(time.time() - t0, 1),
+                    "message": "Compiling took too long and was stopped.", "status": "timeout"}
         except Exception as e:
             return {"ok": False, "pdf": None, "engine": eng, "errors": [], "seconds": round(time.time() - t0, 1),
-                    "message": f"Could not run {eng}: {e}"}
+                    "message": f"Could not run {eng}: {e}", "status": "crashed"}
         log_path = os.path.join(paper_dir, stem + ".log")
         log_text = open(log_path, encoding="utf-8", errors="replace").read() if os.path.exists(log_path) else ""
         out_text = "\n".join(out_parts)
         errors = _errors(log_text, out_text)
-        fresh = os.path.exists(pdf) and os.path.getmtime(pdf) > before
+        fresh = os.path.exists(pdf) and os.path.getmtime(pdf) > before and os.path.getsize(pdf) > 0
         msg = "" if fresh else (out_text.strip().splitlines() or ["The PDF was not produced."])[-1][:300]
         if not fresh and eng == "tectonic" and not net.allows("downloads"):
             msg += (f" ({net.mode().capitalize()} mode: Tectonic could use only the LaTeX packages it downloaded "
                     "before. Compile once in cloud mode, or allow 'downloads', to fetch the missing ones.)")
         return {"ok": fresh and not errors, "pdf": pdf if fresh else None, "engine": eng, "errors": errors,
-                "seconds": round(time.time() - t0, 1), "message": msg}
+                "seconds": round(time.time() - t0, 1), "message": msg,
+                "status": ("errors" if errors else "ok") if fresh else "no_pdf"}

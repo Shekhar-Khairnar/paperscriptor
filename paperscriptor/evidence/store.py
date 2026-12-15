@@ -12,7 +12,9 @@ import json
 import os
 import threading
 import time
+from collections.abc import Callable
 
+from .. import locking
 from . import schema
 from .ingestion import PARSER_VERSION, TABLE_FORMATS, decode, format_of, parse
 from .mapping import Mapping, guess_mapping, logical_key
@@ -21,6 +23,9 @@ EVIDENCE_DIR = "evidence"
 DB_NAME = "evidence.sqlite"
 _locks: dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
+# Called with the project folder after the active results change (an import, a new mapping, activate()), still
+# holding the project's lock. The workspace uses it to keep each version's results with its text.
+listeners: list[Callable[[str], None]] = []
 
 
 class EvidenceError(ValueError):
@@ -159,7 +164,7 @@ class EvidenceStore:
         mv = m.version() if m else ""
         snap_id = "snap_" + hashlib.sha256(f"{sid}|{sha}|{basis}|{PARSER_VERSION}|{mv}|{int(complete)}".encode()
                                            ).hexdigest()[:12]
-        with _lock(self.path):
+        with locking.project_lock(self.run_dir):
             existing = self._query("SELECT * FROM snapshots WHERE id = ?", (snap_id,))
             res = None
             if not existing:
@@ -200,6 +205,8 @@ class EvidenceStore:
                 raise
             finally:
                 con.close()
+            if activate:
+                self._changed()
         snap = self.snapshot(snap_id)
         snap["reused"] = bool(existing)
         snap["source"] = self.get_source(sid)
@@ -225,17 +232,33 @@ class EvidenceStore:
         return self._import(src["display_name"], "table", snap["format"], data, _mapping(mapping), snap["origin"],
                             bool(snap["complete"]), confirmed)
 
-    def activate(self, ref: str, snapshot_id: str) -> dict:
+    def _changed(self) -> None:
+        for fn in listeners:
+            fn(self.run_dir)
+
+    def active_results(self) -> dict:
+        """{source id: active snapshot id} of every source: what a version of the paper was checked against."""
+        return {r["id"]: r["active_snapshot_id"] for r in
+                self._query("SELECT id, active_snapshot_id FROM sources WHERE project_id = ?", (self.project_id,))}
+
+    def activate(self, ref: str, snapshot_id: str, expect: str | None = None, notify: bool = True) -> dict:
         """Make one of a source's snapshots its active results (a reviewed refresh, or undoing one). The source's
-        mapping follows the snapshot's. Returns the source."""
+        mapping follows the snapshot's. Returns the source.
+        expect: the snapshot that must still be active, checked inside the write transaction (409 otherwise), so a
+        newer import can't be replaced by a change prepared before it. notify=False: the caller records the change
+        with a version itself (refresh, restore)."""
         src = self.get_source(ref)
         snap = self.snapshot(snapshot_id)
         if snap["source_id"] != src["id"]:
             raise EvidenceError(f"Snapshot '{snapshot_id}' doesn't belong to '{src['display_name']}'.")
-        with _lock(self.path):
+        with locking.project_lock(self.run_dir):
             con = self._con()
             try:
                 con.execute("BEGIN IMMEDIATE")
+                if expect is not None:
+                    now = con.execute("SELECT active_snapshot_id FROM sources WHERE id = ?", (src["id"],)).fetchone()
+                    if now is None or now["active_snapshot_id"] != expect:
+                        raise EvidenceError(f"The results of '{src['display_name']}' changed in the meantime.", 409)
                 con.execute("UPDATE sources SET active_snapshot_id = ? WHERE id = ?", (snapshot_id, src["id"]))
                 if snap.get("mapping"):
                     con.execute("UPDATE sources SET mapping_json = ? WHERE id = ?",
@@ -246,13 +269,15 @@ class EvidenceStore:
                 raise
             finally:
                 con.close()
+            if notify:
+                self._changed()
         return self.get_source(src["id"])
 
     def rebuild(self) -> int:
         """Re-parse every table snapshot from its preserved content (after a parser change or a damaged index).
         Returns the number of observations written."""
         n = 0
-        with _lock(self.path):
+        with locking.project_lock(self.run_dir):
             con = self._con()
             try:
                 con.execute("BEGIN IMMEDIATE")
@@ -342,7 +367,7 @@ class EvidenceStore:
         if not (0 <= start < end <= len(content)) or content[start:end] != text:
             raise EvidenceError("The excerpt doesn't match the document at that place. Select the passage again.")
         eid = "exc_" + hashlib.sha256(f"{src['active_snapshot_id']}|{start}|{end}".encode()).hexdigest()[:12]
-        with _lock(self.path):
+        with locking.project_lock(self.run_dir):
             con = self._con()
             try:
                 con.execute("INSERT OR IGNORE INTO excerpts (id, project_id, snapshot_id, start, end, text, note, created)"
@@ -354,7 +379,7 @@ class EvidenceStore:
 
     def save_claims(self, revision: str, claims: list) -> None:
         """Replace this project's claims and links with those of a new check (one transaction)."""
-        with _lock(self.path):
+        with locking.project_lock(self.run_dir):
             con = self._con()
             try:
                 con.execute("BEGIN IMMEDIATE")
@@ -365,7 +390,7 @@ class EvidenceStore:
                     con.execute("INSERT INTO claims (id, project_id, revision, path, span_start, span_end, context_hash,"
                                 " claim_type, reported_value, dims_json) VALUES (?,?,?,?,?,?,?,?,?,?)",
                                 (c["claim_id"], self.project_id, revision, a["path"], a["start"], a["end"],
-                                 c["context_hash"], c["type"], (c.get("reported") or {}).get("value"),
+                                 c.get("context_hash") or "", c["type"], (c.get("reported") or {}).get("value"),
                                  json.dumps(c.get("context") or {}, sort_keys=True)))
                     con.execute("INSERT INTO links (project_id, claim_id, observation_ids, status, reason, "
                                 "calculation_json, precision_policy) VALUES (?,?,?,?,?,?,?)",
@@ -387,7 +412,7 @@ class EvidenceStore:
 
     def add_decision(self, claim_id: str, revision: str, evidence_version: str, action: str, reason: str = "") -> dict:
         """Record an author's decision about a claim (exception, link, unlink). It never changes the evidence status."""
-        with _lock(self.path):
+        with locking.project_lock(self.run_dir):
             con = self._con()
             try:
                 cur = con.execute("INSERT INTO review_decisions (project_id, claim_id, revision, evidence_version, action,"

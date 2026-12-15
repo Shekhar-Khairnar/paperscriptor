@@ -1,5 +1,7 @@
 """Compiling: missing-figure placeholders, LaTeX errors, PDF<->source jumps (SyncTeX) and the .zip export."""
 
+import hashlib
+import json
 import os
 import posixpath
 import re
@@ -7,7 +9,7 @@ import shutil
 import time
 import zipfile
 
-from .. import latex
+from .. import latex, locking
 from .project import (
     WorkspaceError,
     _abs,
@@ -16,6 +18,7 @@ from .project import (
     _paper,
     _pdf_for,
     _read,
+    _snapshot,
     load_state,
     safe_rel,
     save_state,
@@ -163,16 +166,24 @@ def _compile_in(paper_dir: str, main: str, missing: list[dict], holder: str | No
     return res
 
 
+def inputs_hash(files: dict, main: str, engine: str | None) -> str:
+    """What a build depends on: every text file, the main file and the engine (images are not hashed)."""
+    return hashlib.sha256(json.dumps([sorted(files.items()), main, engine]).encode()).hexdigest()[:20]
+
+
 def compile_record(run: str, main: str) -> dict:
     """Compile the project's main file. Returns the compile record kept in state["compile"] (without its version);
-    copies a fresh PDF to run/paper.pdf. Doesn't touch the state, so the chat can call it mid-request."""
+    copies a fresh PDF to run/paper.pdf. Doesn't touch the state, so the chat can call it mid-request. "inputs" is
+    the hash of the files as they were when the build started."""
+    inputs = inputs_hash(_snapshot(run), main, latex.engine())
     missing = missing_figures(run, main)
     res = _compile_in(_paper(run), main, missing, _make_placeholders(run, missing))
     if res["pdf"]:
         shutil.copy(res["pdf"], os.path.join(run, "paper.pdf"))
     return {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
             "engine": res["engine"], "seconds": res["seconds"], "time": time.time(),
-            "pdf": bool(res["pdf"]), "main": main, "missing": missing}
+            "pdf": bool(res["pdf"]), "main": main, "missing": missing, "inputs": inputs,
+            "status": res.get("status") or ("ok" if res["pdf"] else "no_pdf")}
 
 
 STAGED_DIR = "staged"
@@ -201,7 +212,8 @@ def compile_staged(run: str, main: str, changes: dict[str, str], name: str = STA
     missing = missing_figures(run, main)
     res = _compile_in(copy, main, missing, _make_placeholders(run, missing, os.path.join(root, "placeholders")))
     return {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
-            "engine": res["engine"], "seconds": res["seconds"], "pdf": bool(res["pdf"]), "main": main}
+            "engine": res["engine"], "seconds": res["seconds"], "pdf": bool(res["pdf"]), "main": main,
+            "status": res.get("status") or ("ok" if res["pdf"] else "no_pdf")}
 
 
 def _error_key(e: dict) -> tuple:
@@ -210,40 +222,72 @@ def _error_key(e: dict) -> tuple:
 
 
 def compile_check(run: str, changes: dict[str, str]) -> dict:
-    """Would these new file texts add LaTeX errors? Compiles them in run/build (never in the project) and compares
-    the errors with the current build: the last compile when it is of the current text, else a fresh compile.
-    Returns {checked, engine, new_errors, pdf_lost, note}; checked is False when there is no LaTeX engine."""
+    """Would these new file texts build as well as the current ones? Compiles them in run/build (never in the
+    project) and compares with the current build: the project's last build when it compiled exactly the current
+    files with the same engine, else a fresh build of a copy.
+
+    Returns {checked, engine, outcome, blocking, new_errors, pdf_before, pdf_after, pdf_lost, problem, note}.
+    outcome: skipped (no LaTeX engine), passed (a PDF, no new errors), improved (a PDF where the current text gives
+    none), regressed (new errors, or the PDF is no longer produced) or failed (no PDF with the new text nor the
+    current one: inconclusive, never a success). blocking is True for regressed and failed: the caller writes only
+    if the author accepts it. problem is the engine's message when the new text produced no PDF."""
     eng = latex.engine()
     if not eng:
-        return {"checked": False, "engine": None, "new_errors": [], "pdf_lost": False,
+        return {"checked": False, "engine": None, "outcome": "skipped", "blocking": False, "new_errors": [],
+                "pdf_before": None, "pdf_after": None, "pdf_lost": False, "problem": "",
                 "note": "No LaTeX engine is installed, so the new text was not compiled before it was written."}
     state = load_state(run)
     main = state["main"]
     last = state.get("compile") or {}
-    if last.get("version") == state["version"] and last.get("main") == main and last.get("engine") == eng:
+    current = inputs_hash(_snapshot(run), main, eng)
+    if last.get("inputs") == current and last.get("main") == main and last.get("engine") == eng:
         base = last
     else:
         base = compile_staged(run, main, {}, name=STAGED_DIR + "-before")
     after = compile_staged(run, main, changes)
     known = {_error_key(e) for e in base.get("errors") or []}
     new_errors = [e for e in after["errors"] if _error_key(e) not in known]
-    pdf_lost = bool(base.get("pdf")) and not after["pdf"]
-    if pdf_lost and not new_errors:
-        new_errors = [{"file": None, "line": None, "message": after["message"] or "The PDF was not produced."}]
-    n = len(new_errors)
-    note = (f"Compiled with {eng}: no new LaTeX errors." if not n else
-            f"Compiled with {eng}: the new text adds {n} LaTeX error{'' if n == 1 else 's'}"
-            + (" and no PDF is produced." if pdf_lost else "."))
-    return {"checked": True, "engine": eng, "new_errors": new_errors, "pdf_lost": pdf_lost, "note": note}
+    pdf_before, pdf_after = bool(base.get("pdf")), bool(after["pdf"]) and after.get("status") in ("ok", "errors")
+    problem = "" if pdf_after else (after.get("message") or "the engine gave no message")
+    n, left = len(new_errors), len(after["errors"])
+    if pdf_after and not pdf_before:     # the current text builds nothing to compare with: every error is "remaining"
+        outcome = "improved"
+        note = (f"Compiled with {eng}: the new text produces a PDF, which the current text doesn't"
+                + (f"; {left} LaTeX error{'' if left == 1 else 's'} remain." if left else "."))
+    elif n:
+        outcome = "regressed"
+        note = (f"Compiled with {eng}: the new text adds {n} LaTeX error{'' if n == 1 else 's'}"
+                + (f" and no PDF is produced ({problem})." if not pdf_after else "."))
+    elif not pdf_after and pdf_before:
+        outcome = "regressed"
+        note = f"Compiled with {eng}: the new text no longer produces a PDF ({problem})."
+        new_errors = [{"file": None, "line": None, "message": problem}]
+    elif not pdf_after:
+        outcome = "failed"
+        note = (f"Compiled with {eng}, but no PDF was produced, with the new text or with the current one "
+                f"({problem}). The check is inconclusive.")
+    else:
+        outcome = "passed"
+        note = f"Compiled with {eng}: no new LaTeX errors."
+    return {"checked": True, "engine": eng, "outcome": outcome, "blocking": outcome in ("regressed", "failed"),
+            "new_errors": new_errors, "pdf_before": pdf_before, "pdf_after": pdf_after,
+            "pdf_lost": pdf_before and not pdf_after, "problem": problem, "note": note}
 
 
 def compile_run(run: str) -> dict:
-    main = load_state(run)["main"]
+    """Build the PDF of the project as it is now. The record names the version it compiled (the text may change
+    while it runs); state["pdf_version"] names the version of the PDF on screen, which stays the last good one when
+    a build produces none."""
+    state = load_state(run)
+    main, version = state["main"], state["version"]
     record = compile_record(run, main)
-    state = load_state(run)  # may have changed during a long compile
-    if main == state["main"]:
-        state["compile"] = {**record, "version": state["version"]}
-        save_state(run, state)
+    with locking.project_lock(run):
+        state = load_state(run)  # may have changed during a long compile
+        if main == state["main"]:
+            state["compile"] = {**record, "version": version}
+            if record["pdf"]:
+                state["pdf_version"] = version
+            save_state(run, state)
     return summary(run)
 
 

@@ -1,6 +1,7 @@
 """Projects on disk: paths, the file list, state, versions, listing, and changes made by hand."""
 
 import difflib
+import functools
 import json
 import os
 import posixpath
@@ -9,7 +10,7 @@ import shutil
 import threading
 import time
 
-from .. import config, guards, ingest, latex, llm
+from .. import config, evidence, guards, ingest, journal, latex, llm, locking
 
 
 PID_RE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{8}$")
@@ -31,6 +32,17 @@ class WorkspaceError(Exception):
     def __init__(self, msg: str, code: int = 400):
         super().__init__(msg)
         self.code = code
+
+
+def _locked(fn):
+    """A change to a project (first argument: its folder) runs while holding the project's lock, after any change
+    that was interrupted before has been rolled back."""
+    @functools.wraps(fn)
+    def wrapper(run, *args, **kwargs):
+        journal.recover(run)
+        with locking.project_lock(run):
+            return fn(run, *args, **kwargs)
+    return wrapper
 
 
 # --------------------------------------------------------------------------- #
@@ -212,19 +224,39 @@ def load_state(run: str, main: str | None = None) -> dict:
     if not main:
         raise WorkspaceError("No .tex file with \\documentclass was found in this project.", 404)
     state = {"format": 2, "main": main, "messages": [], "version": 1, "cost": 0.0, "compile": None,
-             "versions": [{"n": 1, "note": "Original", "time": time.time()}]}
+             "versions": [{"n": 1, "note": "Original", "time": time.time(), "results": _results(run)}]}
     _write_version(run, 1, _snapshot(run))
     _seed_auto_edits(run, state)
     save_state(run, state)
     return state
 
 
+def _results(run: str) -> dict:
+    """{source id: snapshot id}: the results the paper is checked against now ({} without any)."""
+    return evidence.open_store(run).active_results() if evidence.has_store(run) else {}
+
+
 def _commit(run: str, state: dict, note: str) -> int:
+    """A new version: every text file, and the active results that go with them."""
     n = max(v["n"] for v in state["versions"]) + 1
     _write_version(run, n, _snapshot(run))
-    state["versions"].append({"n": n, "note": note[:120], "time": time.time()})
+    state["versions"].append({"n": n, "note": note[:120], "time": time.time(), "results": _results(run)})
     state["version"] = n
     return n
+
+
+def _note_results(run: str) -> None:
+    """The active results changed without a text change (an import, a new mapping): the current version is now
+    checked against them, so restoring it brings them back. Older versions keep what they had."""
+    if not os.path.exists(_state_path(run)):
+        return        # a paper still being written: its first version will record them
+    with locking.project_lock(run):
+        state = load_state(run)
+        state["versions"][-1]["results"] = _results(run)
+        save_state(run, state)
+
+
+evidence.store.listeners.append(_note_results)
 
 
 def _event(state: dict, text: str, version: int | None = None):
@@ -347,6 +379,7 @@ def summary(run: str) -> dict:
         "tokens": state.get("tokens") or {"input": 0, "output": 0, "reasoning": 0},
         "comments": _load_comments(run),
         "compile": state.get("compile"),
+        "pdf_version": state.get("pdf_version"),   # the version the PDF on screen was built from
         "pdf": os.path.exists(pdf),
         "pdf_mtime": os.path.getmtime(pdf) if os.path.exists(pdf) else 0,
         "has_inputs": os.path.exists(os.path.join(run, "inputs", "idea.md")),
@@ -548,6 +581,7 @@ def compare_versions(run: str, a: int, b: int = 0) -> dict:
     return {"a": a, "b": b, "changes": changes}
 
 
+@_locked
 def restore_part(run: str, version: int, change_id: int) -> dict:
     """Put one changed block back the way it was in an earlier version, leaving everything else as it is now."""
     state = load_state(run)
@@ -585,6 +619,7 @@ def _load_comments(run: str) -> list:
         return []
 
 
+@_locked
 def add_comment(run: str, rel: str, line: int, anchor: str, text: str) -> dict:
     """A note on a passage. Kept in the workspace folder, never in the paper's files."""
     rel, text = safe_rel(rel), (text or "").strip()
@@ -597,6 +632,7 @@ def add_comment(run: str, rel: str, line: int, anchor: str, text: str) -> dict:
     return summary(run)
 
 
+@_locked
 def update_comment(run: str, comment_id: int, resolved: bool | None = None, delete: bool = False) -> dict:
     comments = _load_comments(run)
     if not any(c["id"] == comment_id for c in comments):
@@ -637,6 +673,7 @@ def _check_main(state: dict, rel: str, text: str):
                              "\\end{document}, so it was not saved.")
 
 
+@_locked
 def save_file(run: str, rel: str, text: str) -> dict:
     state = load_state(run)
     rel = safe_rel(rel)
@@ -653,6 +690,7 @@ def save_file(run: str, rel: str, text: str) -> dict:
     return summary(run)
 
 
+@_locked
 def new_file(run: str, rel: str) -> dict:
     state = load_state(run)
     rel = safe_rel(rel)
@@ -668,6 +706,7 @@ def new_file(run: str, rel: str) -> dict:
     return summary(run)
 
 
+@_locked
 def delete_file(run: str, rel: str) -> dict:
     state = load_state(run)
     rel = safe_rel(rel)
@@ -683,6 +722,7 @@ def delete_file(run: str, rel: str) -> dict:
     return summary(run)
 
 
+@_locked
 def upload(run: str, uploads: list[tuple[str, bytes]], folder: str = "") -> dict:
     state = load_state(run)
     if not uploads:
@@ -705,6 +745,7 @@ def upload(run: str, uploads: list[tuple[str, bytes]], folder: str = "") -> dict
     return summary(run)
 
 
+@_locked
 def set_main(run: str, rel: str) -> dict:
     state = load_state(run)
     rel = safe_rel(rel)
@@ -717,24 +758,78 @@ def set_main(run: str, rel: str) -> dict:
     return summary(run)
 
 
-def restore(run: str, n: int) -> dict:
+@_locked
+def restore(run: str, n: int, text_only: bool = False) -> dict:
+    """Go back to version n: its text files and the results it was checked against, as one new version (both or
+    neither). A source added after version n stays active and the result names it ("results_note"). A version saved
+    before versions kept their results can bring back its text only, and only with text_only=True: the author is
+    told first (409 otherwise)."""
     state = load_state(run)
     files, complete = _read_version(run, n)
+    entry = next((v for v in state["versions"] if v["n"] == n), {})
+    store = evidence.open_store(run) if evidence.has_store(run) else None
+    current_results = store.active_results() if store else {}
+    target = entry.get("results")
+    if current_results and target is None and not text_only:
+        raise WorkspaceError(f"Version {n} was saved before versions kept their results, so restoring it brings "
+                             "back the text only; the active results stay as they are. Restore the text only?", 409)
+    changes: dict = {}
+    added_later: list = []
+    if store and target is not None and not text_only:
+        names = {s["id"]: s["display_name"] for s in store.list_sources()}
+        for sid, snap in target.items():
+            if not snap or sid not in current_results or current_results[sid] == snap:
+                continue
+            try:
+                ok = store.snapshot(snap)["source_id"] == sid
+            except evidence.EvidenceError:
+                ok = False
+            if not ok:
+                raise WorkspaceError(f"Version {n} was checked against results snapshot {snap} of "
+                                     f"{names.get(sid, sid)}, which is no longer in this project, so nothing was "
+                                     "restored.", 409)
+            changes[sid] = snap
+        added_later = sorted(names[sid] for sid in current_results if sid not in target)
     current = _snapshot(run)
-    for rel, text in files.items():
-        _write(_abs(run, rel), text)
-    if complete:
-        for rel in current:
-            if rel not in files and rel != state["main"]:
-                os.remove(_abs(run, rel))
-    if state["main"] not in files and complete:
-        state["main"] = _find_main(run) or state["main"]
-    m = _commit(run, state, f"Restored version {n}")
-    _event(state, f"Went back to version {n} (saved as version {m}).", m)
-    save_state(run, state)
-    return summary(run)
+    touched = sorted(set(files) | (set(current) if complete else set()))
+    journal.begin(run, f"restoring version {n}", ["paper/" + rel for rel in touched],
+                  {sid: current_results[sid] for sid in changes})
+    try:
+        for rel, text in files.items():
+            _write(_abs(run, rel), text)
+        if complete:
+            for rel in current:
+                if rel not in files and rel != state["main"]:
+                    os.remove(_abs(run, rel))
+        for sid, snap in changes.items():
+            store.activate(sid, snap, notify=False)
+        if state["main"] not in files and complete:
+            state["main"] = _find_main(run) or state["main"]
+        note = ""
+        if text_only and current_results:
+            note = " Only the text was restored; the active results are as they were."
+        elif added_later:
+            note = (f" {', '.join(added_later)} {'was' if len(added_later) == 1 else 'were'} added after version {n} "
+                    f"and {'stays' if len(added_later) == 1 else 'stay'} active.")
+        m = _commit(run, state, f"Restored version {n}")
+        what = " and its results" if changes else ""
+        _event(state, f"Went back to version {n}{what} (saved as version {m}).{note}", m)
+        save_state(run, state)
+        journal.done(run)
+    except BaseException:
+        journal.rollback(run)
+        raise
+    if store:
+        from ..verification import report as vreport   # the findings must describe the restored text and results
+        vreport.verify_project(run)
+    out = summary(run)
+    out["restored_results"] = sorted(names[sid] for sid in changes) if changes else []
+    if note:
+        out["results_note"] = note.strip()
+    return out
 
 
+@_locked
 def undo_change(run: str, version: int, change_id: int) -> dict:
     """Undo one change of an AI edit (one block of lines), leaving the edit's other changes and later work alone."""
     state = load_state(run)
@@ -768,6 +863,7 @@ def undo_change(run: str, version: int, change_id: int) -> dict:
     return summary(run)
 
 
+@_locked
 def accept_changes(run: str, version: int | None = None, change_id: int | None = None) -> dict:
     """Mark AI changes as reviewed and kept: one change, every change of one edit, or (no version) all of them."""
     state = load_state(run)
@@ -813,6 +909,7 @@ def _seed_auto_edits(run: str, state: dict):
     })
 
 
+@_locked
 def rename_file(run: str, rel: str, new_rel: str) -> dict:
     state = load_state(run)
     rel, new_rel = safe_rel(rel), safe_rel(new_rel)

@@ -746,7 +746,12 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     cm.on("change", () => { if (!settingText) onEdited(); });
     cm.on("cursorActivity", () => {
       if (ev.jumping) { $("selMenu").hidden = true; return; }   // a jump from the Evidence tab is not a selection for the chat
-      const s = cm.getSelection().trim(); if (s) setSelection(s, ed.open); placeSelMenu();
+      const raw = cm.getSelection(), s = raw.trim();
+      if (s) {   // where the selection is (UTF-16 offsets in the source, Code and Visual view alike)
+        const a = cm.indexFromPos(cm.getCursor("from")) + (raw.length - raw.trimStart().length);
+        setSelection(s, ed.open, { a, b: a + s.length });
+      }
+      placeSelMenu();
     });
     cm.on("scroll", () => { $("selMenu").hidden = true; });
     cm.on("cursorActivity", () => evAtCursor());
@@ -1144,6 +1149,15 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     try { ev.sources = (await apiGet("/evidence")).sources.filter(s => s.kind === "table"); }
     catch { ev.sources = []; }
     renderSources();
+    if (!ev.refreshDone && !ev.refresh && ev.sources.length) {   // after reopening: Undo stays available while it is safe
+      try {
+        const u = (await apiGet("/evidence/refresh")).undoable;
+        if (u && !ev.refreshDone && !ev.refresh) {
+          ev.refreshDone = { id: u.id, version: u.version, source: u.source, n: u.n, compileNote: u.compile_note };
+          renderRefreshDone();
+        }
+      } catch { /* the Undo offer is optional */ }
+    }
   }
   function renderSources() {
     const box = $("evSources"); box.innerHTML = "";
@@ -1510,7 +1524,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (rf.error) {
       st.appendChild(evEl("p", "ev-map-err", rf.error));
       if (rf.stale) { const b = evEl("button", "btn-sm", "Prepare again"); b.type = "button"; b.addEventListener("click", () => evRefreshStage(rf.file, rf.source)); st.appendChild(b); }
-      if (rf.compileErrors) {   // the new text adds LaTeX errors: show them, let the author decide
+      if (rf.compileErrors) {   // the new text adds LaTeX errors or builds no PDF: show why, let the author decide
         const list = evEl("ul", "ev-rf-errs");
         for (const e of rf.compileErrors) {
           const li = evEl("li", "");
@@ -1518,7 +1532,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
           if (e.file && e.line) li.appendChild(evJump({ path: e.file, line: e.line }));
           list.appendChild(li);
         }
-        st.appendChild(list);
+        if (rf.compileErrors.length) st.appendChild(list);
         const b = evEl("button", "btn-sm", "Apply anyway"); b.type = "button"; b.disabled = rf.busy;
         b.addEventListener("click", () => evRefreshApply(true)); st.appendChild(b);
       }
@@ -2469,12 +2483,12 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "s" || e.key === "Enter")) { e.preventDefault(); saveOrCompile(); }
   });
   ["select", "mouseup", "keyup"].forEach(ev => $("texEdit").addEventListener(ev, () => {
-    const ta = $("texEdit"); const s = ta.value.slice(ta.selectionStart, ta.selectionEnd).trim();
-    if (s) setSelection(s, ed.open);
+    const ta = $("texEdit"), raw = ta.value.slice(ta.selectionStart, ta.selectionEnd), s = raw.trim();
+    if (s) { const a = ta.selectionStart + (raw.length - raw.trimStart().length); setSelection(s, ed.open, { a, b: a + s.length }); }
   }));
   function saveOrCompile() { if (ed.dirty) saveFile(true); else compile(); }
-  function setSelection(s, file = null) {
-    ed.selection = s; ed.selFile = s ? file : null;
+  function setSelection(s, file = null, range = null) {
+    ed.selection = s; ed.selFile = s ? file : null; ed.selRange = s ? range : null;
     $("selChip").hidden = !s;
     $("selText").textContent = s ? `Selected in ${file}: ${s.replace(/\s+/g, " ").slice(0, 100)}` : "";
   }
@@ -2576,7 +2590,14 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (ed.busy) return;
     if (ed.dirty && !confirm("Discard your unsaved changes?")) { $("versionSel").value = String(ed.data.version); return; }
     try {
-      ed.data = await api("/restore", { version: n });
+      try {
+        ed.data = await api("/restore", { version: n });
+      } catch (err) {
+        // a version saved before versions kept their results: the server explains, the author decides
+        if (!/text only/i.test(err.message)) throw err;
+        if (!confirm(err.message)) { $("versionSel").value = String(ed.data.version); return; }
+        ed.data = await api("/restore", { version: n, text_only: true });
+      }
       ed.dirty = false;
       renderEditor();
       await refreshOpen();
@@ -3070,9 +3091,12 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     b.hidden = !show; if (!show) return;
     b.innerHTML = "";
     const head = document.createElement("div");
+    // a failed build keeps the last good PDF on screen: say which version it shows
+    const shown = !c.pdf && ed.data.pdf && ed.data.pdf_version && ed.data.pdf_version !== c.version
+      ? ` The PDF shown is from version ${ed.data.pdf_version}.` : "";
     head.textContent = c.errors.length
-      ? `LaTeX reported ${c.errors.length} error${c.errors.length > 1 ? "s" : ""}${c.pdf ? " (the PDF was still built)" : ""}:`
-      : `The PDF couldn't be built. ${c.message || ""}`;
+      ? `LaTeX reported ${c.errors.length} error${c.errors.length > 1 ? "s" : ""}${c.pdf ? " (the PDF was still built)" : " and no PDF was built"}.${shown}`
+      : `The PDF couldn't be built. ${c.message || ""}${shown}`;
     b.appendChild(head);
     if (c.errors.length) {
       const ul = document.createElement("ul");
@@ -3224,11 +3248,23 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (visual) visual.live.clear();
   }
 
+  // The selection's place in the saved file, in code points (Python counts those; JavaScript counts UTF-16 units),
+  // so an edit changes this occurrence of a repeated passage. null when it no longer matches the open file.
+  const codePoints = (t) => { let n = 0; for (const _ of t) n++; return n; };
+  function selectionSpanFor(selection, file, range) {
+    if (!selection || !range || !file || file !== ed.open) return null;
+    const doc = editor.get();
+    if (doc.slice(range.a, range.b) !== selection) return null;
+    const start = codePoints(doc.slice(0, range.a));
+    return { path: file, start, end: start + codePoints(selection), text: selection };
+  }
+
   async function send(text) {
     if (ed.busy || !ed.data) return;
     if (ed.attachments.some(a => a.status === "reading")) { alert("Wait until the attached files have been read."); return; }
     if (ed.dirty && !(await saveFile(false))) return;
     const id = ed.id, selection = ed.selection, selFile = ed.selFile, before = ed.data.version;
+    const selectionSpan = selectionSpanFor(selection, selFile, ed.selRange);
     const atts = ed.attachments.filter(a => a.status === "ready").map(a => ({ name: a.name, text: a.text }));
     ed.data.messages.push({ role: "user", text, selection: selection || undefined, selection_file: selFile || undefined,
                             attachments: atts.length ? atts.map(a => a.name) : undefined });
@@ -3237,7 +3273,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (isSmall()) setPane("chat");
     try {
       const d = await api("/chat", {
-        message: text, selection, open_path: selFile || ed.open || "", attachments: atts,
+        message: text, selection, selection_span: selectionSpan, open_path: selFile || ed.open || "", attachments: atts,
         model: $("edModel").value.trim(),
         reasoning: $("edReasoning").value,
         api_key: $("api_key").value.trim() || store.get("api_key") || "",

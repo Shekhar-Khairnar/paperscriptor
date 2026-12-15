@@ -9,9 +9,12 @@ every statement it affects.
    rewritten here. Numbers that match an old value but aren't linked to it are listed apart, as are figures whose
    caption names a changed result (an image can't be checked, only regenerated).
 2. apply(): the accepted replacements are written and the staged snapshot becomes active, as one version of the
-   project that records both. Right before writing, the paper and the active results must be what the proposal was
-   made from. A journal makes the file and database writes recoverable: an interrupted apply is rolled back.
-3. cancel() leaves the paper and the active results as they were. undo() restores both together.
+   project that records both. The new text is compiled first, outside the project's lock (other changes can
+   happen meanwhile); then, holding the lock, the paper and every source's active results and mapping must still
+   be what the proposal was made from (409 otherwise: prepare it again), and the files, results, history and
+   status are written under a recovery journal (paperscriptor/journal.py): an apply that stops half way is rolled
+   back as a whole, whether by an error or a crash.
+3. cancel() leaves the paper and the active results as they were. undo() restores both together, the same way.
 
 The original results file is never written to; snapshots keep its content as received.
 """
@@ -22,12 +25,11 @@ import hashlib
 import json
 import os
 import re
-import threading
 import time
 import uuid
 from typing import Any
 
-from .. import evidence
+from .. import evidence, journal, locking
 from ..workspace import build as wbuild
 from ..workspace import project as wsp
 from . import report as vreport
@@ -35,9 +37,7 @@ from .extract import reachable_files
 from .numerical import dec, show
 
 REFRESH_DIR = "refresh"
-JOURNAL = "journal.json"
-_locks: dict[str, threading.Lock] = {}
-_locks_guard = threading.Lock()
+JOURNAL = "journal.json"      # the journal of versions before the shared one (read by recover() only)
 
 
 class RefreshError(Exception):
@@ -47,19 +47,26 @@ class RefreshError(Exception):
         self.details = details or {}
 
 
-def _lock(run: str) -> threading.Lock:
-    with _locks_guard:
-        return _locks.setdefault(os.path.abspath(run), threading.Lock())
-
-
 def _dir(run: str) -> str:
     return os.path.join(run, evidence.store.EVIDENCE_DIR, REFRESH_DIR)
+
+
+def _rel(rid: str) -> str:
+    return f"{evidence.store.EVIDENCE_DIR}/{REFRESH_DIR}/{rid}.json"
 
 
 def _path(run: str, rid: str) -> str:
     if not re.fullmatch(r"r_[0-9a-f]{10}", rid or ""):
         raise RefreshError("Unknown refresh.", 404)
     return os.path.join(_dir(run), f"{rid}.json")
+
+
+def _base(store) -> dict:
+    """What a proposal depends on besides the text: every source's active snapshot and mapping (a calculation can
+    combine results of several sources)."""
+    return {s["id"]: [s["active_snapshot_id"], s["mapping_confirmed"],
+                      hashlib.sha256(json.dumps(s["mapping"], sort_keys=True).encode()).hexdigest()[:16]]
+            for s in store.list_sources()}
 
 
 def _save(run: str, prop: dict) -> None:
@@ -103,6 +110,7 @@ def stage(run: str, name: str, data, mapping=None, origin: str = "web") -> dict:
     if src["kind"] != "table" or not src["active_snapshot_id"]:
         raise RefreshError(f"'{name}' is not a results table.")
     old_snap = src["active_snapshot_id"]
+    base = _base(store)
     try:
         new = store.import_table(src["display_name"], data, mapping if mapping is not None else src["mapping"],
                                  origin=origin, confirm=bool(src["mapping_confirmed"]), activate=False)
@@ -112,7 +120,7 @@ def stage(run: str, name: str, data, mapping=None, origin: str = "web") -> dict:
     prop: dict[str, Any] = {
         "id": "r_" + uuid.uuid4().hex[:10], "created": time.time(), "status": "open",
         "source": src["display_name"], "source_id": src["id"], "old_snapshot": old_snap, "new_snapshot": new["id"],
-        "revision": vreport.manuscript_revision(files), "errors": new.get("errors") or [],
+        "revision": vreport.manuscript_revision(files), "base": base, "errors": new.get("errors") or [],
         "items": [], "possible": [], "figures": [], "diff": None,
     }
     if new["id"] == old_snap:
@@ -125,8 +133,10 @@ def stage(run: str, name: str, data, mapping=None, origin: str = "web") -> dict:
     new_obs = [o for o in old_obs if o["source_id"] != src["id"]] + store.observations(snapshot_id=new["id"])
     old_rep = vreport.verify_project(run, save=False, observations=old_obs)
     new_rep = vreport.verify_project(run, save=False, observations=new_obs)
-    if old_rep["revision"] != new_rep["revision"]:
+    if old_rep["revision"] != new_rep["revision"] or vreport.manuscript_revision(_paper_files(run)) != prop["revision"]:
         raise RefreshError("The paper changed while the refresh was prepared. Try again.", 409)
+    if _base(store) != base:
+        raise RefreshError("The results changed while the refresh was prepared. Try again.", 409)
     changed = {e["key"] for k in ("changed", "unit_changed", "removed", "duplicate") for e in diff[k]}
     key_of = {o["id"]: o["logical_key"] for o in old_obs + new_obs}
     prop["items"] = _items(old_rep["claims"], new_rep["claims"], changed, key_of)
@@ -297,14 +307,45 @@ def _figures(files: dict, diff: dict) -> list:
 
 
 # --------------------------------------------------------------------------- applying, cancelling, undoing
+def _blocks(check: dict | None) -> bool:
+    return check is not None and bool(check.get("blocking", check.get("new_errors")))
+
+
+def _replaced(prop: dict, patches: list, files: dict) -> dict:
+    """The new text of every file with an accepted replacement; 409 when a replaced passage changed."""
+    new_texts = {}
+    for path in sorted({p["patch"]["path"] for p in patches}):
+        text = files[path]
+        for it in sorted((p for p in patches if p["patch"]["path"] == path), key=lambda p: -p["patch"]["start"]):
+            pt = it["patch"]
+            if text[pt["start"]:pt["end"]] != pt["old"]:
+                raise RefreshError(f"{path}, line {pt['line']} no longer reads '{pt['old']}'. Prepare the refresh "
+                                   "again.", 409)
+            text = text[:pt["start"]] + pt["new"] + text[pt["end"]:]
+        new_texts[path] = text
+    return new_texts
+
+
+def _still_current(run: str, prop: dict, store) -> dict:
+    """The paper's files when the paper and every source's results are still what the proposal was made from."""
+    if store.get_source(prop["source_id"])["active_snapshot_id"] != prop["old_snapshot"] or \
+            ("base" in prop and _base(store) != prop["base"]):
+        raise RefreshError("The results changed since this refresh was prepared. Prepare it again.", 409)
+    files = _paper_files(run)
+    if vreport.manuscript_revision(files) != prop["revision"]:
+        raise RefreshError("The paper changed since this refresh was prepared. Prepare it again.", 409)
+    return files
+
+
 def apply(run: str, rid: str, accept: list | None = None, allow_new_errors: bool = False) -> dict:
     """Write the accepted replacements (None: all of them) and make the staged results active, as one version.
 
-    Before writing, the new text is compiled in run/build (never in the project) and its LaTeX errors are compared
-    with the current build's. New errors (or a PDF that is no longer produced) refuse the apply with code 422 and
-    the errors in details["compile"], unless allow_new_errors. Without a LaTeX engine the check is skipped and the
-    result says so."""
-    with _lock(run):
+    Before writing, the new text is compiled in run/build (never in the project) and compared with the current
+    build. New errors, a PDF that is no longer produced or a build that produces none refuse the apply with code
+    422 and the check in details["compile"], unless allow_new_errors. Without a LaTeX engine the check is skipped
+    and the result says so. The compile runs without the project's lock; everything is checked again under it."""
+    journal.recover(run)
+    with locking.project_lock(run):
         prop = get(run, rid)
         if prop["status"] != "open":
             raise RefreshError(f"This refresh is {prop['status']}; it can't be applied again.", 409)
@@ -313,49 +354,46 @@ def apply(run: str, rid: str, accept: list | None = None, allow_new_errors: bool
         if unknown:
             raise RefreshError(f"No replacement with id {', '.join(sorted(unknown))} in this refresh.")
         store = evidence.open_store(run)
-        if store.get_source(prop["source_id"])["active_snapshot_id"] != prop["old_snapshot"]:
-            raise RefreshError("The results changed since this refresh was prepared. Prepare it again.", 409)
-        files = _paper_files(run)
-        if vreport.manuscript_revision(files) != prop["revision"]:
-            raise RefreshError("The paper changed since this refresh was prepared. Prepare it again.", 409)
-        new_texts = dict()
-        for path in sorted({p["patch"]["path"] for p in patches}):
-            text = files[path]
-            for it in sorted((p for p in patches if p["patch"]["path"] == path), key=lambda p: -p["patch"]["start"]):
-                pt = it["patch"]
-                if text[pt["start"]:pt["end"]] != pt["old"]:
-                    raise RefreshError(f"{path}, line {pt['line']} no longer reads '{pt['old']}'. Prepare the refresh "
-                                       "again.", 409)
-                text = text[:pt["start"]] + pt["new"] + text[pt["end"]:]
-            new_texts[path] = text
+        new_texts = _replaced(prop, patches, _still_current(run, prop, store))
         state = wsp.load_state(run)
         for path, text in new_texts.items():
             wsp._check_main(state, path, text)
-        check = wbuild.compile_check(run, new_texts) if new_texts else None
-        if check and check["new_errors"] and not allow_new_errors:
-            raise RefreshError(f"{check['note']} Nothing was written.", 422, {"compile": check})
-        files = _paper_files(run)   # compiling takes time: the paper must still be what the proposal was made from
-        if vreport.manuscript_revision(files) != prop["revision"]:
+    check = wbuild.compile_check(run, new_texts) if new_texts else None
+    if check is not None and _blocks(check) and not allow_new_errors:
+        raise RefreshError(f"{check['note']} Nothing was written.", 422, {"compile": check})
+    with locking.project_lock(run):
+        prop = get(run, rid)   # another window may have applied or cancelled it meanwhile
+        if prop["status"] != "open":
+            raise RefreshError(f"This refresh is {prop['status']}; it can't be applied again.", 409)
+        files = _still_current(run, prop, store)
+        if _replaced(prop, patches, files) != new_texts:
             raise RefreshError("The paper changed since this refresh was prepared. Prepare it again.", 409)
         state = wsp.load_state(run)
         before = {p: files[p] for p in new_texts}
-        _journal(run, {"refresh": rid, "action": "apply", "files": before, "source_id": prop["source_id"],
-                       "snapshot": prop["old_snapshot"]})
-        for path, text in new_texts.items():
-            wsp._write(wsp._abs(run, path), text)
-        store.activate(prop["source_id"], prop["new_snapshot"])
-        n = wsp._commit(run, state, f"Refreshed results from {prop['source']}")
-        state["versions"][-1]["evidence"] = {"source_id": prop["source_id"], "from": prop["old_snapshot"],
-                                             "to": prop["new_snapshot"], "refresh": rid}
-        left = len([i for i in prop["items"] if i not in patches])
-        wsp._event(state, f"Refreshed results from {prop['source']}: {len(patches)} number"
-                          f"{'' if len(patches) == 1 else 's'} updated, {left} statement{'' if left == 1 else 's'} "
-                          f"left to review (version {n}).", n)
-        wsp.save_state(run, state)
-        prop.update(status="applied", applied=[p["id"] for p in patches], version=n, applied_at=time.time(),
-                    before=before, after={p: _sha(t) for p, t in new_texts.items()}, compile=check)
-        _save(run, prop)
-        _clear_journal(run)
+        journal.begin(run, f"the results refresh from {prop['source']}",
+                      ["paper/" + p for p in new_texts] + [_rel(rid)], {prop["source_id"]: prop["old_snapshot"]})
+        try:
+            for path, text in new_texts.items():
+                wsp._write(wsp._abs(run, path), text)
+            store.activate(prop["source_id"], prop["new_snapshot"], expect=prop["old_snapshot"], notify=False)
+            n = wsp._commit(run, state, f"Refreshed results from {prop['source']}")
+            state["versions"][-1]["evidence"] = {"source_id": prop["source_id"], "from": prop["old_snapshot"],
+                                                 "to": prop["new_snapshot"], "refresh": rid}
+            left = len([i for i in prop["items"] if i not in patches])
+            wsp._event(state, f"Refreshed results from {prop['source']}: {len(patches)} number"
+                              f"{'' if len(patches) == 1 else 's'} updated, {left} statement"
+                              f"{'' if left == 1 else 's'} left to review (version {n}).", n)
+            wsp.save_state(run, state)
+            prop.update(status="applied", applied=[p["id"] for p in patches], version=n, applied_at=time.time(),
+                        before=before, after={p: _sha(t) for p, t in new_texts.items()}, compile=check)
+            _save(run, prop)
+            journal.done(run)
+        except evidence.EvidenceError as e:
+            journal.rollback(run)
+            raise RefreshError(f"{e} Prepare the refresh again.", e.code)
+        except BaseException:
+            journal.rollback(run)
+            raise
     rep = vreport.verify_project(run)
     return {"refresh": _public(prop), "version": n, "compile": check,
             "report": {k: rep[k] for k in ("summary", "message", "revision")}}
@@ -364,7 +402,8 @@ def apply(run: str, rid: str, accept: list | None = None, allow_new_errors: bool
 def cancel(run: str, rid: str) -> dict:
     """Drop a prepared refresh: the paper and the active results stay as they are (the staged snapshot is kept,
     inactive, like any earlier snapshot)."""
-    with _lock(run):
+    journal.recover(run)
+    with locking.project_lock(run):
         prop = get(run, rid)
         if prop["status"] not in ("open", "unchanged"):
             raise RefreshError(f"This refresh is {prop['status']}; there is nothing to cancel.", 409)
@@ -375,7 +414,8 @@ def cancel(run: str, rid: str) -> dict:
 
 def undo(run: str, rid: str) -> dict:
     """Put back the paper's text and the previous results together, as a new version."""
-    with _lock(run):
+    journal.recover(run)
+    with locking.project_lock(run):
         prop = get(run, rid)
         if prop["status"] != "applied":
             raise RefreshError("Only an applied refresh can be undone.", 409)
@@ -388,20 +428,27 @@ def undo(run: str, rid: str) -> dict:
             raise RefreshError(f"{', '.join(edited)} changed since the refresh, so it can't be undone on its own. "
                                "Use the version history instead.", 409)
         state = wsp.load_state(run)
-        _journal(run, {"refresh": rid, "action": "undo", "files": current, "source_id": prop["source_id"],
-                       "snapshot": prop["new_snapshot"]})
-        for path, text in prop["before"].items():
-            wsp._write(wsp._abs(run, path), text)
-        store.activate(prop["source_id"], prop["old_snapshot"])
-        n = wsp._commit(run, state, f"Undid the results refresh from {prop['source']}")
-        state["versions"][-1]["evidence"] = {"source_id": prop["source_id"], "from": prop["new_snapshot"],
-                                             "to": prop["old_snapshot"], "refresh": rid}
-        wsp._event(state, f"Undid the results refresh from {prop['source']}: text and results are as before "
-                          f"(version {n}).", n)
-        wsp.save_state(run, state)
-        prop.update(status="undone", undone_version=n)
-        _save(run, prop)
-        _clear_journal(run)
+        journal.begin(run, f"undoing the results refresh from {prop['source']}",
+                      ["paper/" + p for p in prop["before"]] + [_rel(rid)], {prop["source_id"]: prop["new_snapshot"]})
+        try:
+            for path, text in prop["before"].items():
+                wsp._write(wsp._abs(run, path), text)
+            store.activate(prop["source_id"], prop["old_snapshot"], expect=prop["new_snapshot"], notify=False)
+            n = wsp._commit(run, state, f"Undid the results refresh from {prop['source']}")
+            state["versions"][-1]["evidence"] = {"source_id": prop["source_id"], "from": prop["new_snapshot"],
+                                                 "to": prop["old_snapshot"], "refresh": rid}
+            wsp._event(state, f"Undid the results refresh from {prop['source']}: text and results are as before "
+                              f"(version {n}).", n)
+            wsp.save_state(run, state)
+            prop.update(status="undone", undone_version=n)
+            _save(run, prop)
+            journal.done(run)
+        except evidence.EvidenceError as e:
+            journal.rollback(run)
+            raise RefreshError(str(e), e.code)
+        except BaseException:
+            journal.rollback(run)
+            raise
     vreport.verify_project(run)
     return {"refresh": _public(prop), "version": n}
 
@@ -415,37 +462,68 @@ def public(run: str, rid: str) -> dict:
     return _public(get(run, rid))
 
 
-# --------------------------------------------------------------------------- recovery journal
-def _journal(run: str, data: dict) -> None:
-    os.makedirs(_dir(run), exist_ok=True)
-    path = os.path.join(_dir(run), JOURNAL)
-    with open(path + ".part", "w", encoding="utf-8") as f:
-        json.dump(data, f)
-    os.replace(path + ".part", path)
-
-
-def _clear_journal(run: str) -> None:
+def undoable(run: str) -> dict | None:
+    """The latest applied refresh that undo() would still accept (its new results active, its files as it left
+    them), so the editor can offer Undo again after the project is reopened. None otherwise."""
+    if not os.path.isdir(_dir(run)):
+        return None
+    props = []
+    for name in os.listdir(_dir(run)):
+        if re.fullmatch(r"r_[0-9a-f]{10}\.json", name):
+            try:
+                props.append(get_raw(run, name[:-5]))
+            except (OSError, ValueError):
+                continue
+    applied = sorted((p for p in props if p.get("status") == "applied"), key=lambda p: p.get("applied_at") or 0)
+    if not applied:
+        return None
+    p = applied[-1]
     try:
-        os.remove(os.path.join(_dir(run), JOURNAL))
-    except FileNotFoundError:
-        pass
+        if evidence.open_store(run).get_source(p["source_id"])["active_snapshot_id"] != p["new_snapshot"]:
+            return None
+    except evidence.EvidenceError:
+        return None
+    if any(_sha(wsp._read(wsp._abs(run, path))) != sha for path, sha in (p.get("after") or {}).items()):
+        return None
+    return {"id": p["id"], "version": p.get("version"), "source": p["source"], "n": len(p.get("applied") or []),
+            "compile_note": (p.get("compile") or {}).get("note") or ""}
 
 
+# --------------------------------------------------------------------------- recovery
 def recover(run: str) -> bool:
-    """Roll back an apply or undo that was interrupted (crash, power loss): the files and the active results go back
-    to what they were before it started. True when something was rolled back."""
-    path = os.path.join(_dir(run), JOURNAL)
-    if not os.path.exists(path):
-        return False
+    """Roll back an apply or undo that was interrupted (a crash, a power cut): text, results, history and the
+    refresh's status go back to what they were before it started (paperscriptor/journal.py). Also reads the journal
+    of earlier versions. True when something was rolled back."""
+    legacy = os.path.join(_dir(run), JOURNAL)
+    if os.path.exists(legacy) and not locking.held(run):
+        with locking.project_lock(run):
+            if os.path.exists(legacy):
+                _recover_legacy(run, legacy)
+                return True
+    return journal.recover(run)
+
+
+def _recover_legacy(run: str, path: str) -> None:
+    """A journal written before the shared one: the files and results it saved, and the refresh's status to match."""
     with open(path, encoding="utf-8") as f:
         j = json.load(f)
     for rel, text in j["files"].items():
         wsp._write(wsp._abs(run, rel), text)
     if evidence.has_store(run):
-        evidence.open_store(run).activate(j["source_id"], j["snapshot"])
+        evidence.open_store(run).activate(j["source_id"], j["snapshot"], notify=False)
+    try:
+        prop = get_raw(run, j["refresh"])
+        prop["status"] = "open" if j.get("action") == "apply" else "applied"
+        _save(run, prop)
+    except (RefreshError, OSError, ValueError, KeyError):
+        pass
     state = wsp.load_state(run)
     n = wsp._commit(run, state, "Rolled back an interrupted results refresh")
     wsp._event(state, f"A results refresh was interrupted; text and results were put back as they were (version {n}).", n)
     wsp.save_state(run, state)
-    _clear_journal(run)
-    return True
+    os.remove(path)
+
+
+def get_raw(run: str, rid: str) -> dict:
+    with open(_path(run, rid), encoding="utf-8") as f:
+        return json.load(f)

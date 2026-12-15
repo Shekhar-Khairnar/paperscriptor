@@ -49,7 +49,7 @@ import time
 
 import json
 
-from . import config, evidence, ingest, latex, llm, net, pipeline, server, workspace
+from . import config, evidence, ingest, journal, latex, llm, locking, net, pipeline, server, workspace
 from .evidence import experiments
 from .verification import refresh as vrefresh
 
@@ -85,7 +85,10 @@ def resolve(project: str) -> str:
         if len(hits) > 1:
             raise CliError(f"'{project}' matches several papers: {', '.join(hits)}")
         pid = hits[0]
-    return workspace.run_dir(config.RUNS_DIR, pid)
+    run = workspace.run_dir(config.RUNS_DIR, pid)
+    if journal.recover(run):   # a change that was interrupted is rolled back before anything else
+        print("A change that was interrupted earlier was rolled back first.", file=sys.stderr)
+    return run
 
 
 def read_doc(path: str, keep: list | None = None) -> str:
@@ -390,8 +393,16 @@ def cmd_restore(args):
         if not older:
             raise CliError("Nothing to undo.")
         target = max(older)
-    d = workspace.restore(run, target)
-    print(f"Went back to version {target} (saved as version {d['version']}).")
+    try:
+        d = workspace.restore(run, target, text_only=args.text_only)
+    except workspace.WorkspaceError as e:
+        if e.code == 409 and "text only" in str(e):
+            raise CliError(f"{e} Add --text-only to do that.")
+        raise
+    results = f" and the results of {', '.join(d['restored_results'])}" if d.get("restored_results") else ""
+    print(f"Went back to version {target}{results} (saved as version {d['version']}).")
+    if d.get("results_note"):
+        print(d["results_note"])
     return 0
 
 
@@ -780,13 +791,17 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("project")
     v.set_defaults(func=cmd_versions)
 
-    u = sub.add_parser("undo", help="go back to the previous version")
+    u = sub.add_parser("undo", help="go back to the previous version (its text and its results)")
     u.add_argument("project")
+    u.add_argument("--text-only", action="store_true", help="for a version saved before versions kept their "
+                   "results: bring back the text only, and leave the active results as they are")
     u.set_defaults(func=cmd_restore, version=None)
 
-    r = sub.add_parser("restore", help="go back to a specific version")
+    r = sub.add_parser("restore", help="go back to a specific version (its text and its results)")
     r.add_argument("project")
     r.add_argument("version", type=int)
+    r.add_argument("--text-only", action="store_true", help="for a version saved before versions kept their "
+                   "results: bring back the text only, and leave the active results as they are")
     r.set_defaults(func=cmd_restore)
 
     e = sub.add_parser("export", help="save the project as a .zip (for Overleaf), or the PDF with --pdf")
@@ -872,7 +887,7 @@ def main(argv=None) -> int:
     try:
         return args.func(args) or 0
     except (CliError, workspace.WorkspaceError, ingest.InputError, evidence.EvidenceError, vrefresh.RefreshError,
-            FileNotFoundError) as e:
+            locking.ProjectBusy, FileNotFoundError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 2
 

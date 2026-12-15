@@ -154,7 +154,8 @@ class _Ctx:
         basis = f"{kind}|{anchor['path']}|{anchor['sentence']}|{anchor['text']}|{reason}"
         f = {"claim_id": "k_" + hashlib.sha256(basis.encode()).hexdigest()[:12], "type": "consistency",
              "kind": kind, "status": status, "reason": reason, "anchor": anchor, "message": message,
-             "mentions": mentions[:6], "context": context or {}, "evidence": [], "calculation": None}
+             "mentions": mentions[:6], "context": context or {}, "evidence": [], "calculation": None,
+             "context_hash": hashlib.sha256(anchor["sentence"].encode()).hexdigest()[:16]}
         f.update(extra)
         self.findings.append(f)
 

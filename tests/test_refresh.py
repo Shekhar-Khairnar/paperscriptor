@@ -171,8 +171,8 @@ prop = refresh.stage(run, "results.csv", NEW)
 real_activate = evidence.EvidenceStore.activate
 
 
-def crash(self, ref, snapshot_id):
-    raise OSError("power cut")
+def crash(self, ref, snapshot_id, **kw):
+    raise OSError("disk full")
 
 
 evidence.EvidenceStore.activate = crash
@@ -182,10 +182,8 @@ try:
 except OSError:
     pass
 evidence.EvidenceStore.activate = real_activate
-assert paper(run) != before                                    # the files were half written ...
-assert refresh.recover(run) and paper(run) == before and active(run) == snap0   # ... and are put back
-assert "interrupted" in workspace.load_state(run)["messages"][-1]["text"]
-assert not refresh.recover(run)
+assert paper(run) == before and active(run) == snap0          # the half-written files were put back at once
+assert not refresh.recover(run)                                # (crashes: tests/test_transactions.py)
 assert refresh.get(run, prop["id"])["status"] == "open"
 refresh.apply(run, prop["id"])                                 # and the refresh can still be applied
 assert active(run) == prop["new_snapshot"]
@@ -357,7 +355,7 @@ MODE.update(nopdf=True)
 pid, run = project()
 prop = refresh.stage(run, "results.csv", NEW)
 e = failure(refresh.apply, run, prop["id"])
-assert e.code == 422 and e.details["compile"]["pdf_lost"] and "no PDF is produced" in str(e), str(e)
+assert e.code == 422 and e.details["compile"]["pdf_lost"] and "no longer produces a PDF" in str(e), str(e)
 assert e.details["compile"]["new_errors"][0]["message"].startswith("Fatal error")
 MODE.clear()
 
