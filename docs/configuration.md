@@ -10,14 +10,28 @@
 
 ## Local models
 
-Install [Ollama](https://ollama.com), run `ollama pull qwen3:14b`, then type `ollama/qwen3:14b` in the model boxes,
-or pass `--writer ollama/qwen3:14b`. `paperscriptor models` lists what you have installed. Local models need no
-API key.
+The home page's **Models** card switches between **Local · this computer** and **Online · OpenRouter**.
 
-**Models from Hugging Face:** on the home page open "Run a model on this computer", paste a GGUF repo (for example
-`bartowski/Inkling-2-Mini-GGUF`) and pick a build: the app marks the largest one that fits your GPU, downloads it
-through Ollama and tests that it writes text. Or: `paperscriptor pull bartowski/Inkling-2-Mini-GGUF`. With a local
-writer, Careful mode double-checks with the same local model, so nothing leaves your computer.
+**Local** needs [Ollama](https://ollama.com) installed and running; no API key. The model boxes list:
+
+- **Inkling 2 Mini**, always. If it isn't on this computer yet, *Download Inkling 2 Mini* fetches the largest build of
+  `bartowski/Inkling-2-Mini-GGUF` that fits your GPU (without an NVIDIA GPU you pick the build) and tests that it
+  writes text. An installed copy is recognised by name, so a computer that already has it uses it straight away.
+- Every model already installed in Ollama on the computer the app runs on, with its size.
+
+To use any other model, type its Ollama name (`qwen3:14b`, `llama3.2`) or a Hugging Face GGUF repo under *Add a model
+by name*: it is selected if it is installed, otherwise Ollama downloads it. *Pick a build from Hugging Face* lets you
+choose the build yourself. On the command line: `paperscriptor pull bartowski/Inkling-2-Mini-GGUF`,
+`--writer ollama/qwen3:14b`, and `paperscriptor models` to list what is installed. With a local writer, Careful mode
+double-checks with the same local model, so nothing leaves your computer.
+
+**Online** lists no models until you add some: type an OpenRouter id such as `openai/gpt-oss-120b` under *Add a model
+by name* (it is saved in the browser; click it under the box to remove it). The OpenRouter key is only sent in this
+mode. In the editor's chat, the model picker shows both sections; *Other model…* takes any name, and a name without a
+`/` is treated as an Ollama model.
+
+The command line keeps its own defaults (`--writer`, `--search`): `openai/gpt-6-luna` and `inkling-2-small` on
+OpenRouter.
 
 Local models cost nothing but need a capable machine. 14B+ models work best for writing; smaller ones are fine for
 quick edits.

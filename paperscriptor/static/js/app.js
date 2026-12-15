@@ -30,10 +30,12 @@
       for (const k of ["writer_model", "editor_model"]) if (OLD_WRITERS.includes(store.get(k))) store.del(k);
       store.set("writer_v2", "1");
     }
-    $("writer_model").value = store.get("writer_model") || cfg.default_writer;
     $("reasoning").value = store.get("reasoning") ?? (cfg.default_reasoning || "");
     if (OLD_DEFAULTS.includes(store.get("search_model"))) store.del("search_model");  // forget an old default
-    $("search_model").value = store.get("search_model") || cfg.default_search;
+    // the model boxes are filled by loadModels(): Local (Ollama) or Online (OpenRouter), whichever was used last
+    $("writer_model").value = store.get(`writer_model_${modelSource()}`) || store.get("writer_model") || "";
+    $("search_model").value = store.get(`search_model_${modelSource()}`) || store.get("search_model") || "";
+    showModels();
     $("cutoff").value = store.get("cutoff") || cfg.default_cutoff;
     $("envHint").hidden = !cfg.env_key;
     // Old servers don't send this flag at all; the editor endpoints they lack are a sure sign too
@@ -51,7 +53,6 @@
     if (cfg.network) showNetwork(cfg.network);
     loadModels();
     fetch("/api/prices").then(r => r.json()).then(d => { prices = d.prices || {}; showPrices(); }).catch(() => {});
-    defaultModel = cfg.default_writer;
     const last = (location.hash.match(/run=(\w+)/) || [])[1] || store.get("job_id");
     if (last) resume(last);
     loadPapers();
@@ -336,10 +337,24 @@
     const custom = $("template").value === "__custom__";
     if (custom && !tplFiles.length) { showError("Choose your LaTeX template files, or pick a built-in template."); $("tplFilesBtn").focus(); return; }
 
-    const key = $("api_key").value.trim();
+    const src = modelSource();
+    if (models.loaded) {
+      const used = [$("writer_model").value.trim()].concat($("use_literature").checked ? [$("search_model").value.trim()] : []);
+      if (src === "online" && used.some(m => !m)) {
+        showError("Add an online model first (its OpenRouter id), or switch to Local."); $("addModel").focus(); return;
+      }
+      if (src === "local") {
+        if (!models.ollama) { showError("Ollama isn't running on this computer. Start it and click Check again, or switch to Online."); return; }
+        const missing = used.map(findLocal).find(m => m && !m.installed);
+        if (missing) { showError(`Download ${missing.label || missing.id} first (button above), or pick another local model.`); return; }
+      }
+    }
+    const key = src === "online" ? $("api_key").value.trim() : "";  // local runs send nothing to OpenRouter
     if ($("remember").checked && key) store.set("api_key", key);
-    store.set("writer_model", $("writer_model").value.trim());
-    store.set("search_model", $("search_model").value.trim());
+    for (const id of HOME_PICKERS) {
+      const v = $(id).value.trim();
+      if (v) { store.set(id, v); store.set(`${id}_${src}`, v); }
+    }
     store.set("reasoning", $("reasoning").value);
     store.set("cutoff", $("cutoff").value);
 
@@ -481,26 +496,206 @@
   // Papers list and import
   // =====================================================================
   let defaultModel = "";
-  let modelChoices = [];
 
-  // Model boxes: a dropdown with the short list, plus "Other model..." that reveals a text box for any id
+  // ----- Models, in two sections: Local (Ollama on this computer) and Online (OpenRouter) -----
+  // Local lists Inkling 2 Mini (offered for download when it isn't installed) and every model Ollama already has on
+  // this computer. Online lists the OpenRouter ids added by name in this browser. The home page uses one section at a
+  // time; the editor's picker shows both.
+  let models = { local: [], online: [], ollama: false, url: "", loaded: false };
+  const HOME_PICKERS = ["writer_model", "search_model"];
+  const isLocalId = (m) => (m || "").toLowerCase().startsWith("ollama/");
+
+  function myOnline() {
+    try { return JSON.parse(store.get("online_models") || "[]").filter(x => typeof x === "string" && x); } catch { return []; }
+  }
+  function setMyOnline(ids) { store.set("online_models", JSON.stringify([...new Set(ids)])); }
+  function onlineList() {
+    const shipped = models.online.map(m => m.id);
+    return models.online.concat(myOnline().filter(id => !shipped.includes(id)).map(id => ({ id, label: "" })));
+  }
+  function modelSource() {
+    const s = store.get("model_source");
+    if (s === "local" || s === "online") return s;
+    const w = store.get("writer_model");
+    return w && !isLocalId(w) ? "online" : "local";  // a new computer starts on Local
+  }
+  function findLocal(id) {  // Ollama adds ":latest" to a name given without a tag
+    const low = (id || "").toLowerCase();
+    return low ? models.local.find(m => m.id.toLowerCase() === low || m.id.toLowerCase() === low + ":latest") : undefined;
+  }
+  function modelText(m) {
+    if (!isLocalId(m.id)) return m.label ? `${m.id} · ${m.label}` : m.id;
+    const name = m.label || m.id.slice("ollama/".length);
+    if (!m.installed) return `${name} · not downloaded yet`;
+    return name + (m.size_gb ? ` · ${m.size_gb} GB` : "");
+  }
+  const optionsHtml = (list) => list.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(modelText(m))}</option>`).join("");
+
   function loadModels() {
     return fetch("/api/models").then(r => r.json()).then(d => {
-      modelChoices = d.models;
-      ["writer_model", "search_model", "edModel"].forEach(modelPicker);  // also rebuilds the lists after a download
-      showPrices();
-      if (d.local && d.local.length) {
-        $("localHint").textContent = `Local models found: ${d.local.slice(0, 3).join(", ")}${d.local.length > 3 ? "…" : ""}`;
-      }
-    }).catch(() => {});
+      models = { local: d.local || [], online: d.online || [], ollama: !!d.ollama, url: d.ollama_url || "", loaded: true };
+      defaultModel = (models.local[0] || {}).id || "";
+      // an online model this browser used before stays in the Online list
+      for (const v of [...HOME_PICKERS.map(k => store.get(k)), store.get("editor_model")])
+        if (v && !isLocalId(v) && !onlineList().some(m => m.id === v)) setMyOnline(myOnline().concat(v));
+      showModels();  // also rebuilds the lists after a download
+      edPicker();
+    }).catch(() => { models.loaded = true; showModels(); });
   }
 
-  // ----- local models from Hugging Face, downloaded and run by Ollama -----
-  $("hfFind").addEventListener("click", async () => {
-    const repo = $("hfRepo").value.trim(); if (!repo) return;
+  function showModels() {
+    const src = modelSource(), local = src === "local";
+    for (const b of document.querySelectorAll(".src-seg button")) b.setAttribute("aria-selected", String(b.dataset.src === src));
+    $("localPanel").hidden = !local; $("onlinePanel").hidden = local; $("hfBox").hidden = !local;
+    $("srcSub").textContent = local
+      ? "Free, and your paper never leaves this computer. Ollama runs the models."
+      : "Models run on OpenRouter's servers and are billed to your OpenRouter account.";
+    $("addModel").placeholder = local ? "Ollama name, e.g. qwen3:14b or llama3.2" : "OpenRouter id, e.g. openai/gpt-oss-120b";
+    $("addHint").textContent = local
+      ? "Type the name of any Ollama model (or a Hugging Face GGUF repo). If it isn't on this computer yet, Ollama downloads it."
+      : "Type any model id from openrouter.ai/models. It is saved in this browser.";
+    const n = models.local.filter(m => m.installed).length;
+    $("ollamaState").textContent = !models.loaded ? "Looking for Ollama on this computer…"
+      : models.ollama ? `Ollama is running on this computer with ${n} model${n === 1 ? "" : "s"} installed.`
+      : `Ollama isn't running${models.url ? ` (looked at ${models.url})` : ""}. Install it from ollama.com, start it, then check again.`;
+    $("ollamaRetry").hidden = !models.loaded || models.ollama;
+
+    const list = local ? models.local : onlineList();
+    for (const id of HOME_PICKERS) {
+      const sel = $(id + "Pick");
+      sel.innerHTML = list.length ? optionsHtml(list)
+        : `<option value="">${!models.loaded ? "Looking for models…" : local ? "Couldn't list local models" : "No online models yet: add one below"}</option>`;
+      if (!models.loaded) continue;  // keep the remembered choice until the lists arrive
+      const match = (v) => local ? (findLocal(v) || {}).id : (list.find(m => m.id === v) || {}).id;
+      const pick = match($(id).value) || match(store.get(`${id}_${src}`)) || (list[0] || {}).id || "";
+      sel.value = pick; $(id).value = pick;
+    }
+    renderMyModels();
+    showModelNote();
+    showPrices();
+  }
+  for (const b of document.querySelectorAll(".src-seg button")) b.addEventListener("click", () => {
+    store.set("model_source", b.dataset.src); showModels();
+  });
+  for (const id of HOME_PICKERS) $(id + "Pick").addEventListener("change", () => {
+    const v = $(id + "Pick").value; $(id).value = v;
+    if (v) { store.set(id, v); store.set(`${id}_${modelSource()}`, v); }
+    showModelNote(); showPrices();
+  });
+  $("ollamaRetry").addEventListener("click", () => { $("ollamaState").textContent = "Looking for Ollama…"; loadModels(); });
+
+  // A chosen local model that isn't downloaded yet (Inkling 2 Mini on a new computer): offer the download
+  function showModelNote() {
+    let text = "", starter = false;
+    if (modelSource() === "local" && models.ollama) {
+      const missing = HOME_PICKERS.map(id => findLocal($(id).value)).find(m => m && !m.installed);
+      if (missing) {
+        text = `${missing.label || missing.id} isn't on this computer yet. Download it once (a few GB); after that it runs offline.`;
+        starter = !!missing.repo;
+      }
+    } else if (modelSource() === "online" && !onlineList().length) {
+      text = "No online models yet. Add the OpenRouter id of the model you want below, for example openai/gpt-oss-120b.";
+    }
+    $("modelNote").hidden = !text; $("modelNoteText").textContent = text; $("starterGet").hidden = !starter;
+  }
+  $("starterGet").addEventListener("click", async () => {
+    const m = models.local.find(x => x.repo && !x.installed); if (!m) return;
+    $("hfBox").open = true; $("hfRepo").value = m.repo;
+    const d = await findBuilds(m.repo);
+    if (d && d.best) startPull(`hf.co/${d.repo}:${d.best}`);  // the largest build that fits the GPU
+    else if (d) { $("hfProgress").hidden = false; $("hfBar").hidden = true;
+                  $("hfStatus").textContent = "Pick a build that fits your computer's memory, then click Download."; }
+  });
+
+  // Add a model by name: Local downloads it through Ollama if needed; Online saves the OpenRouter id in this browser
+  async function addModel() {
+    const raw = $("addModel").value.trim(); if (!raw) return;
+    const say = (t) => { $("addHint").textContent = t; };
+    if (modelSource() === "online") {
+      const id = raw.replace(/^https?:\/\/(www\.)?openrouter\.ai\//i, "").replace(/\/+$/, "");
+      if (isLocalId(id)) { say("That is a local model: switch to Local to use it."); return; }
+      if (!/^[\w.-]+\/[\w.:@~-]+$/.test(id)) { say("An OpenRouter id looks like provider/model, for example openai/gpt-oss-120b."); return; }
+      setMyOnline(myOnline().concat(id));
+      $("addModel").value = ""; $("writer_model").value = id; store.set("writer_model_online", id);
+      showModels(); edPicker();
+      say(`Added ${id}. It is in both model lists and selected for writing.`);
+      return;
+    }
+    const name = raw.replace(/^ollama\//i, "");
+    const have = findLocal("ollama/" + name);
+    if (have && have.installed) {
+      $("writer_model").value = have.id; store.set("writer_model_local", have.id); showModels();
+      say(`${have.id.slice("ollama/".length)} is already on this computer, so it is selected for writing.`);
+      return;
+    }
+    if (!models.ollama) { say("Start Ollama first, then add the model again."); return; }
+    $("addModel").value = "";
+    say(`Downloading ${name} through Ollama…`);
+    startPull(name);
+  }
+  $("addModelBtn").addEventListener("click", addModel);
+  $("addModel").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addModel(); } });
+
+  // Online models added by name, each with a remove button
+  function renderMyModels() {
+    const mine = modelSource() === "online" ? myOnline() : [];
+    $("myModels").hidden = !mine.length;
+    $("myModels").innerHTML = mine.map(id =>
+      `<button type="button" class="btn-sm" data-id="${escapeHtml(id)}" aria-label="Remove ${escapeHtml(id)}">${escapeHtml(id)} ✕</button>`).join("");
+  }
+  $("myModels").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-id]"); if (!b) return;
+    const id = b.dataset.id;
+    setMyOnline(myOnline().filter(x => x !== id));
+    for (const k of ["writer_model", "search_model", "editor_model", "writer_model_online", "search_model_online"])
+      if (store.get(k) === id) store.del(k);
+    for (const k of HOME_PICKERS) if ($(k).value === id) $(k).value = "";
+    if ($("edModel").value === id) $("edModel").value = "";
+    showModels(); edPicker();
+  });
+
+  // The editor's picker: both sections, plus "Other model…" for any name
+  function edPicker() {
+    const input = $("edModel");
+    let sel = $("edModelPick");
+    if (!sel) {
+      sel = document.createElement("select");
+      sel.id = "edModelPick";
+      input.parentNode.insertBefore(sel, input);
+      const label = document.querySelector('label[for="edModel"]');
+      if (label) label.htmlFor = sel.id;
+      input.placeholder = "Ollama name (qwen3:14b) or OpenRouter id";
+      input.setAttribute("aria-label", "Other model");
+      sel.addEventListener("change", () => {
+        if (sel.value === "__other__") { input.hidden = false; input.value = ""; input.focus(); return; }
+        input.value = sel.value; input.hidden = true;
+        input.dispatchEvent(new Event("change"));
+      });
+    }
+    const online = onlineList();
+    sel.innerHTML = `<optgroup label="Local · this computer">${optionsHtml(models.local)}</optgroup>`
+      + `<optgroup label="Online · OpenRouter">${online.length ? optionsHtml(online) : '<option value="" disabled>None added yet</option>'}</optgroup>`
+      + `<option value="__other__">Other model…</option>`;
+    syncEdPicker();
+  }
+  function syncEdPicker() {
+    const input = $("edModel"), sel = $("edModelPick");
+    if (!sel) return;
+    if (!input.value) input.value = store.get("editor_model") || store.get("writer_model") || defaultModel;
+    const local = isLocalId(input.value) && findLocal(input.value);
+    if (local) input.value = local.id;
+    const known = !!input.value && [...sel.options].some(o => o.value === input.value && !o.disabled);
+    sel.value = known ? input.value : "__other__";
+    input.hidden = known;
+  }
+
+  // ----- local models from Hugging Face or the Ollama library, downloaded and run by Ollama -----
+  async function findBuilds(repo) {
     $("hfFind").disabled = true; $("hfStatus").textContent = ""; $("hfProgress").hidden = true;
+    let d = null;
     try {
-      const r = await fetch(`/api/hf/files?repo=${encodeURIComponent(repo)}`), d = await r.json();
+      const r = await fetch(`/api/hf/files?repo=${encodeURIComponent(repo)}`);
+      d = await r.json();
       if (!r.ok) throw new Error(d.detail || "Couldn't read that model.");
       if (!d.files.length) throw new Error("This model has no GGUF files. Look for a repo whose name ends in -GGUF.");
       $("hfQuant").innerHTML = d.files.map(f => {
@@ -510,20 +705,24 @@
       }).join("");
       if (d.best) $("hfQuant").value = `hf.co/${d.repo}:${d.best}`;
       $("hfFiles").hidden = false;
-    } catch (err) { $("hfProgress").hidden = false; $("hfBar").hidden = true; $("hfStatus").textContent = err.message; }
+    } catch (err) { d = null; $("hfProgress").hidden = false; $("hfBar").hidden = true; $("hfStatus").textContent = err.message; }
     $("hfFind").disabled = false;
-  });
-  $("hfPull").addEventListener("click", async () => {
-    $("hfPull").disabled = true; $("hfUse").hidden = true;
+    return d;
+  }
+  $("hfFind").addEventListener("click", () => { const repo = $("hfRepo").value.trim(); if (repo) findBuilds(repo); });
+  $("hfPull").addEventListener("click", () => startPull($("hfQuant").value));
+  async function startPull(name) {
+    $("hfPull").disabled = true; $("addModelBtn").disabled = true; $("starterGet").disabled = true; $("hfUse").hidden = true;
     $("hfProgress").hidden = false; $("hfBar").hidden = false; $("hfBar").value = 0; $("hfStatus").textContent = "Starting…";
     try {
       const r = await fetch("/api/ollama/pull", { method: "POST", headers: { "Content-Type": "application/json" },
-                                                 body: JSON.stringify({ name: $("hfQuant").value }) });
+                                                 body: JSON.stringify({ name }) });
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || "The download didn't start.");
       pollPull();
-    } catch (err) { $("hfStatus").textContent = err.message; $("hfPull").disabled = false; }
-  });
+    } catch (err) { $("hfStatus").textContent = err.message; pullDone(); }
+  }
+  function pullDone() { $("hfPull").disabled = false; $("addModelBtn").disabled = false; $("starterGet").disabled = false; }
   async function pollPull() {
     let d;
     try { d = await (await fetch("/api/ollama/pull")).json(); } catch { setTimeout(pollPull, 2000); return; }
@@ -532,48 +731,21 @@
       : d.status === "success" ? `Ready: ${d.model}`
       : d.total ? `${d.status}: ${(d.completed / 1e9).toFixed(1)} of ${(d.total / 1e9).toFixed(1)} GB` : d.status;
     if (d.running) { setTimeout(pollPull, 1000); return; }
-    $("hfPull").disabled = false;
+    pullDone();
     if (d.status === "success") {
       $("hfBar").value = 100; await loadModels();
       $("hfUse").hidden = false; $("hfUse").dataset.model = d.model;
     }
   }
   $("hfUse").addEventListener("click", () => {
-    const m = $("hfUse").dataset.model; if (!m) return;
-    for (const id of ["writer_model", "search_model"]) { $(id).value = m; store.set(id, m); syncModelPicker(id); }
-    store.set("editor_model", m); $("edModel").value = m; syncModelPicker("edModel");
-    showPrices();
-    $("hfStatus").textContent = `Using ${m} for writing, paper search and Careful mode.`;
+    let m = $("hfUse").dataset.model; if (!m) return;
+    m = (findLocal(m) || { id: m }).id;
+    store.set("model_source", "local");
+    for (const id of HOME_PICKERS) { $(id).value = m; store.set(id, m); store.set(id + "_local", m); }
+    store.set("editor_model", m); $("edModel").value = m;
+    showModels(); edPicker();
+    $("hfStatus").textContent = `Using ${m.slice("ollama/".length)} for writing, paper search and Careful mode.`;
   });
-
-  function modelPicker(id) {
-    const input = $(id);
-    let sel = $(id + "Pick");
-    if (!sel) {
-      sel = document.createElement("select");
-      sel.id = id + "Pick";
-      input.parentNode.insertBefore(sel, input);
-      const label = document.querySelector(`label[for="${id}"]`);
-      if (label) label.htmlFor = sel.id;
-      input.placeholder = "Any OpenRouter model id, or ollama/<model>";
-      input.setAttribute("aria-label", "Other model id");
-      sel.addEventListener("change", () => {
-        if (sel.value === "__other__") { input.hidden = false; input.value = ""; input.focus(); }
-        else { input.value = sel.value; input.hidden = true; }
-        input.dispatchEvent(new Event("change"));
-      });
-    }
-    sel.innerHTML = modelChoices.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.id)} · ${escapeHtml(m.label)}</option>`).join("")
-      + `<option value="__other__">Other model…</option>`;
-    syncModelPicker(id);
-  }
-  function syncModelPicker(id) {
-    const input = $(id), sel = $(id + "Pick");
-    if (!sel) return;
-    const known = modelChoices.some(m => m.id === input.value);
-    sel.value = known ? input.value : "__other__";
-    input.hidden = known;
-  }
   const OLD_DEFAULTS = ["google/gemini-3-flash-preview"];
   const OLD_WRITERS = ["thinkingmachines/inkling-2-small"];
 
@@ -2236,7 +2408,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     }
     $("edModel").value = store.get("editor_model") || store.get("writer_model") || defaultModel;
     $("edReasoning").value = store.get("editor_reasoning") ?? store.get("reasoning") ?? "";
-    syncModelPicker("edModel");
+    syncEdPicker();
     $("zipLink").href = `/api/projects/${id}/zip`;
     $("pdfLink").hidden = true;
     setPane(isSmall() ? "chat" : "source");
@@ -3182,7 +3354,12 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   $("prompt").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!ed.busy) $("composer").requestSubmit(); }
   });
-  $("edModel").addEventListener("change", () => store.set("editor_model", $("edModel").value.trim()));
+  $("edModel").addEventListener("change", () => {
+    let v = $("edModel").value.trim();
+    if (v && !v.includes("/")) v = $("edModel").value = "ollama/" + v;  // "qwen3:14b": an Ollama name (OpenRouter ids have a "/")
+    store.set("editor_model", v);
+    if (v && !isLocalId(v) && !onlineList().some(m => m.id === v)) { setMyOnline(myOnline().concat(v)); showModels(); edPicker(); }
+  });
   $("edReasoning").addEventListener("change", () => store.set("editor_reasoning", $("edReasoning").value));
   $("composer").addEventListener("submit", (e) => {
     e.preventDefault();

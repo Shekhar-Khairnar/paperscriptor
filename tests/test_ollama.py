@@ -109,17 +109,29 @@ assert "New." in c.get(f"/api/projects/{pid}/file", params={"path": "main.tex"})
 d = c.post(f"/api/projects/{pid}/chat", json={"message": "x", "model": "google/gemini-3-flash-preview"})
 assert d.status_code == 400 and "local model" in d.json()["detail"]
 
-# ---- 7. model picker lists local models first ----
+# ---- 7. model picker: Local (Inkling 2 Mini + whatever Ollama has) and Online (empty until the user adds ids) ----
+TAGS = [{"name": "qwen3:14b", "size": 9_300_000_000}, {"name": "llama3.1:8b", "size": 4_900_000_000}]
 class Tags:
-    def json(self): return {"models": [{"name": "qwen3:14b"}, {"name": "llama3.1:8b"}]}
+    def json(self): return {"models": TAGS}
 orig_get = server.requests.get
 server.requests.get = lambda url, timeout=None: Tags() if "/api/tags" in url else (_ for _ in ()).throw(Exception("offline"))
 m = c.get("/api/models").json()
-assert m["local"] == ["ollama/llama3.1:8b", "ollama/qwen3:14b"], m
-assert [x["id"] for x in m["models"][:2]] == m["local"] and m["models"][0]["label"].startswith("Local"), m
-assert [x["id"] for x in m["models"][2:]] == [i for i, _ in config.RECOMMENDED_MODELS]          # short list, no full catalog
-assert not any("gemini" in x["id"] or "claude" in x["id"] for x in m["models"])
-assert len(m["models"]) == 2 + len(config.RECOMMENDED_MODELS)
+assert m["ollama"] is True and m["online"] == [], m                                          # no cloud models listed
+starter = m["local"][0]
+assert starter["label"] == "Inkling 2 Mini" and not starter["installed"], starter              # not downloaded yet
+assert starter["id"] == "ollama/hf.co/bartowski/Inkling-2-Mini-GGUF" and starter["repo"] == "bartowski/Inkling-2-Mini-GGUF"
+assert [x["id"] for x in m["local"][1:]] == ["ollama/llama3.1:8b", "ollama/qwen3:14b"], m      # this computer's models
+assert all(x["installed"] for x in m["local"][1:]) and m["local"][2]["size_gb"] == 9.3, m
+assert server.local_models() == ["ollama/llama3.1:8b", "ollama/qwen3:14b"]
+# an installed Inkling 2 Mini is recognised; the copy wrapped with Ollama's renderer wins over the raw download
+TAGS += [{"name": "hf.co/bartowski/Inkling-2-Mini-GGUF:Q4_K_M", "size": 1}, {"name": "inkling-2-mini:q4_k_m", "size": 13_600_000_000}]
+m = c.get("/api/models").json()
+assert m["local"][0]["id"] == "ollama/inkling-2-mini:q4_k_m" and m["local"][0]["installed"], m["local"][0]
+assert m["local"][0]["size_gb"] == 13.6 and len(m["local"]) == 4, m                            # listed once, not twice
+# Ollama not running: only the suggestion, marked as not installed
+server.requests.get = lambda url, timeout=None: (_ for _ in ()).throw(Exception("offline"))
+m = c.get("/api/models").json()
+assert m["ollama"] is False and [x["installed"] for x in m["local"]] == [False], m
 server.requests.get = orig_get
 
 # ---- 8. local models from Hugging Face: repo names, best build for the GPU, download through Ollama ----

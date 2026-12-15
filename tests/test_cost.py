@@ -62,7 +62,7 @@ assert body["plugins"] == [{"id": "web", "max_results": 3}], body
 assert "reasoning" not in body                                                           # default: the model decides
 
 # ---- reasoning effort reaches OpenRouter; token counts are kept ----
-assert config.DEFAULT_WRITER == "openai/gpt-6-luna" and config.RECOMMENDED_MODELS[0][0] == config.DEFAULT_WRITER
+assert config.DEFAULT_WRITER == "openai/gpt-6-luna" and config.RECOMMENDED_MODELS == []  # the app lists Inkling 2 Mini (local) only
 assert [llm.normalize_effort(x) for x in ("off", "LOW", "default", "", "silly", "xhigh")] == ["none", "low", "", "", "", "xhigh"]
 class U:
     status_code = 200

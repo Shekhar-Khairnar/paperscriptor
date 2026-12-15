@@ -54,15 +54,15 @@ PAGE_LIMITS = {
 }
 CAREFUL_MODEL = "openai/gpt-oss-120b"  # Careful mode: a second, different model double-checks automatic edits
 DEFAULT_REASONING = ""  # "" lets each model decide; otherwise none, minimal, low, medium, high or xhigh
-# Short list shown in the model boxes (any OpenRouter model id can still be typed by hand)
-RECOMMENDED_MODELS = [
-    ("openai/gpt-6-luna", "Default writer · cheap, adjustable reasoning"),
-    ("thinkingmachines/inkling-2-small", "Default paper search · knows titles well"),
-    ("thinkingmachines/inkling-2-mini", "Cheaper Inkling"),
-    ("openai/gpt-oss-120b", "Very cheap"),
-    ("openai/gpt-oss-20b", "Very cheap"),
-    ("deepseek/deepseek-v4.1-flash", "Cheapest"),
-]
+# The app's model boxes have two sections.
+# Local: Inkling 2 Mini (offered for download if it isn't installed yet) plus every model already installed in Ollama
+# on this computer. Online: empty until the user adds OpenRouter model ids by name in the app.
+LOCAL_STARTER = {
+    "label": "Inkling 2 Mini",
+    "repo": "bartowski/Inkling-2-Mini-GGUF",    # Hugging Face GGUF builds, downloaded and run by Ollama
+    "match": r"inkling[-_. ]?2[-_. ]?mini",     # how an installed copy is recognised among Ollama's model names
+}
+RECOMMENDED_MODELS: list[tuple[str, str]] = []  # online models listed before the user adds any: none for now
 TEMPLATE_LABELS = {
     "iclr2025": "ICLR 2025",
     "cvpr2025": "CVPR 2025",

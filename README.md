@@ -52,10 +52,14 @@ paperscriptor setup-latex    # Windows; on macOS/Linux install TeX Live or Tecto
 paperscriptor                # starts the web app
 ```
 
-Paste your key into the page, or put it in `.env` (copy `.env.example`).
+The **Models** card on the home page has two sections:
 
-**Fully local:** install [Ollama](https://ollama.com), run `ollama pull qwen3:14b`, and use `ollama/qwen3:14b` as
-the model. Add `--offline` (or Settings > Network) to make sure nothing leaves your computer.
+- **Local · this computer** (the default): install and start [Ollama](https://ollama.com). The list shows
+  **Inkling 2 Mini** (one click downloads it the first time) and every model Ollama already has on that computer.
+  To use another one, type its Ollama name (e.g. `qwen3:14b`) under *Add a model by name*; it is downloaded if needed.
+  Add `--offline` (or Settings > Network) to make sure nothing leaves your computer.
+- **Online · OpenRouter**: paste your key into the page (or put it in `.env`, copied from `.env.example`), then add
+  any [OpenRouter](https://openrouter.ai/models) model id by name, e.g. `openai/gpt-oss-120b`.
 
 ## Documentation
 

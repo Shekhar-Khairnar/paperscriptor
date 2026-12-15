@@ -57,36 +57,67 @@
 <div class="layout">
     <form id="form" novalidate>
       <section class="card" aria-labelledby="h-conn">
-        <h2 id="h-conn">OpenRouter</h2>
-        <p class="sub">Your key goes only to this local server and to OpenRouter.</p>
-        <div class="field">
-          <label for="api_key">API key</label>
-          <div class="with-btn">
-            <input type="password" id="api_key" name="api_key" autocomplete="off" spellcheck="false" placeholder="sk-or-...">
-            <button type="button" id="toggleKey" aria-controls="api_key" aria-pressed="false">Show</button>
-          </div>
-          <label class="check" style="margin:10px 0 0;font-weight:400">
-            <input type="checkbox" id="remember"> <span>Remember the key in this browser</span>
-          </label>
-          <p class="hint" id="envHint" hidden>A key in the <code>.env</code> file will be used if this is empty.</p>
-          <p class="hint">Not needed if you use local models only: type <code>ollama/&lt;model&gt;</code> in the model boxes.</p>
+        <h2 id="h-conn">Models</h2>
+        <div class="seg src-seg" role="tablist" aria-label="Where the models run">
+          <button type="button" role="tab" id="srcLocal" data-src="local" aria-selected="true">Local · this computer</button>
+          <button type="button" role="tab" id="srcOnline" data-src="online" aria-selected="false">Online · OpenRouter</button>
         </div>
+        <p class="sub" id="srcSub"></p>
+
+        <div id="localPanel">
+          <div class="src-status">
+            <p class="hint" id="ollamaState" aria-live="polite"></p>
+            <button type="button" class="btn-sm" id="ollamaRetry" hidden>Check again</button>
+          </div>
+        </div>
+        <div id="onlinePanel" hidden>
+          <div class="field">
+            <label for="api_key">OpenRouter API key</label>
+            <div class="with-btn">
+              <input type="password" id="api_key" name="api_key" autocomplete="off" spellcheck="false" placeholder="sk-or-...">
+              <button type="button" id="toggleKey" aria-controls="api_key" aria-pressed="false">Show</button>
+            </div>
+            <label class="check" style="margin:10px 0 0;font-weight:400">
+              <input type="checkbox" id="remember"> <span>Remember the key in this browser</span>
+            </label>
+            <p class="hint" id="envHint" hidden>A key in the <code>.env</code> file will be used if this is empty.</p>
+            <p class="hint">Your key goes only to this local server and to OpenRouter.</p>
+          </div>
+        </div>
+
         <div class="row two">
           <div class="field">
-            <label for="writer_model">Writing model</label>
-            <input type="text" id="writer_model" name="writer_model" spellcheck="false">
+            <label for="writer_modelPick">Writing model</label>
+            <select id="writer_modelPick"></select>
+            <input type="hidden" id="writer_model" name="writer_model">
             <p class="hint price" id="writer_modelPrice"></p>
-            <p class="hint">Writes the outline, sections and revisions. <span id="localHint">For a local model, use <code>ollama/&lt;model&gt;</code>.</span></p>
+            <p class="hint">Writes the outline, sections and revisions.</p>
           </div>
           <div class="field">
-            <label for="search_model">Paper-search model</label>
-            <input type="text" id="search_model" name="search_model" spellcheck="false">
+            <label for="search_modelPick">Paper-search model</label>
+            <select id="search_modelPick"></select>
+            <input type="hidden" id="search_model" name="search_model">
             <p class="hint price" id="search_modelPrice"></p>
-            <p class="hint">Suggests papers to cite. A cheap model is fine; Inkling 2 Small knows paper titles well.</p>
+            <p class="hint">Suggests papers to cite.</p>
           </div>
         </div>
+        <div class="model-note" id="modelNote" hidden>
+          <span id="modelNoteText"></span>
+          <button type="button" class="btn-sm btn-solid" id="starterGet" hidden>Download Inkling 2 Mini</button>
+        </div>
+
+        <div class="field">
+          <label for="addModel">Add a model by name</label>
+          <div class="with-btn">
+            <input type="text" id="addModel" spellcheck="false" autocomplete="off">
+            <button type="button" id="addModelBtn">Add</button>
+          </div>
+          <p class="hint" id="addHint"></p>
+          <div class="my-models" id="myModels" hidden></div>
+        </div>
+
         <details class="hf-box" id="hfBox">
-          <summary>Run a model on this computer (from Hugging Face)</summary>
+          <summary>Pick a build from Hugging Face</summary>
           <p class="hint">Free, and your paper never leaves the computer. Ollama downloads and runs the model; paste a GGUF
             model from Hugging Face, for example <code>bartowski/Inkling-2-Mini-GGUF</code>.</p>
           <div class="hf-row">
@@ -99,12 +130,12 @@
             <select id="hfQuant"></select>
             <button type="button" class="btn-solid" id="hfPull">Download</button>
           </div>
-          <div class="hf-progress" id="hfProgress" hidden>
-            <progress id="hfBar" max="100" value="0"></progress>
-            <span id="hfStatus" aria-live="polite"></span>
-          </div>
-          <button type="button" id="hfUse" hidden>Use it for writing, paper search and Careful mode</button>
         </details>
+        <div class="hf-progress" id="hfProgress" hidden>
+          <progress id="hfBar" max="100" value="0"></progress>
+          <span id="hfStatus" aria-live="polite"></span>
+        </div>
+        <button type="button" id="hfUse" hidden>Use it for writing, paper search and Careful mode</button>
         <div class="row two">
           <div class="field">
             <label for="reasoning">Reasoning effort</label>
