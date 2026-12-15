@@ -70,8 +70,10 @@ No model is used for these checks.
 - **Refresh** a results file with a rerun's output:
   - every statement it affects is listed first, and numbers can be replaced one by one;
   - conclusions that no longer hold are flagged for you to rewrite (prose is never rewritten for you);
-  - a copy with the new numbers is compiled first, and new LaTeX errors are shown before anything is written;
-  - one Undo puts back both the text and the old results.
+  - a copy with the new numbers is compiled first. New LaTeX errors or a lost PDF stop the refresh before anything
+    is written, and a check that couldn't build the paper either way says so instead of reporting success;
+  - if the paper or any results file changes while the refresh is open, nothing is written: refresh again;
+  - one Undo puts back both the text and the old results, also after you reopen the project.
 - **Export** a short report (Markdown or JSON) without file contents or local paths.
 
 ## Edit in the browser
@@ -85,7 +87,8 @@ Works with any LaTeX project, including Overleaf downloads.
   new text. Afterwards every change stays highlighted with **Keep / Reject** until you have reviewed it. The changes
   the editor pass and fact check made while writing the paper are listed the same way.
 - Select text for quick requests (Rewrite, Shorten, More formal, Less AI-sounding, Add citation) or to leave a
-  **comment**; "Ask AI to resolve" turns a comment into an edit.
+  **comment**; "Ask AI to resolve" turns a comment into an edit. The edit changes the passage you selected, even
+  when the same words appear elsewhere in the file.
 - **Outline** of sections, figures and tables with words per section and the PDF's page count (and the venue's page
   limit); click to jump to the source and the PDF. **Compare** any two versions in readable text and bring back
   single parts.
@@ -96,5 +99,8 @@ Works with any LaTeX project, including Overleaf downloads.
 - Safe edits: each AI edit is compiled; one that breaks the build gets one automatic fix or is undone. New numbers
   that aren't in your notes are flagged, and any single change can be undone on its own.
 - CodeMirror editor, PDF.js preview that keeps your place, PDF ↔ source jumps (SyncTeX).
-- Compiles past errors like Overleaf, with clickable error lines. Missing figures become placeholders.
-- Every version of the whole project is saved. Export a `.zip` for Overleaf any time.
+- Compiles past errors like Overleaf, with clickable error lines. Missing figures become placeholders. When a build
+  produces no PDF, the editor says so and names the version of the PDF still on screen.
+- Every version of the whole project is saved with the results it used: restoring a version brings back both.
+  A change cut short by a crash or power loss is rolled back the next time the project opens. Export a `.zip`
+  for Overleaf any time.

@@ -21,8 +21,14 @@ paperscriptor ask last "Add citations for efficient attention" --file sections/i
 paperscriptor ask last "Address these comments" --attach reviews.pdf
 paperscriptor compile last --main supplementary.tex
 paperscriptor undo last
+paperscriptor restore last 4                                   # version 4: its text and its results
 paperscriptor export last -o paper.zip
 ```
+
+`undo` and `restore` bring back the text and the results the version used. A version saved before versions kept
+their results can only bring back its text: add `--text-only` to do that. If a change was cut short earlier (a
+crash or power loss), the next command on the project rolls it back first and says so. While another command or
+the web app is changing the project, a command waits up to a minute, then stops with a message.
 
 ## Local models and network modes
 
@@ -103,4 +109,5 @@ paperscriptor evidence last undo r_1a2b3c4d5e                         # text and
 ```
 
 `refresh` changes nothing: it lists the replacements (ids `i1`, `i2`, ...) and the statements to rewrite yourself.
-`apply` compiles a copy with the replacements first and stops if they add LaTeX errors.
+`apply` compiles a copy with the replacements first and stops if they add LaTeX errors or lose the PDF. It also
+stops if the paper or any results file changed after `refresh`: run `refresh` again.
