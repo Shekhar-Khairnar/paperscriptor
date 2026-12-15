@@ -19,10 +19,18 @@ The home page's **Models** card switches between **Local · this computer** and 
   writes text. An installed copy is recognised by name, so a computer that already has it uses it straight away.
 - Every model already installed in Ollama on the computer the app runs on, with its size.
 
-To use any other model, type its Ollama name (`qwen3:14b`, `llama3.2`) or a Hugging Face GGUF repo under *Add a model
-by name*: it is selected if it is installed, otherwise Ollama downloads it. *Pick a build from Hugging Face* lets you
-choose the build yourself. On the command line: `paperscriptor pull bartowski/Inkling-2-Mini-GGUF`,
-`--writer ollama/qwen3:14b`, and `paperscriptor models` to list what is installed. With a local writer, Careful mode
+To use any other model, type it under *Add a model by name* (the examples under the box fill it in for you). It is
+selected if it is installed, otherwise downloaded automatically:
+
+| You type | What happens |
+|---|---|
+| An Ollama name: `gemma4:12b` (8 GB), `muse-glimmer:30b` (18 GB), `qwen4:35b-a3b` (36 GB) | Ollama downloads it from [its library](https://ollama.com/library) |
+| A Hugging Face model name or link: `unsloth/gemma-4-12b-it-GGUF`, `https://huggingface.co/unsloth/Muse-Glimmer-30B-GGUF` | The largest build that fits your GPU is picked (Q4_K_M without an NVIDIA GPU) and Ollama downloads it |
+| A Hugging Face name with a build: `unsloth/gemma-4-12b-it-GGUF:Q4_K_M` | That build is downloaded |
+
+The Hugging Face repo must contain GGUF files (its name usually ends in `-GGUF`). *Pick a build from Hugging Face*
+lists every build with its size, to choose one yourself. On the command line: `paperscriptor pull
+unsloth/gemma-4-12b-it-GGUF`, `--writer ollama/gemma4:12b`, and `paperscriptor models` to list what is installed. With a local writer, Careful mode
 double-checks with the same local model, so nothing leaves your computer.
 
 **Online** lists no models until you add some: type an OpenRouter id such as `openai/gpt-oss-120b` under *Add a model

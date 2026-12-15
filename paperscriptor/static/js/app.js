@@ -550,10 +550,12 @@
     $("srcSub").textContent = local
       ? "Free, and your paper never leaves this computer. Ollama runs the models."
       : "Models run on OpenRouter's servers and are billed to your OpenRouter account.";
-    $("addModel").placeholder = local ? "Ollama name, e.g. qwen3:14b or llama3.2" : "OpenRouter id, e.g. openai/gpt-oss-120b";
+    $("addModel").placeholder = local ? "Ollama name or Hugging Face model, e.g. gemma4:12b" : "OpenRouter id, e.g. openai/gpt-oss-120b";
     $("addHint").textContent = local
-      ? "Type the name of any Ollama model (or a Hugging Face GGUF repo). If it isn't on this computer yet, Ollama downloads it."
+      ? "Type an Ollama model name, or paste a Hugging Face model name or link (a GGUF repo). If it isn't on this "
+        + "computer yet, it is downloaded automatically; for Hugging Face, the build that fits your GPU is picked."
       : "Type any model id from openrouter.ai/models. It is saved in this browser.";
+    $("addExamples").hidden = !local;
     const n = models.local.filter(m => m.installed).length;
     $("ollamaState").textContent = !models.loaded ? "Looking for Ollama on this computer…"
       : models.ollama ? `Ollama is running on this computer with ${n} model${n === 1 ? "" : "s"} installed.`
@@ -629,11 +631,31 @@
       return;
     }
     if (!models.ollama) { say("Start Ollama first, then add the model again."); return; }
+    // A Hugging Face name or link ("user/repo", huggingface.co/..., hf.co/...): download the build that fits the GPU,
+    // unless the paste already names one ("user/repo:Q4_K_M")
+    const hf = name.includes("/") && !/:[\w.-]+$/.test(name.replace(/^https?:\/\//i, ""));
+    if (hf) {
+      say(`Looking up the builds of ${name} on Hugging Face…`);
+      const d = await findBuilds(name);
+      if (!d) { say("That Hugging Face model couldn't be read. Check the name: it should be a GGUF repo, like unsloth/gemma-4-12b-it-GGUF."); return; }
+      const ok = d.files.filter(f => !f.unsupported);
+      const pick = d.best || (ok.find(f => /^Q4_K_M$/i.test(f.quant)) || ok.find(f => /Q4_K_M/i.test(f.quant)) || ok[0] || {}).quant;
+      if (!pick) { say("No build of that model works on this computer."); return; }
+      $("hfQuant").value = `hf.co/${d.repo}:${pick}`;
+      $("addModel").value = "";
+      say(`Downloading ${d.repo} (${pick}) through Ollama…`);
+      startPull(`hf.co/${d.repo}:${pick}`);
+      return;
+    }
     $("addModel").value = "";
     say(`Downloading ${name} through Ollama…`);
     startPull(name);
   }
   $("addModelBtn").addEventListener("click", addModel);
+  $("addExamples").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-fill]"); if (!b) return;
+    $("addModel").value = b.dataset.fill; $("addModel").focus();
+  });
   $("addModel").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addModel(); } });
 
   // Online models added by name, each with a remove button
@@ -664,7 +686,7 @@
       input.parentNode.insertBefore(sel, input);
       const label = document.querySelector('label[for="edModel"]');
       if (label) label.htmlFor = sel.id;
-      input.placeholder = "Ollama name (qwen3:14b) or OpenRouter id";
+      input.placeholder = "Ollama name (gemma4:12b) or OpenRouter id";
       input.setAttribute("aria-label", "Other model");
       sel.addEventListener("change", () => {
         if (sel.value === "__other__") { input.hidden = false; input.value = ""; input.focus(); return; }

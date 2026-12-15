@@ -113,6 +113,17 @@
             <button type="button" id="addModelBtn">Add</button>
           </div>
           <p class="hint" id="addHint"></p>
+          <div class="add-examples" id="addExamples" hidden>
+            <div><span>Ollama:</span>
+              <button type="button" class="btn-sm" data-fill="gemma4:12b">gemma4:12b · 8 GB</button>
+              <button type="button" class="btn-sm" data-fill="muse-glimmer:30b">muse-glimmer:30b · 18 GB</button>
+              <button type="button" class="btn-sm" data-fill="qwen4:35b-a3b">qwen4:35b-a3b · 36 GB</button>
+            </div>
+            <div><span>Hugging Face:</span>
+              <button type="button" class="btn-sm" data-fill="unsloth/gemma-4-12b-it-GGUF">unsloth/gemma-4-12b-it-GGUF</button>
+              <button type="button" class="btn-sm" data-fill="unsloth/Muse-Glimmer-30B-GGUF">unsloth/Muse-Glimmer-30B-GGUF</button>
+            </div>
+          </div>
           <div class="my-models" id="myModels" hidden></div>
         </div>
 
