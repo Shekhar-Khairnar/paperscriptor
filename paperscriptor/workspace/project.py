@@ -224,7 +224,8 @@ def load_state(run: str, main: str | None = None) -> dict:
     if not main:
         raise WorkspaceError("No .tex file with \\documentclass was found in this project.", 404)
     state = {"format": 2, "main": main, "messages": [], "version": 1, "cost": 0.0, "compile": None,
-             "versions": [{"n": 1, "note": "Original", "time": time.time(), "results": _results(run)}]}
+             "versions": [{"n": 1, "note": "Original", "time": time.time(), "results": _results(run),
+                           "main": main}]}
     _write_version(run, 1, _snapshot(run))
     _seed_auto_edits(run, state)
     save_state(run, state)
@@ -240,7 +241,8 @@ def _commit(run: str, state: dict, note: str) -> int:
     """A new version: every text file, and the active results that go with them."""
     n = max(v["n"] for v in state["versions"]) + 1
     _write_version(run, n, _snapshot(run))
-    state["versions"].append({"n": n, "note": note[:120], "time": time.time(), "results": _results(run)})
+    state["versions"].append({"n": n, "note": note[:120], "time": time.time(), "results": _results(run),
+                              "main": state["main"]})  # restoring this version makes it the main file again
     state["version"] = n
     return n
 
@@ -797,6 +799,8 @@ def restore(run: str, n: int, text_only: bool = False) -> dict:
     try:
         for rel, text in files.items():
             _write(_abs(run, rel), text)
+        if entry.get("main") in files:  # the main file of that version (a chat may have moved it since)
+            state["main"] = entry["main"]
         if complete:
             for rel in current:
                 if rel not in files and rel != state["main"]:

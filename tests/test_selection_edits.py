@@ -145,4 +145,66 @@ assert "Overall, it works." in read(run, "conclusion.tex") and read(run, "intro.
 notes = [v["note"] for v in workspace.load_state(run)["versions"]]
 assert "Edited intro.tex" in notes and notes[-1] == "Change it", notes
 
+# ---------------------------------------------------------------- 3. which file a block goes to; MOVE and DELETE
+BLK = "<<<<<<< SEARCH\n\n=======\nX\n>>>>>>> REPLACE\n"
+for line, want in (("main.tex", "main.tex"),                                  # a bare path, as asked
+                   ("**main.tex** (root):", "main.tex"),                    # decorated
+                   ("Create the root-level main.tex:", "main.tex"),         # inside a sentence: never a path with spaces
+                   ("sections/intro.tex", "sections/intro.tex")):
+    assert wchat.parse_edits(f"ok\n{line}\n{BLK}", "to/main.tex")[0][0] == want, (line, want)
+# no path line: the file the reply last named, not silently the main file
+got = wchat.parse_edits(f"I'll put the whole document in notes.tex for you.\n\n{BLK}", "to/main.tex")
+assert got[0][0] == "notes.tex", got
+assert wchat.parse_edits(f"Done.\n\n{BLK}", "to/main.tex")[0][0] == "to/main.tex"   # nothing named: as before
+ops = wchat.parse_file_ops("Moving it.\nMOVE to/main.tex -> main.tex\n`DELETE to/old.tex`\nRENAME a.tex to b.tex\n"
+                           "main.tex\n<<<<<<< SEARCH\nDELETE inside a block\n=======\n\n>>>>>>> REPLACE\n")
+assert ops == [("move", "to/main.tex", "main.tex"), ("delete", "to/old.tex", ""), ("move", "a.tex", "b.tex")], ops
+files = {"to/main.tex": "M", "notes.txt": "N"}
+f2, moves, removed, notes = wchat.plan_file_ops(
+    [("move", "to/main.tex", "main.tex"), ("delete", "nope.tex", ""), ("move", "notes.txt", "main.tex"),
+     ("delete", "main.tex", ""), ("move", "fig.png", "figures/fig.png")],
+    files, {"to/main.tex", "notes.txt", "fig.png"}, "to/main.tex")
+assert f2 == {"main.tex": "M", "notes.txt": "N"} and moves == {"to/main.tex": "main.tex", "fig.png": "figures/fig.png"}
+assert removed == ["to/main.tex", "fig.png"], removed
+assert any("no such file" in n for n in notes) and any("already exists" in n for n in notes), notes
+# moved main file: deleting it under its new name is refused only because it is the main file (checked by path)
+_, _, removed2, notes2 = wchat.plan_file_ops([("delete", "to/main.tex", "")], files, {"to/main.tex"}, "to/main.tex")
+assert removed2 == [] and "main file" in notes2[0], notes2
+
+# through the chat: "move main.tex to the root" really moves it, the main file follows, and it can be undone
+pid = f"20990105-{uuid.uuid4().int % 1000000:06d}-{uuid.uuid4().hex[:8]}"
+run = os.path.join(config.RUNS_DIR, pid)
+os.makedirs(os.path.join(run, "paper", "to"))
+with open(os.path.join(run, "paper", "to", "main.tex"), "w", encoding="utf-8") as f:
+    f.write(DOC)
+with open(os.path.join(run, "paper", "intro.tex"), "w", encoding="utf-8") as f:
+    f.write(INTRO)
+with open(os.path.join(run, "paper", "fig.png"), "wb") as f:
+    f.write(b"\x89PNG fake")
+workspace.load_state(run, "to/main.tex")
+v0 = workspace.load_state(run)["version"]
+REPLY["text"] = "I moved the main file to the root.\nMOVE to/main.tex -> main.tex\nMOVE fig.png -> figures/fig.png\n"
+d = c.post(f"/api/projects/{pid}/chat", json={"message": "move main tex to root folder then", "model": "ollama/fake:1b"}).json()
+st = workspace.load_state(run)
+assert os.path.isfile(os.path.join(run, "paper", "main.tex")) and not os.path.exists(os.path.join(run, "paper", "to", "main.tex"))
+assert read(run, "main.tex") == DOC and st["main"] == "main.tex", st["main"]
+assert os.path.isfile(os.path.join(run, "paper", "figures", "fig.png")), "a figure moves as it is"
+text = d["messages"][-1]["text"]
+assert "Moved to/main.tex to main.tex." in text and "MOVE " not in text, text
+assert st["version"] == v0 + 1
+# a reply that only claims a change sends nothing; a whole document without a block goes where the reply says
+REPLY["text"] = ("Here is the root-level main.tex:\n```latex\n\\documentclass{article}\n\\begin{document}\nNew.\n"
+                 "\\end{document}\n```\n")
+c.post(f"/api/projects/{pid}/chat", json={"message": "rewrite it", "model": "ollama/fake:1b"})
+assert "New." in read(run, "main.tex") and not os.path.exists(os.path.join(run, "paper", "to", "main.tex"))
+# undo: the earlier version brings to/main.tex back
+d = c.post(f"/api/projects/{pid}/restore", json={"version": v0}).json()
+assert os.path.isfile(os.path.join(run, "paper", "to", "main.tex")), "restoring brings the moved file back"
+# DELETE through the chat; the main file is refused
+REPLY["text"] = "Removing the old intro.\nDELETE intro.tex\nDELETE to/main.tex\n"
+d = c.post(f"/api/projects/{pid}/chat", json={"message": "delete intro", "model": "ollama/fake:1b"}).json()
+text = d["messages"][-1]["text"]
+assert not os.path.exists(os.path.join(run, "paper", "intro.tex")) and "Deleted intro.tex." in text, text
+assert os.path.isfile(os.path.join(run, "paper", "to", "main.tex")) and "main file" in text, text
+
 print("ALL SELECTION EDIT TESTS PASSED")
