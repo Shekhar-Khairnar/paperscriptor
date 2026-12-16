@@ -27,9 +27,11 @@ https://github.com/user-attachments/assets/e772b7b1-b608-4e2d-9f3e-b306376f2d78
 | 📄 **A full LaTeX editor** | File tree, code editor, live PDF, double-click the PDF to jump to the source, versions and undo. |
 | 🔒 **Private by design** | Runs on `127.0.0.1`. Use local models through Ollama, and **offline mode** makes sure nothing is sent to another computer. Or use cloud models at about **$0.10** per paper. |
 
-![Write a paper: your notes on the left, live progress on the right](docs/screenshots/home.png)
+![Write a paper: local models recommended on a fresh install, progress on the right](docs/screenshots/home.png)
 
 ![The editor: files, source, PDF and chat](docs/screenshots/editor.png)
+
+![The Evidence tab after a results refresh: numbers updated, one contradicted claim and one unclear value listed for review](docs/screenshots/evidence.png)
 
 ![A chat edit that found two real papers, added them to the bibliography and cited them](docs/screenshots/chat-citations.png)
 
