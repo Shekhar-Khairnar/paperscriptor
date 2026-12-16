@@ -123,6 +123,13 @@ def _errors(log_text: str, out_text: str) -> list[dict]:
             if m and m.group(3) and "halted on potentially-recoverable error" not in m.group(3):
                 errs.append({"file": _norm_file(m.group(1)), "line": int(m.group(2)) if m.group(2) else None,
                              "message": m.group(3).strip()})
+    detail = _pdf_step_detail(out_text)
+    if detail:  # "something bad happened inside xdvipdfmx" alone tells no one (author or model) what to fix
+        hit = [e for e in errs if "xdvipdfmx" in e["message"].lower()]
+        for e in hit:
+            e["message"] += f" Cause: {detail}"
+        if not hit:  # the log had LaTeX errors of its own, so the engine's lines weren't read: add this one first
+            errs.insert(0, {"file": None, "line": None, "message": f"The PDF step (xdvipdfmx) failed. Cause: {detail}"})
     seen, out = set(), []
     for e in errs:
         key = (e["file"], e["line"], e["message"])
@@ -130,6 +137,32 @@ def _errors(log_text: str, out_text: str) -> list[dict]:
             seen.add(key)
             out.append(e)
     return out[:8]
+
+
+_PDF_STEP_CLUE = re.compile(r"xdvipdfmx|fatal|caused by|cannot|could not|couldn't|failed|invalid|not found|"
+                            r"unsupported|image|font|\.(?:png|jpe?g|pdf|eps)\b", re.I)
+
+
+def _pdf_step_detail(out_text: str) -> str:
+    """The reason Tectonic's last step (xdvipdfmx, which packs pages, images and fonts into the PDF) failed: the
+    engine prints it on the lines around "something bad happened inside xdvipdfmx". Empty when that step didn't fail."""
+    lines = [l.strip() for l in out_text.splitlines() if l.strip()]
+    at = next((i for i, l in enumerate(lines) if "something bad happened inside xdvipdfmx" in l.lower()), None)
+    if at is None:
+        return ""
+    near = lines[max(0, at - 12):at] + lines[at + 1:at + 6]
+    clues = []
+    for l in near:
+        if _PDF_STEP_CLUE.search(l) and "something bad happened" not in l.lower() and l not in clues:
+            clues.append(re.sub(r"^(?:warning|error|note):\s*", "", l, flags=re.I))
+    text = " | ".join(clues[-5:])[:500]
+    if re.search(r"\.(?:png|jpe?g|pdf|eps)\b|image", text, re.I):
+        text += (" (An image it can't embed: open the file named here and re-save it as a plain PNG or PDF, or "
+                 "replace it.)")
+    elif re.search(r"font|\.tfm|\.vf|\.otf|\.ttf", text, re.I):
+        text += " (A font it can't use: switch the template to a font that is installed, or remove the font setting.)"
+    return text or ("No reason was printed. This step fails most often on an image file it can't embed: check the "
+                    "figures for one that is damaged, unusually large, or not a real PNG, JPG or PDF.")
 
 
 def compile_project(paper_dir: str, main: str = "main.tex", timeout: int = 600, search_dirs=()) -> dict:
@@ -182,6 +215,8 @@ def compile_project(paper_dir: str, main: str = "main.tex", timeout: int = 600, 
         errors = _errors(log_text, out_text)
         fresh = os.path.exists(pdf) and os.path.getmtime(pdf) > before and os.path.getsize(pdf) > 0
         msg = "" if fresh else (out_text.strip().splitlines() or ["The PDF was not produced."])[-1][:300]
+        if not fresh and _pdf_step_detail(out_text):
+            msg = f"The PDF step (xdvipdfmx) failed. Cause: {_pdf_step_detail(out_text)}"[:700]
         if not fresh and eng == "tectonic" and not net.allows("downloads"):
             msg += (f" ({net.mode().capitalize()} mode: Tectonic could use only the LaTeX packages it downloaded "
                     "before. Compile once in cloud mode, or allow 'downloads', to fetch the missing ones.)")

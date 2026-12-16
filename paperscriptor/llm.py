@@ -535,12 +535,17 @@ class LLM:
                          "allowed for local models, so the model may miss part of it. Set OLLAMA_NUM_CTX higher in .env "
                          "if your computer has the memory.")
         stream = on_text is not None
-        # The same window every time: whatever the prompt leaves is room for the model to think and answer
+        # The same window every time: whatever the prompt leaves is room for the model to think and answer. The reply
+        # (thinking included) is capped: a thinking model can otherwise go on for many thousands of tokens.
+        max_out = config.OLLAMA_NUM_PREDICT or (8192 if stream else 16384)
         body = {"model": name, "messages": messages, "stream": stream,
-                "options": {"temperature": temperature, "num_ctx": ctx}}
+                "options": {"temperature": temperature, "num_ctx": ctx, "num_predict": max_out}}
         if self.reasoning == "none":
             body["think"] = False  # reasoning effort "Off" also turns thinking off for local models that think
+        elif self.reasoning:       # how long to think: Ollama takes low, medium or high
+            body["think"] = {"minimal": "low", "xhigh": "high"}.get(self.reasoning, self.reasoning)
         can_switch = True    # whether this model accepts Ollama's thinking switch
+        stage = getattr(self.job, "stage", None)  # the editor chat's status line, shown while the reply is written
         thought_out = False  # an answer was lost because the model filled its context window thinking
         url = f"{config.OLLAMA_URL}/api/chat"
         last_err = "unknown error"
@@ -562,10 +567,10 @@ class LLM:
                     raise LLMError(f"The model '{name}' isn't installed in Ollama. Run:  ollama pull {name}")
                 if images and "image" in msg.lower():
                     raise ImagesUnsupported(msg)
-                if "think" in body and "think" in msg.lower():  # "... does not support thinking": ask without the switch
-                    body.pop("think")
-                    can_switch = False
-                    last_err = msg
+                if "think" in body and "think" in msg.lower():
+                    if isinstance(body.pop("think"), bool):  # "... does not support thinking": ask without the switch
+                        can_switch = False
+                    last_err = msg                           # (a level it doesn't take: its own default instead)
                     continue
                 last_err = f"HTTP {r.status_code}: {msg}"
                 time.sleep(2)
@@ -590,6 +595,10 @@ class LLM:
                         if piece:
                             text += piece
                             on_text(visible_text(text))
+                        if stage is not None:  # say it is thinking, and how far, instead of a silent "Writing…"
+                            hidden = len(thinking) + (len(text) - len(visible_text(text)))
+                            self.job.stage = (f"Thinking… about {hidden // 4:,} tokens so far"
+                                              if hidden and not visible_text(text).strip() else stage)
                         if chunk.get("done"):
                             reason = chunk.get("done_reason")
                             self.job.add_usage({"prompt_tokens": chunk.get("prompt_eval_count"),
@@ -614,20 +623,22 @@ class LLM:
             if answer:
                 return answer
             # Only reasoning came back (Ollama's separate thinking field, or a <think> the model never closed): it
-            # thought until the window was full. Ask once more with thinking off; repeating as-is would end the same way.
+            # thought until it reached its limit. Ask once more with thinking off; asking again as-is ends the same way.
             if thinking.strip() or "<think>" in text:
                 thought_out = True
                 if can_switch and body.get("think") is not False:
                     body["think"] = False
-                    self.job.log(f"  ! {name} filled its {ctx:,}-token context window thinking and gave no answer; "
-                                 "asking again with thinking turned off.")
+                    if stage is not None:
+                        self.job.stage = "Thinking took too long; answering without it…"
+                    self.job.log(f"  ! {name} was still thinking when it reached its limit ({max_out:,} tokens per "
+                                 f"reply, {ctx:,}-token context window) and gave no answer; asking again with thinking off.")
                     continue
                 break
             last_err = "empty response from model"
         if thought_out:
-            raise LLMError(f"The local model '{name}' thought until its {ctx:,}-token context window was full and gave "
-                           "no answer. Set OLLAMA_NUM_CTX higher in .env if your GPU has the memory, set reasoning "
-                           "effort to Off, or pick another model.")
+            raise LLMError(f"The local model '{name}' was still thinking when it reached its limit and gave no answer. "
+                           "Set reasoning effort to Low or Off, raise OLLAMA_NUM_PREDICT or OLLAMA_NUM_CTX in .env if "
+                           "your GPU has the memory, or pick another model.")
         raise LLMError(f"The local model '{name}' failed: {last_err}")
 
 

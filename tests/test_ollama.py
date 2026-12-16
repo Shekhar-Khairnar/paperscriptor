@@ -78,13 +78,13 @@ job = llm.Job("t", tempfile.mkdtemp()); cl = llm.LLM("", job)
 SCRIPT[:] = [thought_only, answers_if_no_think]
 assert cl.chat("ollama/inkling-2-mini:q4_k_m", "", "write the intro") == "Answer without thinking."
 assert "think" not in calls[-2]["body"] and calls[-1]["body"]["think"] is False, calls[-1]["body"]
-assert any("asking again with thinking turned off" in l for l in job.logs), job.logs
+assert any("asking again with thinking off" in l for l in job.logs), job.logs
 # still nothing: a clear error, not "empty response", and no endless retries
 SCRIPT[:] = [thought_only, thought_only, thought_only]; n = len(calls)
 try:
     cl.chat("ollama/inkling-2-mini:q4_k_m", "", "write the intro"); raise SystemExit("expected an error")
 except llm.LLMError as e:
-    assert "context window was full" in str(e) and "OLLAMA_NUM_CTX" in str(e), e
+    assert "still thinking when it reached its limit" in str(e) and "OLLAMA_NUM_PREDICT" in str(e), e
 assert len(calls) - n == 2, len(calls) - n                               # once as asked, once without thinking
 SCRIPT.clear()
 # the same when streaming, with an unclosed <think> in the text instead of a thinking field
@@ -318,5 +318,60 @@ _, cfg = server.prepare_run(api_key="sk-or-x", writer_model="ollama/hf.co/unslot
                             search_model="ollama/hf.co/unsloth/Inkling-2-Mini-GGUF:UD-Q3_K_XL", careful=True,
                             materials={"idea": "idea", "experimental_log": "acc 91", "documents": []})
 assert cfg["careful_model"] == "ollama/hf.co/unsloth/Inkling-2-Mini-GGUF:UD-Q3_K_XL", cfg["careful_model"]
+
+# ---- 9. long-thinking local models: capped replies, effort levels, visible progress ----
+job = llm.Job("t9", tempfile.mkdtemp())
+SCRIPT[:] = ["ok"]
+llm.LLM("", job).chat("ollama/inkling-2-mini:q4_k_m", "", "x")
+assert calls[-1]["body"]["options"]["num_predict"] == 16384 and "think" not in calls[-1]["body"]   # paper step
+SCRIPT[:] = ["ok"]
+llm.LLM("", job).stream_chat("ollama/inkling-2-mini:q4_k_m", "", "hi", on_text=lambda t: None)
+assert calls[-1]["body"]["options"]["num_predict"] == 8192                                         # chat: shorter
+for effort, sent in (("low", "low"), ("high", "high"), ("minimal", "low"), ("xhigh", "high"), ("none", False)):
+    SCRIPT[:] = ["ok"]
+    llm.LLM("", job, reasoning=effort).chat("ollama/inkling-2-mini:q4_k_m", "", "x")
+    assert calls[-1]["body"]["think"] == sent, (effort, calls[-1]["body"].get("think"))
+orig_pred = config.OLLAMA_NUM_PREDICT; config.OLLAMA_NUM_PREDICT = 4000
+SCRIPT[:] = ["ok"]; llm.LLM("", job).chat("ollama/x:1b", "", "x")
+assert calls[-1]["body"]["options"]["num_predict"] == 4000                                         # .env wins
+config.OLLAMA_NUM_PREDICT = orig_pred
+# a model that doesn't take effort levels: asked again at its own default, and can still be switched off later
+def no_levels(body):
+    if isinstance(body.get("think"), str):
+        return Resp(400, {"error": 'think value "low" is not supported for this model'})
+    return Resp(200, {"message": {"content": "Plain."}, "done": True, "done_reason": "stop"})
+SCRIPT[:] = [no_levels, no_levels]
+assert llm.LLM("", job, reasoning="low").chat("ollama/x:1b", "", "x") == "Plain."
+assert "think" not in calls[-1]["body"] and calls[-2]["body"]["think"] == "low"
+# the chat's status line shows the thinking as it happens, then goes back to its stage
+stages = []
+class StageJob(llm.Job):
+    def __setattr__(self, k, v):
+        if k == "stage": stages.append(v)
+        super().__setattr__(k, v)
+sj = StageJob("t9b", tempfile.mkdtemp()); sj.stage = "Writing…"; stages.clear()
+def thinks_then_answers(body):
+    lines = [json_dumps({"message": {"thinking": "hmm " * 50}, "done": False}) for _ in range(4)]
+    lines += [json_dumps({"message": {"content": "Hello!"}, "done": False}),
+              json_dumps({"message": {"content": ""}, "done": True, "done_reason": "stop"})]
+    return Resp(200, lines=lines)
+SCRIPT[:] = [thinks_then_answers]
+assert llm.LLM("", sj).stream_chat("ollama/inkling-2-mini:q4_k_m", "", "hi", on_text=lambda t: None) == "Hello!"
+assert any(s.startswith("Thinking… about") for s in stages) and stages[-1] == "Writing…", stages
+assert stages[0].endswith("50 tokens so far") and stages[3].endswith("200 tokens so far"), stages   # 4 chars a token
+# the editor chat asks local models to think briefly unless an effort was picked
+from paperscriptor.workspace import chat as wchat
+seen_reasoning = []
+orig_LLM = llm.LLM
+class SpyLLM(orig_LLM):
+    def __init__(self, key, job, reasoning=""):
+        seen_reasoning.append(reasoning); super().__init__(key, job, reasoning)
+llm.LLM = SpyLLM
+SCRIPT[:] = ["Nothing to change.", "Nothing to change.", "Nothing to change."]
+c.post(f"/api/projects/{pid}/chat", json={"message": "hi", "model": "ollama/qwen3:14b"})
+c.post(f"/api/projects/{pid}/chat", json={"message": "hi", "model": "ollama/qwen3:14b", "reasoning": "high"})
+llm.LLM = orig_LLM
+assert seen_reasoning[:2] == ["low", "high"], seen_reasoning
+SCRIPT.clear()
 
 print("ALL OLLAMA TESTS PASSED")

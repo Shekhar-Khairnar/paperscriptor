@@ -690,7 +690,9 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
         prompt += f"--- THE AUTHOR HAS SELECTED THIS PASSAGE{where} ---\n{selection[:4000]}\n\n"
     prompt += f"--- AUTHOR'S REQUEST ---\n{message}\n"
 
-    client = llm.LLM(api_key, job, reasoning)
+    # The chat is a conversation: a local model left to its own default can think for minutes before a short reply
+    # ("hi"), so it thinks briefly unless the author picked an effort
+    client = llm.LLM(api_key, job, reasoning or ("low" if llm.is_local(model) else ""))
 
     def ask(user_text, hist, stage="Writing…", temperature=0.3):
         job.stage, job.partial = stage, ""

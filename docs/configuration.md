@@ -111,6 +111,7 @@ Set in `.env` (copy `.env.example`):
 | `PAPERSCRIPTOR_NETWORK` | `offline`, `hybrid` or `cloud` (default `cloud`) |
 | `PAPERSCRIPTOR_ALLOW` | Hybrid mode: the services to allow, comma-separated (`remote_models,literature,web_search,prices,trackers,downloads`) |
 | `OLLAMA_NUM_CTX` | Context window of local models in tokens: the prompt, the model's thinking and its answer must all fit. Default: 65536 on a GPU with 40 GB or more, else 32768. If a thinking model (Inkling 2 Mini, Qwen 4) fills it while thinking, the app asks once more with thinking off, then explains the error |
+| `OLLAMA_NUM_PREDICT` | Longest reply of a local model in tokens, thinking included (default 8192 in the chat, 16384 while writing a paper), so a thinking model can't run on for minutes. The chat also shows how far the model has thought, and asks local models to think briefly unless you pick an effort |
 | `WHISPER_MODEL` | Voice requests: a faster-whisper model folder or name (default: found next to the app, else `large-v3`) |
 | `PORT` | Web app port (default 8000) |
 | `PAPERSCRIPTOR_HOME` | Where `runs/`, `tools/` and `.env` live (default: the repo folder) |

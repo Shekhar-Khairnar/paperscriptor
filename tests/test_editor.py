@@ -304,6 +304,18 @@ print("migration ok")
 # ---- latex error parser ----
 errs = latex._errors("! Undefined control sequence.\nl.42 \\foo\n", "")
 assert errs[0] == {"file": None, "line": 42, "message": "Undefined control sequence. (near: \\foo)"}
+# Tectonic's last step (xdvipdfmx) fails: the reason it printed is kept, not just "something bad happened"
+OUT = ("note: Running xdvipdfmx ...\nwarning: xdvipdfmx: Image inclusion failed for \"figures/plot.png\".\n"
+       "error: something bad happened inside xdvipdfmx\nerror: halted on potentially-recoverable error as specified\n")
+errs = latex._errors("", OUT)
+assert len(errs) == 1 and "figures/plot.png" in errs[0]["message"] and "re-save it" in errs[0]["message"], errs
+errs = latex._errors("! Undefined control sequence.\nl.42 \\foo\n", OUT)   # LaTeX errors too: the cause still shows
+assert "xdvipdfmx" in errs[0]["message"] and "figures/plot.png" in errs[0]["message"] and len(errs) == 2, errs
+assert "fonts" not in latex._pdf_step_detail("error: something bad happened inside xdvipdfmx\n")  # nothing printed:
+assert "image file" in latex._pdf_step_detail("error: something bad happened inside xdvipdfmx\n")  # the usual cause
+assert latex._pdf_step_detail("error: Undefined control sequence\n") == ""              # other failures: no change
+errs = latex._errors("", "warning: xdvipdfmx: Could not find font \"SourceSerif\".\nerror: something bad happened inside xdvipdfmx\n")
+assert "font it can't use" in errs[0]["message"], errs
 
 shutil.rmtree(TMP, ignore_errors=True)
 print("\nALL EDITOR TESTS PASSED")
