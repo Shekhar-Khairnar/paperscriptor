@@ -55,13 +55,20 @@ PAGE_LIMITS = {
 CAREFUL_MODEL = "openai/gpt-oss-120b"  # Careful mode: a second, different model double-checks automatic edits
 DEFAULT_REASONING = ""  # "" lets each model decide; otherwise none, minimal, low, medium, high or xhigh
 # The app's model boxes have two sections.
-# Local: Inkling 2 Mini (offered for download if it isn't installed yet) plus every model already installed in Ollama
-# on this computer. Online: empty until the user adds OpenRouter model ids by name in the app.
-LOCAL_STARTER = {
-    "label": "Inkling 2 Mini",
-    "repo": "bartowski/Inkling-2-Mini-GGUF",    # Hugging Face GGUF builds, downloaded and run by Ollama
-    "match": r"inkling[-_. ]?2[-_. ]?mini",     # how an installed copy is recognised among Ollama's model names
-}
+# Local: these recommendations (each offered for download if it isn't installed yet), plus the models the user adds
+# by name in the app. Other models installed in Ollama are not listed, but typing their name selects them.
+# Online: empty until the user adds OpenRouter model ids by name in the app.
+#   repo: a Hugging Face GGUF repo (the build that fits the GPU is picked); pull: an Ollama library name
+#   match: how an installed copy is recognised among Ollama's model names; size_gb: the download, for the label
+LOCAL_RECOMMENDED = [
+    {"label": "Inkling 2 Mini", "repo": "bartowski/Inkling-2-Mini-GGUF", "match": r"inkling[-_. ]?2[-_. ]?mini",
+     "size_gb": 19, "note": "26B, 5.4B active"},
+    {"label": "Qwen 4", "pull": "qwen4:35b-a3b", "match": r"qwen[-_. ]?4(?![\d.])", "size_gb": 37,
+     "note": "35B, 3B active"},
+    {"label": "Muse Glimmer", "pull": "muse-glimmer:30b", "match": r"muse[-_. ]?glimmer", "size_gb": 18,
+     "note": "30B"},
+    {"label": "Gemma 4", "pull": "gemma4:12b", "match": r"gemma[-_. ]?4(?![\d.])", "size_gb": 8, "note": "12B"},
+]
 RECOMMENDED_MODELS: list[tuple[str, str]] = []  # online models listed before the user adds any: none for now
 TEMPLATE_LABELS = {
     "iclr2025": "ICLR 2025",

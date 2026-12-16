@@ -498,17 +498,34 @@
   let defaultModel = "";
 
   // ----- Models, in two sections: Local (Ollama on this computer) and Online (OpenRouter) -----
-  // Local lists Inkling 2 Mini (offered for download when it isn't installed) and every model Ollama already has on
-  // this computer. Online lists the OpenRouter ids added by name in this browser. The home page uses one section at a
-  // time; the editor's picker shows both.
-  let models = { local: [], online: [], ollama: false, url: "", loaded: false };
+  // Local lists the recommended models (Inkling 2 Mini, Qwen 4, Muse Glimmer, Gemma 4; each offered for download when
+  // it isn't installed) and the models added by name in this browser. Other models Ollama has are not listed, but
+  // typing their name selects them. Online lists the OpenRouter ids added by name in this browser. The home page uses
+  // one section at a time; the editor's picker shows both.
+  let models = { local: [], installed: [], online: [], ollama: false, url: "", loaded: false };
   const HOME_PICKERS = ["writer_model", "search_model"];
   const isLocalId = (m) => (m || "").toLowerCase().startsWith("ollama/");
 
-  function myOnline() {
-    try { return JSON.parse(store.get("online_models") || "[]").filter(x => typeof x === "string" && x); } catch { return []; }
-  }
+  const savedList = (key) => {
+    try { return JSON.parse(store.get(key) || "[]").filter(x => typeof x === "string" && x); } catch { return []; }
+  };
+  const myOnline = () => savedList("online_models");
   function setMyOnline(ids) { store.set("online_models", JSON.stringify([...new Set(ids)])); }
+  const myLocal = () => savedList("local_models");
+  function setMyLocal(ids) { store.set("local_models", JSON.stringify([...new Set(ids)])); }
+  // The recommendations, then the installed models this browser added (a model removed from Ollama drops out)
+  function buildLocal(recommended) {
+    const list = recommended.slice(), low = (id) => id.toLowerCase();
+    for (const id of myLocal()) {
+      const m = models.installed.find(x => low(x.id) === low(id) || low(x.id) === low(id) + ":latest");
+      if (m && !list.some(x => low(x.id) === low(m.id))) list.push({ id: m.id, label: "", installed: true, size_gb: m.size_gb, mine: true });
+    }
+    return list;
+  }
+  function rememberLocal(id) {  // a model added or downloaded here stays in the Local list
+    if (!id || !isLocalId(id) || models.local.some(m => !m.mine && m.id.toLowerCase() === id.toLowerCase())) return;
+    setMyLocal(myLocal().concat(id));
+  }
   function onlineList() {
     const shipped = models.online.map(m => m.id);
     return models.online.concat(myOnline().filter(id => !shipped.includes(id)).map(id => ({ id, label: "" })));
@@ -519,25 +536,37 @@
     const w = store.get("writer_model");
     return w && !isLocalId(w) ? "online" : "local";  // a new computer starts on Local
   }
-  function findLocal(id) {  // Ollama adds ":latest" to a name given without a tag
+  function findLocal(id) {  // a listed model, else one Ollama has (Ollama adds ":latest" to a name without a tag)
     const low = (id || "").toLowerCase();
-    return low ? models.local.find(m => m.id.toLowerCase() === low || m.id.toLowerCase() === low + ":latest") : undefined;
+    if (!low) return undefined;
+    const same = (m) => m.id.toLowerCase() === low || m.id.toLowerCase() === low + ":latest";
+    const listed = models.local.find(same);
+    if (listed) return listed;
+    const m = models.installed.find(same);
+    return m ? { id: m.id, label: "", installed: true, size_gb: m.size_gb } : undefined;
   }
   function modelText(m) {
     if (!isLocalId(m.id)) return m.label ? `${m.id} · ${m.label}` : m.id;
     const name = m.label || m.id.slice("ollama/".length);
-    if (!m.installed) return `${name} · not downloaded yet`;
+    if (!m.installed) return `${name} · download${m.download_gb ? ` ${m.download_gb} GB` : ""}`;
     return name + (m.size_gb ? ` · ${m.size_gb} GB` : "");
   }
-  const optionsHtml = (list) => list.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(modelText(m))}</option>`).join("");
+  const optionsHtml = (list) => list.map(m => `<option value="${escapeHtml(m.id)}"${m.note ? ` title="${escapeHtml(m.note)}"` : ""}>${escapeHtml(modelText(m))}</option>`).join("");
 
   function loadModels() {
     return fetch("/api/models").then(r => r.json()).then(d => {
-      models = { local: d.local || [], online: d.online || [], ollama: !!d.ollama, url: d.ollama_url || "", loaded: true };
-      defaultModel = (models.local[0] || {}).id || "";
-      // an online model this browser used before stays in the Online list
-      for (const v of [...HOME_PICKERS.map(k => store.get(k)), store.get("editor_model")])
+      models = { local: [], installed: d.installed || [], online: d.online || [], ollama: !!d.ollama,
+                 url: d.ollama_url || "", loaded: true };
+      models.local = buildLocal(d.local || []);
+      // a model this browser used before stays in its list (Online, or Local while it is installed)
+      for (const v of [...HOME_PICKERS.map(k => store.get(k)), store.get("editor_model"),
+                       ...HOME_PICKERS.map(k => store.get(`${k}_local`))]) {
         if (v && !isLocalId(v) && !onlineList().some(m => m.id === v)) setMyOnline(myOnline().concat(v));
+        const m = v && isLocalId(v) ? findLocal(v) : null;   // an installed model that isn't listed yet
+        if (m && m.installed && !models.local.includes(m)) rememberLocal(m.id);
+      }
+      models.local = buildLocal(d.local || []);
+      defaultModel = (models.local[0] || {}).id || "";
       showModels();  // also rebuilds the lists after a download
       edPicker();
     }).catch(() => { models.loaded = true; showModels(); });
@@ -550,13 +579,13 @@
     $("srcSub").textContent = local
       ? "Free, and your paper never leaves this computer. Ollama runs the models."
       : "Models run on OpenRouter's servers and are billed to your OpenRouter account.";
-    $("addModel").placeholder = local ? "Ollama name or Hugging Face model, e.g. gemma4:12b" : "OpenRouter id, e.g. openai/gpt-oss-120b";
+    $("addModel").placeholder = local ? "Ollama name or Hugging Face model, e.g. gemma4:26b" : "OpenRouter id, e.g. openai/gpt-oss-120b";
     $("addHint").textContent = local
       ? "Type an Ollama model name, or paste a Hugging Face model name or link (a GGUF repo). If it isn't on this "
         + "computer yet, it is downloaded automatically; for Hugging Face, the build that fits your GPU is picked."
       : "Type any model id from openrouter.ai/models. It is saved in this browser.";
     $("addExamples").hidden = !local;
-    const n = models.local.filter(m => m.installed).length;
+    const n = models.installed.length;
     $("ollamaState").textContent = !models.loaded ? "Looking for Ollama on this computer…"
       : models.ollama ? `Ollama is running on this computer with ${n} model${n === 1 ? "" : "s"} installed.`
       : `Ollama isn't running${models.url ? ` (looked at ${models.url})` : ""}. Install it from ollama.com, start it, then check again.`;
@@ -568,7 +597,7 @@
       sel.innerHTML = list.length ? optionsHtml(list)
         : `<option value="">${!models.loaded ? "Looking for models…" : local ? "Couldn't list local models" : "No online models yet: add one below"}</option>`;
       if (!models.loaded) continue;  // keep the remembered choice until the lists arrive
-      const match = (v) => local ? (findLocal(v) || {}).id : (list.find(m => m.id === v) || {}).id;
+      const match = (v) => { const m = local ? findLocal(v) : list.find(x => x.id === v); return m && list.includes(m) ? m.id : undefined; };
       const pick = match($(id).value) || match(store.get(`${id}_${src}`)) || (list[0] || {}).id || "";
       sel.value = pick; $(id).value = pick;
     }
@@ -586,22 +615,24 @@
   });
   $("ollamaRetry").addEventListener("click", () => { $("ollamaState").textContent = "Looking for Ollama…"; loadModels(); });
 
-  // A chosen local model that isn't downloaded yet (Inkling 2 Mini on a new computer): offer the download
+  // A chosen recommended model that isn't downloaded yet (on a new computer): offer the download
+  // the chosen local model that isn't downloaded yet, if any
+  const missingLocal = () => HOME_PICKERS.map(id => findLocal($(id).value)).find(m => m && !m.installed && m.download);
   function showModelNote() {
-    let text = "", starter = false;
+    let text = "", missing = null;
     if (modelSource() === "local" && models.ollama) {
-      const missing = HOME_PICKERS.map(id => findLocal($(id).value)).find(m => m && !m.installed);
-      if (missing) {
-        text = `${missing.label || missing.id} isn't on this computer yet. Download it once (a few GB); after that it runs offline.`;
-        starter = !!missing.repo;
-      }
+      missing = missingLocal();
+      if (missing) text = `${missing.label} isn't on this computer yet. Download it once (about ${missing.download_gb} GB); `
+        + "after that it runs offline.";
     } else if (modelSource() === "online" && !onlineList().length) {
       text = "No online models yet. Add the OpenRouter id of the model you want below, for example openai/gpt-oss-120b.";
     }
-    $("modelNote").hidden = !text; $("modelNoteText").textContent = text; $("starterGet").hidden = !starter;
+    $("modelNote").hidden = !text; $("modelNoteText").textContent = text; $("starterGet").hidden = !missing;
+    if (missing) $("starterGet").textContent = `Download ${missing.label}`;
   }
   $("starterGet").addEventListener("click", async () => {
-    const m = models.local.find(x => x.repo && !x.installed); if (!m) return;
+    const m = missingLocal(); if (!m) return;
+    if (!m.repo) { startPull(m.download); return; }   // an Ollama library name: Ollama picks the build
     $("hfBox").open = true; $("hfRepo").value = m.repo;
     const d = await findBuilds(m.repo);
     if (d && d.best) startPull(`hf.co/${d.repo}:${d.best}`);  // the largest build that fits the GPU
@@ -626,6 +657,7 @@
     const name = raw.replace(/^ollama\//i, "");
     const have = findLocal("ollama/" + name);
     if (have && have.installed) {
+      rememberLocal(have.id); models.local = buildLocal(models.local.filter(m => !m.mine));
       $("writer_model").value = have.id; store.set("writer_model_local", have.id); showModels();
       say(`${have.id.slice("ollama/".length)} is already on this computer, so it is selected for writing.`);
       return;
@@ -659,17 +691,25 @@
   $("addModel").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addModel(); } });
 
   // Online models added by name, each with a remove button
+  // Models added by name (Online: OpenRouter ids; Local: models outside the recommendations), each with a remove
+  // button. Removing a local model only takes it off the list: it stays in Ollama.
   function renderMyModels() {
-    const mine = modelSource() === "online" ? myOnline() : [];
+    const online = modelSource() === "online";
+    const mine = online ? myOnline() : models.local.filter(m => m.mine).map(m => m.id);
     $("myModels").hidden = !mine.length;
+    const show = (id) => online ? id : id.slice("ollama/".length);
     $("myModels").innerHTML = mine.map(id =>
-      `<button type="button" class="btn-sm" data-id="${escapeHtml(id)}" aria-label="Remove ${escapeHtml(id)}">${escapeHtml(id)} ✕</button>`).join("");
+      `<button type="button" class="btn-sm" data-id="${escapeHtml(id)}" aria-label="Remove ${escapeHtml(show(id))} from the list">${escapeHtml(show(id))} ✕</button>`).join("");
   }
   $("myModels").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-id]"); if (!b) return;
-    const id = b.dataset.id;
-    setMyOnline(myOnline().filter(x => x !== id));
-    for (const k of ["writer_model", "search_model", "editor_model", "writer_model_online", "search_model_online"])
+    const id = b.dataset.id, low = id.toLowerCase();
+    if (isLocalId(id)) {
+      setMyLocal(myLocal().filter(x => x.toLowerCase() !== low && x.toLowerCase() + ":latest" !== low));
+      models.local = models.local.filter(m => m.id !== id);
+    } else setMyOnline(myOnline().filter(x => x !== id));
+    for (const k of ["writer_model", "search_model", "editor_model", "writer_model_online", "search_model_online",
+                     "writer_model_local", "search_model_local"])
       if (store.get(k) === id) store.del(k);
     for (const k of HOME_PICKERS) if ($(k).value === id) $(k).value = "";
     if ($("edModel").value === id) $("edModel").value = "";
@@ -686,7 +726,7 @@
       input.parentNode.insertBefore(sel, input);
       const label = document.querySelector('label[for="edModel"]');
       if (label) label.htmlFor = sel.id;
-      input.placeholder = "Ollama name (gemma4:12b) or OpenRouter id";
+      input.placeholder = "Ollama name (gemma4:26b) or OpenRouter id";
       input.setAttribute("aria-label", "Other model");
       sel.addEventListener("change", () => {
         if (sel.value === "__other__") { input.hidden = false; input.value = ""; input.focus(); return; }
@@ -755,7 +795,7 @@
     if (d.running) { setTimeout(pollPull, 1000); return; }
     pullDone();
     if (d.status === "success") {
-      $("hfBar").value = 100; await loadModels();
+      $("hfBar").value = 100; rememberLocal(d.model); await loadModels();
       $("hfUse").hidden = false; $("hfUse").dataset.model = d.model;
     }
   }

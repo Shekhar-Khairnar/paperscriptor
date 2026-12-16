@@ -120,14 +120,21 @@ def local_models() -> list[str]:
     return [m["id"] for m in ollama_models()[1]]
 
 
-def local_starter(installed: list[str]) -> dict:
-    """The suggested local model (Inkling 2 Mini): the installed copy if there is one, else the build to download.
-    A copy that Ollama runs with its own Inkling renderer (no "hf.co/" in the name) is preferred: it is the one that
-    writes text when the raw download doesn't (see llm.check_model)."""
-    s = config.LOCAL_STARTER
-    have = sorted((m for m in installed if re.search(s["match"], m, re.I)), key=lambda m: ("hf.co/" in m, m))
-    return {"id": have[0] if have else f"{llm.LOCAL_PREFIX}hf.co/{s['repo']}", "label": s["label"],
-            "installed": bool(have), "repo": s["repo"]}
+def local_recommended(installed: list[str]) -> list[dict]:
+    """The recommended local models (config.LOCAL_RECOMMENDED), each as the installed copy if there is one, else
+    the name to download. Among installed copies, the recommended Ollama name wins, then a copy that Ollama runs
+    with its own renderer (no "hf.co/" in the name: the one that writes text when a raw download doesn't, see
+    llm.check_model)."""
+    out = []
+    for s in config.LOCAL_RECOMMENDED:
+        exact = (llm.LOCAL_PREFIX + s["pull"]).lower() if s.get("pull") else ""
+        have = sorted((m for m in installed if re.search(s["match"], m, re.I)),
+                      key=lambda m: (m.lower() != exact, "hf.co/" in m, m))
+        want = s.get("pull") or f"hf.co/{s['repo']}"
+        out.append({"id": have[0] if have else llm.LOCAL_PREFIX + want, "label": s["label"], "installed": bool(have),
+                    "download": "" if have else want, "repo": s.get("repo", ""), "note": s.get("note", ""),
+                    "download_gb": s.get("size_gb", 0)})
+    return out
 
 
 @app.get("/api/voice")
@@ -227,16 +234,15 @@ def prices():
 
 @app.get("/api/models")
 def models():
-    """Model boxes, in two sections. local: Inkling 2 Mini (installed or not), then every other model installed in
-    Ollama on this computer. online: the short OpenRouter list (empty for now; the app adds the ids the user types)."""
+    """Model boxes, in two sections. local: the recommended models, installed or not (a fresh install lists only
+    these; the app adds the ones the user types). installed: every model Ollama has, so a typed name that is already
+    there is selected instead of downloaded. online: the short OpenRouter list (empty; the app adds typed ids)."""
     running, installed = ollama_models()
-    starter = local_starter([m["id"] for m in installed])
     sizes = {m["id"]: m["size_gb"] for m in installed}
-    local = [{**starter, "size_gb": sizes.get(starter["id"], 0)}]
-    local += [{"id": m["id"], "label": "", "installed": True, "size_gb": m["size_gb"]}
-              for m in installed if m["id"] != starter["id"]]
+    local = [{**m, "size_gb": sizes.get(m["id"], 0)} for m in local_recommended([m["id"] for m in installed])]
     online = [{"id": m, "label": label} for m, label in config.RECOMMENDED_MODELS]
-    return {"local": local, "online": online, "ollama": running, "ollama_url": config.OLLAMA_URL}
+    return {"local": local, "installed": installed, "online": online, "ollama": running,
+            "ollama_url": config.OLLAMA_URL}
 
 
 def _safe_name(name: str, used: set) -> str:

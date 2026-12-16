@@ -109,7 +109,8 @@ assert "New." in c.get(f"/api/projects/{pid}/file", params={"path": "main.tex"})
 d = c.post(f"/api/projects/{pid}/chat", json={"message": "x", "model": "google/gemini-3-flash-preview"})
 assert d.status_code == 400 and "local model" in d.json()["detail"]
 
-# ---- 7. model picker: Local (Inkling 2 Mini + whatever Ollama has) and Online (empty until the user adds ids) ----
+# ---- 7. model picker: Local (the four recommendations) and Online (empty until the user adds ids) ----
+# A fresh install lists only the recommendations, never the other models this computer's Ollama has.
 TAGS = [{"name": "qwen3:14b", "size": 9_300_000_000}, {"name": "llama3.1:8b", "size": 4_900_000_000}]
 class Tags:
     def json(self): return {"models": TAGS}
@@ -117,21 +118,35 @@ orig_get = server.requests.get
 server.requests.get = lambda url, timeout=None: Tags() if "/api/tags" in url else (_ for _ in ()).throw(Exception("offline"))
 m = c.get("/api/models").json()
 assert m["ollama"] is True and m["online"] == [], m                                          # no cloud models listed
-starter = m["local"][0]
-assert starter["label"] == "Inkling 2 Mini" and not starter["installed"], starter              # not downloaded yet
-assert starter["id"] == "ollama/hf.co/bartowski/Inkling-2-Mini-GGUF" and starter["repo"] == "bartowski/Inkling-2-Mini-GGUF"
-assert [x["id"] for x in m["local"][1:]] == ["ollama/llama3.1:8b", "ollama/qwen3:14b"], m      # this computer's models
-assert all(x["installed"] for x in m["local"][1:]) and m["local"][2]["size_gb"] == 9.3, m
+assert [x["label"] for x in m["local"]] == ["Inkling 2 Mini", "Qwen 4", "Muse Glimmer", "Gemma 4"], m
+assert not any(x["installed"] for x in m["local"]), m                                          # none downloaded yet
+assert [x["id"] for x in m["local"]] == ["ollama/hf.co/bartowski/Inkling-2-Mini-GGUF", "ollama/qwen4:35b-a3b",
+                                         "ollama/muse-glimmer:30b", "ollama/gemma4:12b"], m
+assert [x["download"] for x in m["local"]] == ["hf.co/bartowski/Inkling-2-Mini-GGUF", "qwen4:35b-a3b",
+                                               "muse-glimmer:30b", "gemma4:12b"], m
+assert m["local"][0]["repo"] == "bartowski/Inkling-2-Mini-GGUF" and not m["local"][1]["repo"], m
+assert all(x["download_gb"] > 0 for x in m["local"]), m
+assert not any(x["id"] in ("ollama/qwen3:14b", "ollama/llama3.1:8b") for x in m["local"]), m              # this computer's other models
+assert [x["id"] for x in m["installed"]] == ["ollama/llama3.1:8b", "ollama/qwen3:14b"], m      # ...known, not listed
+assert m["installed"][1]["size_gb"] == 9.3, m
 assert server.local_models() == ["ollama/llama3.1:8b", "ollama/qwen3:14b"]
-# an installed Inkling 2 Mini is recognised; the copy wrapped with Ollama's renderer wins over the raw download
-TAGS += [{"name": "hf.co/bartowski/Inkling-2-Mini-GGUF:Q4_K_M", "size": 1}, {"name": "inkling-2-mini:q4_k_m", "size": 13_600_000_000}]
+# installed copies are recognised: the copy wrapped with Ollama's renderer wins over the raw Inkling download, the
+# recommended tag wins over another size, and a Qwen 3 model is not taken for Qwen 4
+TAGS += [{"name": "hf.co/bartowski/Inkling-2-Mini-GGUF:Q4_K_M", "size": 1}, {"name": "inkling-2-mini:q4_k_m", "size": 13_600_000_000},
+         {"name": "gemma4:e4b", "size": 6_600_000_000}, {"name": "gemma4:12b", "size": 7_700_000_000},
+         {"name": "qwen3.4:8b", "size": 5_000_000_000}, {"name": "muse-glimmer:latest", "size": 18_000_000_000}]
 m = c.get("/api/models").json()
-assert m["local"][0]["id"] == "ollama/inkling-2-mini:q4_k_m" and m["local"][0]["installed"], m["local"][0]
-assert m["local"][0]["size_gb"] == 13.6 and len(m["local"]) == 4, m                            # listed once, not twice
-# Ollama not running: only the suggestion, marked as not installed
+by = {x["label"]: x for x in m["local"]}
+assert by["Inkling 2 Mini"]["id"] == "ollama/inkling-2-mini:q4_k_m" and by["Inkling 2 Mini"]["installed"], by
+assert by["Inkling 2 Mini"]["size_gb"] == 13.6 and by["Inkling 2 Mini"]["download"] == "", by
+assert by["Gemma 4"]["id"] == "ollama/gemma4:12b" and by["Gemma 4"]["size_gb"] == 7.7, by
+assert by["Muse Glimmer"]["id"] == "ollama/muse-glimmer:latest" and by["Muse Glimmer"]["installed"], by
+assert not by["Qwen 4"]["installed"] and by["Qwen 4"]["download"] == "qwen4:35b-a3b", by
+assert len(m["local"]) == 4, m                                                                 # each listed once
+# Ollama not running: only the recommendations, marked as not installed
 server.requests.get = lambda url, timeout=None: (_ for _ in ()).throw(Exception("offline"))
 m = c.get("/api/models").json()
-assert m["ollama"] is False and [x["installed"] for x in m["local"]] == [False], m
+assert m["ollama"] is False and [x["installed"] for x in m["local"]] == [False] * 4 and m["installed"] == [], m
 server.requests.get = orig_get
 
 # ---- 8. local models from Hugging Face: repo names, best build for the GPU, download through Ollama ----
