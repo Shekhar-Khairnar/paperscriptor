@@ -1,11 +1,13 @@
-"""The editor backend. Callers use `workspace.<function>`; the code lives in three modules:
+"""The editor backend. Callers use `workspace.<function>`:
 
 - project.py: projects on disk, files, versions, listing and changes made by hand
+- preview.py: read-only views of documents and data
 - chat.py: chat editing, multi-file edit blocks, verified citations, live status
 - build.py: compiling, missing-figure placeholders, SyncTeX jumps, .zip export
 """
 
 from .build import build_zip, compile_run, missing_figures, sync_forward, sync_inverse, _make_placeholders
+from .preview import preview_file
 from .chat import (EDITOR_SYSTEM_PROMPT, apply_edits, chat, chat_status, parse_edits, stop,
                    _parse_find, _reply_text, _same_title)
 from .project import (PID_RE, WorkspaceError, accept_changes, add_comment, compare_versions, copy_file, delete_file, doc_info,
@@ -14,6 +16,7 @@ from .project import (PID_RE, WorkspaceError, accept_changes, add_comment, compa
                       save_file, save_state, set_main, summary, title_of, undo_change, upload, _busy)
 
 __all__ = [
+    "preview_file",
     "build_zip", "compile_run", "missing_figures", "sync_forward", "sync_inverse", "_make_placeholders",
     "EDITOR_SYSTEM_PROMPT", "apply_edits", "chat", "chat_status", "parse_edits", "stop",
     "_parse_find", "_reply_text", "_same_title",

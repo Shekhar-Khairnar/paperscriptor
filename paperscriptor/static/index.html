@@ -425,6 +425,10 @@
       <div class="pane-head">
         <div class="seg mid-only" role="tablist" aria-label="Show"><button type="button" role="tab" data-view="source">Source</button><button type="button" role="tab" data-view="pdf">PDF</button></div>
         <span class="ph-title" id="srcTitle"></span>
+        <div class="seg" id="dataModes" role="tablist" aria-label="Data view" hidden>
+          <button type="button" role="tab" id="dataPreview">Preview</button>
+          <button type="button" role="tab" id="dataSource">Source</button>
+        </div>
         <div class="seg" id="modeSeg" role="tablist" aria-label="How to show the file" hidden>
           <button type="button" role="tab" data-mode="visual" title="Readable document you can type in (Alt+V switches)">Visual</button>
           <button type="button" role="tab" data-mode="code" title="The LaTeX source (Alt+V switches)">Code</button>
@@ -550,6 +554,7 @@
   <button type="button" data-ask="comment">Comment</button>
 </div>
 <script src="/static/js/visual.js"></script>
+<script src="/static/js/preview.js"></script>
 <script src="/static/js/app.js"></script>
 </body>
 </html>

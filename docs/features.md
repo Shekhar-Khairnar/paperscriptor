@@ -92,6 +92,12 @@ Works with any LaTeX project, including Overleaf downloads.
 - **Files pane**: right-click a file or folder (or use its ⋯ button) to open, rename, move, copy, download, delete or set
   the main file, and to create files and folders. Drag files and folders to move them; drop files from outside to
   upload them into a folder.
+- **File previews.** Click a project file to open it. CSV and TSV open as tables, and JSON opens with indentation.
+  **Source** lets you edit the original text. **Preview** shows your edits without saving them. TXT and Markdown
+  open directly in the editor. Word (.docx) and PowerPoint (.pptx) show a read-only view of text, tables and
+  supported images. Excel (.xlsx) lets you switch worksheets and shows formulas without running them.
+  Table previews show up to 500 rows and 80 columns. Download the original for full Office layout or large files.
+  These previews run locally. Add documents using **Files** to keep them in the project.
 - **The chat works with tools** when a local model supports them in Ollama (gpt-oss, Qwen 4, Muse Glimmer): it reads,
   edits, moves and compiles a copy of the project step by step, sees each result, and the changes are saved at the
   end as one version. The "Done:" line is written by the app from what really happened. Other models, and cloud

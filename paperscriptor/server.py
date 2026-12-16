@@ -567,6 +567,11 @@ class PathBody(BaseModel):
     path: str
 
 
+class PreviewBody(PathBody):
+    text: str | None = None
+    sheet: int = 0
+
+
 class RestoreBody(BaseModel):
     version: int
     text_only: bool = False   # a version saved before versions kept their results: bring back its text only
@@ -610,6 +615,11 @@ def project_delete_all(pid: str):
 @app.get("/api/projects/{pid}/file")
 def project_file(pid: str, path: str):
     return _ws(workspace.read_file, _run(pid), path)
+
+
+@app.post("/api/projects/{pid}/preview")
+def project_preview(pid: str, body: PreviewBody):
+    return _ws(workspace.preview_file, _run(pid), body.path, body.text, body.sheet)
 
 
 @app.get("/api/projects/{pid}/raw")

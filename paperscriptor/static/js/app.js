@@ -2750,11 +2750,12 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     const main = ed.data.main;
     ed.data = await api(url, body);
     if (ed.data.main !== main) { ed.pdfStamp = 0; ed.pdf.url = null; }  // the main file moved: its PDF is built again
-    if (moved && ed.open && (ed.open === moved.from || ed.open.startsWith(moved.from + "/"))) {
-      ed.open = moved.to + ed.open.slice(moved.from.length);
-    }
+    const renamed = moved && ed.open && (ed.open === moved.from || ed.open.startsWith(moved.from + "/"))
+      ? moved.to + ed.open.slice(moved.from.length) : null;
+    if (renamed) ed.open = null;
     renderEditor();
-    if (!ed.open || !fileInfo(ed.open)) { ed.open = null; ed.openText = ""; await openFile(ed.data.main, { quiet: true }); }
+    if (renamed && fileInfo(renamed)) await openFile(renamed, { quiet: true });
+    else if (!ed.open || !fileInfo(ed.open)) { ed.open = null; ed.openText = ""; await openFile(ed.data.main, { quiet: true }); }
     else renderSourceHead();
     if (ed.data.main !== main && ed.data.latex.engine) compile();
   }
@@ -2825,6 +2826,45 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   });
 
   // ----- source pane -----
+  const hasDataView = (path) => /\.(csv|tsv|json)$/i.test(path);
+  let viewRequest = 0;
+  async function displayFile(preview, sheet = 0) {
+    const path = ed.open, info = fileInfo(path), id = ed.id, token = ++viewRequest;
+    const current = () => token === viewRequest && id === ed.id && path === ed.open;
+    const viewer = $("viewer");
+    const dataFile = info?.editable && hasDataView(path);
+    ed.dataPreview = !!dataFile && preview;
+    $("dataModes").hidden = !dataFile;
+    $("dataPreview").setAttribute("aria-selected", String(ed.dataPreview));
+    $("dataSource").setAttribute("aria-selected", String(!ed.dataPreview));
+    const source = info?.editable && !ed.dataPreview;
+    editor.show(source);
+    viewer.hidden = !!source;
+    viewer.replaceChildren();
+    if (source) return;
+    if (!info) { viewer.textContent = "File not found."; return; }
+    if (info.kind === "image") {
+      const img = document.createElement("img"); img.src = rawUrl(path); img.alt = path; viewer.appendChild(img);
+    } else if (info.kind === "pdf") {
+      const frame = document.createElement("iframe"); frame.src = rawUrl(path) + "#view=FitH"; frame.title = path; viewer.appendChild(frame);
+    } else if (/\.(mp3|wav|ogg|m4a|mp4|webm|mov)$/i.test(path)) {
+      const media = document.createElement(/\.(mp4|webm|mov)$/i.test(path) ? "video" : "audio");
+      media.controls = true; media.preload = "metadata"; media.src = rawUrl(path);
+      media.addEventListener("error", () => { if (current()) viewer.textContent = "This browser can't play the file. Download it to open it."; });
+      viewer.append(media);
+    } else {
+      viewer.textContent = "Loading preview…";
+      try {
+        const data = dataFile && /\.json$/i.test(path)
+          ? window.PSPreview.json(editor.get())
+          : await api("/preview", { path, sheet, text: dataFile ? editor.get() : null });
+        if (current()) window.PSPreview.render(viewer, data, index => displayFile(true, index));
+      } catch (err) { if (current()) viewer.textContent = err.message; }
+    }
+  }
+  $("dataPreview").addEventListener("click", () => displayFile(true));
+  $("dataSource").addEventListener("click", () => displayFile(false));
+
   function renderSourceHead() {
     const d = ed.data, p = ed.open, info = fileInfo(p);
     $("srcTitle").innerHTML = p ? `${ed.dirty ? '<span class="dirty">● </span>' : ""}<span></span>` : "No file open";
@@ -2843,44 +2883,39 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (!path) return;
     if (ed.dirty && ed.open !== path && !(await saveFile(false))) return;
     const info = fileInfo(path);
-    const same = ed.open === path;
+    const same = ed.open === path, id = ed.id, token = ++viewRequest;
     ed.open = path;
-    if (!same) ed.dirty = false;
+    if (!same) { ed.dirty = false; ed.openText = ""; }
     if (ed.selFile && ed.selFile !== path) setSelection("");
-    const viewer = $("viewer");
-    if (info && info.editable) {
-      if (!same || !ed.openText) {
-        try {
-          const d = await apiGet(`/file?path=${encodeURIComponent(path)}`);
-          if (ed.open !== path) return;
-          ed.openText = d.text; editor.mode(path); editor.set(d.text, false); evMarks();
-        } catch (err) { editor.show(false); viewer.hidden = false; viewer.textContent = err.message; return; }
-      }
-      editor.show(true); viewer.hidden = true;
-    } else {
-      editor.show(false); viewer.hidden = false; viewer.innerHTML = "";
-      if (info?.kind === "image") {
-        const img = document.createElement("img"); img.src = rawUrl(path); img.alt = path; viewer.appendChild(img);
-      } else if (info?.kind === "pdf") {
-        const f = document.createElement("iframe"); f.src = rawUrl(path) + "#view=FitH"; f.title = path; viewer.appendChild(f);
-      } else {
-        viewer.textContent = info ? "This file can't be shown here, but it stays in the project and is used when compiling." : "File not found.";
-      }
-    }
     renderTree(); renderSourceHead();
-    applyMode(); renderReview();
     if (!quiet) showSource();
-    if (line) setTimeout(() => editor.jump(line), 30);
+    if (info?.editable && (!same || (!ed.openText && !ed.dirty))) {
+      $("dataModes").hidden = true;
+      editor.show(false); $("viewer").hidden = false; $("viewer").textContent = "Opening…";
+      try {
+        const d = await apiGet(`/file?path=${encodeURIComponent(path)}`);
+        if (ed.id !== id || ed.open !== path || token !== viewRequest) return;
+        ed.openText = d.text; editor.mode(path); editor.set(d.text, false); evMarks();
+      } catch (err) { if (token === viewRequest) $("viewer").textContent = err.message; return; }
+    }
+    applyMode(); renderReview();
+    await displayFile(!line && (same ? ed.dataPreview : !!ed.openText.trim()));
+    if (ed.id !== id || ed.open !== path) return;
+    if (line) setTimeout(() => { if (ed.id === id && ed.open === path) editor.jump(line); }, 30);
   }
 
   async function refreshOpen() {
     if (!ed.open || !fileInfo(ed.open)) { ed.open = null; ed.dirty = false; return openFile(ed.data.main, { quiet: true }); }
-    if (ed.dirty || !fileInfo(ed.open).editable) return;
+    if (ed.dirty) return;
+    if (!fileInfo(ed.open).editable) return displayFile(true);
     try {
       const path = ed.open;
       const d = await apiGet(`/file?path=${encodeURIComponent(path)}`);
       if (ed.open !== path) return;
-      if (d.text !== ed.openText && !ed.dirty) { ed.openText = d.text; editor.set(d.text, true); evMarks(); }
+      if (d.text !== ed.openText && !ed.dirty) {
+        ed.openText = d.text; editor.set(d.text, true); evMarks();
+        if (ed.dataPreview) await displayFile(true);
+      }
     } catch {}
     renderReview();
   }
@@ -2934,7 +2969,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     const files = [...new Set(all.map(c => c.file))];
     const nextFile = files[(files.indexOf(ed.open) + 1) % files.length];
     const next = here.find(c => c.line > cur) || all.find(c => c.file === nextFile);
-    if (next.file !== ed.open) await openFile(next.file, { line: next.line });
+    if (next.file !== ed.open || ed.dataPreview) await openFile(next.file, { line: next.line });
     else editor.jump(next.line);
   });
 
@@ -2999,6 +3034,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.detail || "Upload failed.");
       ed.data = d; renderEditor();
+      if (files.some(f => joinPath(folder, f.name) === ed.open)) await refreshOpen();
     } catch (err) { alert(netMessage(err)); }
     $("uploadBtn").disabled = false;
   }
@@ -3694,6 +3730,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       try { await openFile(path, { quiet: true }); } finally { liveOpening = false; }
       if (ed.open !== path || !ed.busy) return;
     }
+    if (ed.dataPreview) await displayFile(false);
     if (visual.live.show(edit)) {
       if (edit.complete) ed.lastPreview = edit.path + "#" + edit.index;
       ed.liveFile = path;
