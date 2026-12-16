@@ -216,6 +216,30 @@ def compile_staged(run: str, main: str, changes: dict[str, str], name: str = STA
             "status": res.get("status") or ("ok" if res["pdf"] else "no_pdf")}
 
 
+def compile_files(run: str, main: str, texts: dict[str, str], others: dict[str, str], name: str = "chat") -> dict:
+    """Compile a working copy of the project in run/build/<name>: texts {path: text}, and others {path: the project
+    file it comes from} for figures and other files that aren't text. The project stays as it is. Returns a record
+    like compile_staged."""
+    root = os.path.join(run, "build", name)
+    shutil.rmtree(root, ignore_errors=True)
+    copy = _paper(root)
+    for rel, source in others.items():
+        if os.path.isfile(_abs(run, source)):
+            dest = _abs(root, rel)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copyfile(_abs(run, source), dest)
+    for rel, text in texts.items():
+        dest = _abs(root, rel)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+    missing = missing_figures(root, main)
+    res = _compile_in(copy, main, missing, _make_placeholders(root, missing, os.path.join(root, "placeholders")))
+    return {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
+            "engine": res["engine"], "seconds": res["seconds"], "pdf": bool(res["pdf"]), "main": main,
+            "status": res.get("status") or ("ok" if res["pdf"] else "no_pdf")}
+
+
 def _error_key(e: dict) -> tuple:
     """An error's identity across two builds: the text near it may differ (a replaced number), the place doesn't."""
     return (e.get("file"), e.get("line"), re.sub(r"\s*\(near: .*\)$", "", e.get("message") or ""))

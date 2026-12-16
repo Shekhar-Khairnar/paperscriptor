@@ -1,4 +1,5 @@
-"""Chat editing: the prompt, multi-file edit blocks, verified citations (FIND PAPERS) and live status."""
+"""Chat editing: the prompt, multi-file edit blocks, verified citations (FIND PAPERS) and live status. Local models
+that can call tools work through agent.py instead of edit blocks; both end in the same checks and version."""
 
 import difflib
 import json
@@ -197,8 +198,9 @@ def _document_text(run: str, rel: str) -> str:
     return _doc_cache[key]
 
 
-def _context(run: str, state: dict, files: dict, open_path: str | None) -> tuple[str, set]:
-    """Build the prompt context. Returns (text, set of files shown in full)."""
+def _context(run: str, state: dict, files: dict, open_path: str | None, limit: int = MAX_CONTEXT_CHARS) -> tuple[str, set]:
+    """Build the prompt context. Returns (text, set of files shown in full). limit: characters of project text."""
+    notes_limit = min(MAX_INPUT_CHARS, limit // 3)
     parts = []
     settings = os.path.join(run, "inputs", "settings.json")
     if os.path.exists(settings):
@@ -209,8 +211,8 @@ def _context(run: str, state: dict, files: dict, open_path: str | None) -> tuple
                 parts.append(f"--- VENUE GUIDELINES ---\n{guide}")
         except (ValueError, OSError):
             pass
-    idea = _read(os.path.join(run, "inputs", "idea.md"), MAX_INPUT_CHARS)
-    log = _read(os.path.join(run, "inputs", "experimental_log.md"), MAX_INPUT_CHARS)
+    idea = _read(os.path.join(run, "inputs", "idea.md"), notes_limit)
+    log = _read(os.path.join(run, "inputs", "experimental_log.md"), notes_limit)
     if idea.strip():
         parts.append(f"--- AUTHOR'S IDEA AND METHOD NOTES ---\n{idea}")
     if log.strip():
@@ -225,7 +227,7 @@ def _context(run: str, state: dict, files: dict, open_path: str | None) -> tuple
     parts.append("--- BIBLIOGRAPHY KEYS YOU MAY CITE ---\n" +
                  ("\n".join(f"{k}: {t}" if t else k for k, t in bib[:500]) or "(none)"))
 
-    shown, budget, blocks = set(), MAX_CONTEXT_CHARS, []
+    shown, budget, blocks = set(), limit, []
     for rel in _ordered_for_context(state, files, open_path):
         text = files[rel]
         if len(text) > budget:
@@ -299,8 +301,9 @@ def _apply_one(text: str, search: str, replace: str, span: list | None = None,
 # A file path inside a sentence or a decorated line ("**main.tex** (root):", "Create main.tex at the root:")
 PATH_TOKEN_RE = re.compile(r"(?<![\w./-])((?:[\w-]+/)*[\w.-]+\.(?:tex|bib|sty|cls|bst|md|txt|csv|tsv|json|cfg|def|clo))"
                            r"(?![\w/-])", re.I)
-FILE_OP_RE = re.compile(r"(?im)^[ \t>*`-]*(MOVE|RENAME|COPY|DELETE)[ \t]+`?([^\s`]+)`?(?:[ \t]+(?:->|→|=>|to)[ \t]+`?([^\s`]+)`?)?"
-                        r"[ \t`*]*$")
+_OP_PATH = r"(?:`([^`\n]+)`|\"([^\"\n]+)\"|([^\s`\"]+))"   # `a path`, "a path" or a path without spaces
+FILE_OP_RE = re.compile(r"(?im)^[ \t>*`-]*(?:(MOVE|RENAME|COPY)[ \t]+(?:" + _OP_PATH + r"[ \t]+(?:->|→|=>|to)[ \t]+" + _OP_PATH +
+                        r"|([^`\"\n]+?)[ \t]+(?:->|→|=>)[ \t]+([^`\"\n]+?))|(DELETE)[ \t]+" + _OP_PATH + r")[ \t`*]*$")
 
 
 def parse_edits(text: str, default_path: str) -> list[tuple[str, str, str, bool]]:
@@ -324,10 +327,13 @@ def parse_edits(text: str, default_path: str) -> list[tuple[str, str, str, bool]
     return edits
 
 
-# "I'll create main.tex…", "I've moved…", "Let me update…": a reply that says it changes the files
-ANNOUNCE_RE = re.compile(r"\b(?:I'll|I will|I'm going to|I am going to|let me|I've|I have|I'm|I am|now I)\b[^.\n]{0,60}?"
-                         r"\b(?:creat|add|mov|cop|renam|delet|remov|updat|chang|fix|replac|insert|put|writ|point|"
-                         r"set|edit|rewrit|swap|split|merg)\w*", re.I)
+# A reply that says it changes the files: "I'll create main.tex…", "I've moved…", "I also removed the old file",
+# "main.tex has been replaced"
+_CHANGE = r"(?:creat|add|mov|cop|renam|delet|remov|updat|chang|fix|replac|insert|put|writ|wrot|point|set|edit|rewrit|rewrot|swap|split|merg)\w*"
+ANNOUNCE_RE = re.compile(r"\b(?:I'll|I will|I'm going to|I am going to|let me|I've|I have|I'm|I am|now I)\b[^.\n]{0,60}?\b" + _CHANGE +
+                         r"|\bI (?:also |now |then |just )?(?:created|added|moved|copied|renamed|deleted|removed|updated|changed|"
+                         r"fixed|replaced|inserted|put|wrote|set|edited|rewrote|swapped|split|merged)\b"
+                         r"|\b(?:has|have) (?:now )?been " + _CHANGE, re.I)
 NUDGE = ("You described a change to the files, but your reply had no edit block and no MOVE, COPY or DELETE line, so "
          "nothing changed. Make the change now: send only the edit blocks or the MOVE/COPY/DELETE lines that do it. "
          "To make a file with the same content as an existing one, write COPY old/path.tex -> new/path.tex instead of "
@@ -339,13 +345,37 @@ def parse_file_ops(text: str) -> list[tuple[str, str, str]]:
     [("move", a, b) | ("copy", a, b) | ("delete", a, "")]."""
     outside = BLOCK_RE.sub("", text)
     ops = []
-    for verb, src, dst in FILE_OP_RE.findall(outside):
-        verb = verb.upper()
-        if verb in ("MOVE", "RENAME", "COPY") and dst:
-            ops.append(("copy" if verb == "COPY" else "move", src.strip("`'\""), dst.strip("`'\"")))
-        elif verb == "DELETE" and not dst:
-            ops.append(("delete", src.strip("`'\""), ""))
+    for m in FILE_OP_RE.finditer(outside):
+        g = [(x or "").strip() for x in m.groups()]
+        if g[0]:  # MOVE, RENAME or COPY: each path from whichever form matched
+            src, dst = g[1] or g[2] or g[3] or g[7], g[4] or g[5] or g[6] or g[8]
+            ops.append(("copy" if g[0].upper() == "COPY" else "move", src, dst))
+        else:
+            ops.append(("delete", g[10] or g[11] or g[12], ""))
     return ops
+
+
+def _place_files(run: str, moves: dict, copies: dict) -> None:
+    """Move {src: dst} and copy {dst: src} files that aren't text (figures, PDFs) on disk. Everything goes through
+    temporary names first, so files can swap places. A file is never overwritten."""
+    waiting = []
+    for dst, src in [(d, s) for d, s in copies.items()] + [(d, s) for s, d in moves.items()]:
+        if not os.path.isfile(_abs(run, src)):
+            continue
+        tmp = _abs(run, dst) + ".tmp"
+        os.makedirs(os.path.dirname(tmp), exist_ok=True)
+        if dst in copies:
+            shutil.copy2(_abs(run, src), tmp)
+        else:
+            os.replace(_abs(run, src), tmp)
+        waiting.append((src, dst, tmp))
+    for src, dst, tmp in waiting:
+        if not os.path.exists(_abs(run, dst)):
+            os.replace(tmp, _abs(run, dst))
+        elif dst in copies:
+            os.remove(tmp)
+        else:
+            os.replace(tmp, _abs(run, src))
 
 
 def _file_ops_diff(old: dict, new: dict, changed: list, removed: list, moves: dict, copies: dict) -> dict:
@@ -380,7 +410,11 @@ def plan_file_ops(ops: list, files: dict, all_paths: set, main: str) -> tuple[di
                 notes.append(f"{src} is the main file, so it wasn't deleted. Delete it from the Files pane if you "
                              "really mean to.")
                 continue
-            files.pop(src, None); present.discard(src); removed.append(src)
+            if src not in files:
+                notes.append(f"{src} isn't a text file, so the chat can't delete it (that couldn't be undone). Delete "
+                             "it in the Files pane.")
+                continue
+            files.pop(src); present.discard(src); removed.append(src)
             notes.append(f"Deleted {src}.")
             continue
         if src == dst:
@@ -729,9 +763,22 @@ def _evidence_note(run: str, changes: list, old: dict, new: dict, changed: list)
     return "Your results contradict what this edit says: " + "; ".join(found[:8]) + ". Keep it only if that's intended."
 
 
-def _compile_check(run, job, state, old, new, changed, ask, hist, notes):
-    """Compile after a chat edit. If the edit introduced a LaTeX error, ask the model once to fix it; if the error
-    stays, undo the whole edit. Returns (new, changed, compile record or None, reverted)."""
+def _built_before(run: str, state: dict, old: dict, old_main: str) -> bool:
+    """Whether the project built before this reply (not: LaTeX errors and no PDF): its last build when that was of
+    this version, else a build of the old text in a copy."""
+    prev = state.get("compile")
+    if not (prev and prev.get("version") == state["version"] and prev.get("main") == old_main):
+        from .build import compile_files
+        others = {f["path"]: f["path"] for f in list_files(run) if f["path"] not in old and not is_text(f["path"])}
+        prev = compile_files(run, old_main, old, others, name="before")
+    return bool(prev.get("pdf")) or not prev.get("errors")
+
+
+def _compile_check(run, job, state, old, new, changed, ask, hist, notes, old_main=None):
+    """Compile after a chat edit. If the edit introduced a LaTeX error, ask the model once to fix it (ask is None
+    when it already had the chance); if the error stays, undo the whole edit, unless the project didn't build before
+    it either: then undoing would only bring the old errors back. Returns (new, changed, compile record or None,
+    reverted)."""
     from .build import compile_record  # build imports this module
     main = state["main"]
     prev = state.get("compile")
@@ -746,8 +793,10 @@ def _compile_check(run, job, state, old, new, changed, ask, hist, notes):
            "\n\nSend edit blocks (file path line, then SEARCH/REPLACE copied exactly from the file as it is now) that "
            "fix only these errors. Change nothing else and do not undo the author's requested change.")
     try:
-        reply = ask(fix, hist, stage="Fixing a LaTeX error the edit caused…", temperature=0.1)
-        fixed, _, _ = apply_edits(new, parse_edits(reply, main), set(new))
+        fixed = new
+        if ask:
+            reply = ask(fix, hist, stage="Fixing a LaTeX error the edit caused…", temperature=0.1)
+            fixed, _, _ = apply_edits(new, parse_edits(reply, main), set(new))
     except llm.LLMError:
         fixed = new
     if fixed != new:
@@ -762,13 +811,17 @@ def _compile_check(run, job, state, old, new, changed, ask, hist, notes):
         if not bad:
             notes.append("The edit caused a LaTeX error at first; it was fixed automatically.")
             return new, changed, record, False
+    first = bad[0]
+    where = f" ({first['file']}, line {first['line']})" if first.get("file") and first.get("line") else ""
+    if not _built_before(run, state, old, old_main or main):
+        notes.append(f"The paper still has LaTeX errors{where}: {first.get('message', '')[:200]}. It didn't build "
+                     "before this change either, so the change was kept.")
+        return new, changed, record, False
     for p in changed:  # still broken: put every file back the way it was
         if p in old:
             _write(_abs(run, p), old[p])
         elif os.path.exists(_abs(run, p)):
             os.remove(_abs(run, p))
-    first = bad[0]
-    where = f" ({first['file']}, line {first['line']})" if first.get("file") and first.get("line") else ""
     notes.append(f"The edit broke the LaTeX build{where}: {first.get('message', '')[:200]}. "
                  "It was undone, so your files are unchanged. Try asking again in smaller steps.")
     return dict(old), [], None, True
@@ -835,8 +888,7 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
     if att_names:
         user_msg["attachments"] = att_names
 
-    context, shown = _context(run, state, old, open_path)
-    prompt = context + "\n\n"
+    prompt = ""
     if att_text:
         prompt += "--- FILES THE AUTHOR ATTACHED TO THIS MESSAGE ---\n" + "\n\n".join(att_text) + "\n\n"
     if selection:
@@ -848,6 +900,9 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
                                                     "only this one)" if repeats > 1 else "")
         prompt += f"--- THE AUTHOR HAS SELECTED THIS PASSAGE{where} ---\n{selection[:4000]}\n\n"
     prompt += f"--- AUTHOR'S REQUEST ---\n{message}\n"
+    request = prompt
+    context, shown = _context(run, state, old, open_path)
+    prompt = context + "\n\n" + request
 
     # The chat is a conversation: a local model left to its own default can think for minutes before a short reply
     # ("hi"), so it thinks briefly unless the author picked an effort
@@ -861,12 +916,23 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
     reply_msg = {"role": "assistant", "time": time.time()}
     notes = []
     moves, removed, copies, old_main_path = {}, [], {}, state["main"]  # MOVE/COPY/DELETE lines in the reply
-    announced = False
+    announced, main_now, work = False, state["main"], None
     try:
-        text = ask(prompt, history)
-        last_prompt, last_hist = prompt, history
         new, failed, first_reply = dict(old), [], ""
-        wanted = _parse_find(text)
+        if llm.supports_tools(model):  # the model works on a copy of the project with tools (see agent.py)
+            from . import agent        # agent imports this module
+            work = agent.Workspace(run, state, old, span, job)
+            brief, _ = _context(run, state, old, open_path, agent.context_limit())
+            try:
+                text = agent.run(client, model, history, brief.replace(", not shown)", ", not shown: use read_file)")
+                                 + "\n\n" + request, work)
+            except llm.ToolsUnsupported:
+                work = None
+        if work is None:
+            text = ask(prompt, history)
+        last_prompt, last_hist = prompt, history
+        by_tools = work is not None and (work.changed() or not (BLOCK_RE.search(text) or parse_file_ops(text)))
+        wanted = [] if work is not None else _parse_find(text)
         if wanted and not BLOCK_RE.search(text):
             first_reply = _reply_text(text)
             found = _find_papers(run, state, old, wanted, job)
@@ -896,51 +962,56 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
             last_hist = history + [{"role": "user", "content": prompt}, {"role": "assistant", "content": text}]
             last_prompt = follow
             text = ask(follow, last_hist)
-        # The reply announces a change ("I'll create main.tex at the root…") but sends nothing that makes one:
-        # nothing would change. Ask once to actually do it.
-        announced = (not wanted and not BLOCK_RE.search(text) and not parse_file_ops(text)
-                     and not pipeline.extract_latex(text) and bool(ANNOUNCE_RE.search(_reply_text(text))))
-        if announced:
-            said = _reply_text(text)
-            hist_n = last_hist + [{"role": "user", "content": last_prompt}, {"role": "assistant", "content": text}]
-            last_prompt, last_hist = NUDGE, hist_n
-            text = ask(NUDGE, hist_n, stage="Making the change it described…", temperature=0.2)
-            first_reply = first_reply or said
-        # MOVE/COPY/DELETE lines first, so edit blocks can name a file by its new path
-        all_paths = {f["path"] for f in list_files(run)}
-        new, moves, removed, op_notes, copies = plan_file_ops(parse_file_ops(text), new, all_paths, state["main"])
-        notes += op_notes
-        main_now = moves.get(state["main"], state["main"])
-        edits = parse_edits(text, main_now)
-        if edits:
-            job.stage = "Applying edits…"
-            new, _, failed = apply_edits(new, edits, shown, span)
-            retryable = [f for f in failed if f[3] in ("text not found", "file not found") or f[3].startswith("ambiguous")]
-            failed = [f for f in failed if f not in retryable]
-            if retryable:  # one retry for edits whose SEARCH text did not match
-                involved = sorted({f[0] for f in retryable if f[0] in new})
-                current = "\n\n".join(f"=== FILE: {p} ===\n{new[p]}\n=== END OF FILE: {p} ===" for p in involved)
-                retry = (f"{len(retryable)} of your edit blocks could not be applied, so they were skipped:\n\n" +
-                         "\n\n".join(f"{p} ({why}):\n{srch}" for p, srch, _, why in retryable) +
-                         f"\n\nHere are the affected files as they are now, with your other edits applied:\n\n{current}\n\n"
-                         "Send ONLY the failed edits again, each with its file path line, and SEARCH text copied exactly. "
-                         "When a SEARCH text appears more than once, include more of the surrounding lines so it matches "
-                         "only the place to change (or write SEARCH ALL to change every occurrence on purpose).")
-                hist2 = last_hist + [{"role": "user", "content": last_prompt}, {"role": "assistant", "content": text}]
-                text2 = ask(retry, hist2, stage="Fixing edits that didn't match…", temperature=0.2)
-                new, _, failed2 = apply_edits(new, parse_edits(text2, main_now), shown, span)
-                failed += failed2
-        elif not wanted:
-            full = pipeline.extract_latex(text)
-            if full:  # a whole document but no edit block: into the one .tex file the reply names, else the main file
-                named = {p for p in PATH_TOKEN_RE.findall(_reply_text(text)) if p.lower().endswith(".tex")}
-                target = named.pop() if len(named) == 1 else main_now
-                new[target] = full
-                notes.append(f"The reply had a whole document without an edit block; it was written to {target}.")
+        if by_tools:
+            new, moves, removed, copies = work.result()
+            main_now, announced = work.main, work.talked_only
+            notes += work.notes
+        else:
+            # The reply announces a change ("I'll create main.tex at the root…") but sends nothing that makes one:
+            # nothing would change. Ask once to actually do it.
+            announced = (work is None and not wanted and not BLOCK_RE.search(text) and not parse_file_ops(text)
+                         and not pipeline.extract_latex(text) and bool(ANNOUNCE_RE.search(_reply_text(text))))
+            if announced:
+                said = _reply_text(text)
+                hist_n = last_hist + [{"role": "user", "content": last_prompt}, {"role": "assistant", "content": text}]
+                last_prompt, last_hist = NUDGE, hist_n
+                text = ask(NUDGE, hist_n, stage="Making the change it described…", temperature=0.2)
+                first_reply = first_reply or said
+            # MOVE/COPY/DELETE lines first, so edit blocks can name a file by its new path
+            all_paths = {f["path"] for f in list_files(run)}
+            new, moves, removed, op_notes, copies = plan_file_ops(parse_file_ops(text), new, all_paths, state["main"])
+            notes += op_notes
+            main_now = moves.get(state["main"], state["main"])
+            edits = parse_edits(text, main_now)
+            if edits:
+                job.stage = "Applying edits…"
+                new, _, failed = apply_edits(new, edits, shown, span)
+                retryable = [f for f in failed if f[3] in ("text not found", "file not found") or f[3].startswith("ambiguous")]
+                failed = [f for f in failed if f not in retryable]
+                if retryable:  # one retry for edits whose SEARCH text did not match
+                    involved = sorted({f[0] for f in retryable if f[0] in new})
+                    current = "\n\n".join(f"=== FILE: {p} ===\n{new[p]}\n=== END OF FILE: {p} ===" for p in involved)
+                    retry = (f"{len(retryable)} of your edit blocks could not be applied, so they were skipped:\n\n" +
+                             "\n\n".join(f"{p} ({why}):\n{srch}" for p, srch, _, why in retryable) +
+                             f"\n\nHere are the affected files as they are now, with your other edits applied:\n\n{current}\n\n"
+                             "Send ONLY the failed edits again, each with its file path line, and SEARCH text copied exactly. "
+                             "When a SEARCH text appears more than once, include more of the surrounding lines so it matches "
+                             "only the place to change (or write SEARCH ALL to change every occurrence on purpose).")
+                    hist2 = last_hist + [{"role": "user", "content": last_prompt}, {"role": "assistant", "content": text}]
+                    text2 = ask(retry, hist2, stage="Fixing edits that didn't match…", temperature=0.2)
+                    new, _, failed2 = apply_edits(new, parse_edits(text2, main_now), shown, span)
+                    failed += failed2
+            elif not wanted:
+                full = pipeline.extract_latex(text)
+                if full:  # a whole document but no edit block: into the one .tex file the reply names, else the main file
+                    named = {p for p in PATH_TOKEN_RE.findall(_reply_text(text)) if p.lower().endswith(".tex")}
+                    target = named.pop() if len(named) == 1 else main_now
+                    new[target] = full
+                    notes.append(f"The reply had a whole document without an edit block; it was written to {target}.")
         if job.cancel_requested:
             raise llm.Cancelled()
 
-        reply = _reply_text(text) or first_reply
+        reply = text.strip()[:6000] if by_tools else _reply_text(text) or first_reply
         if announced and not any(new.get(p) != old.get(p) for p in new) and not removed and not copies:
             notes.append("The model described a change but didn't make it (asked twice), so nothing changed. Ask "
                          "for one concrete step, e.g. \"copy to/main.tex to main.tex\", or try a stronger model.")
@@ -960,14 +1031,7 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
                 if p.lower().endswith(".tex"):
                     new[p] = pipeline.fix_citations(new[p], valid, job)
             with locking.project_lock(run):
-                for dst, src in copies.items():  # files that aren't text (figures, PDFs): copied as they are
-                    if os.path.isfile(_abs(run, src)) and not os.path.exists(_abs(run, dst)):
-                        os.makedirs(os.path.dirname(_abs(run, dst)), exist_ok=True)
-                        shutil.copy2(_abs(run, src), _abs(run, dst))
-                for src, dst in moves.items():  # files that aren't text (figures, PDFs): moved as they are
-                    if src not in old and os.path.isfile(_abs(run, src)) and not os.path.exists(_abs(run, dst)):
-                        os.makedirs(os.path.dirname(_abs(run, dst)), exist_ok=True)
-                        os.replace(_abs(run, src), _abs(run, dst))
+                _place_files(run, {a: b for a, b in moves.items() if a not in old}, copies)
                 for p in removed:
                     if p in old and os.path.isfile(_abs(run, p)):
                         os.remove(_abs(run, p))
@@ -988,21 +1052,25 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
                     _write(_abs(run, p), new[p])
             if latex.engine():
                 hist3 = last_hist + [{"role": "user", "content": last_prompt}, {"role": "assistant", "content": text}]
-                new, changed, record, reverted = _compile_check(run, job, {**state, "main": main_now}, old, new,
-                                                                changed, ask, hist3, notes)
+                new, changed, record, reverted = _compile_check(run, job, {**state, "main": main_now}, old, new, changed,
+                                                                None if by_tools else ask, hist3, notes, state["main"])
                 if reverted and (removed or copies):  # the edit was undone: so are its moves, copies and deletions
                     for dst in copies:
                         if os.path.isfile(_abs(run, dst)):
                             os.remove(_abs(run, dst))
-                    for src, dst in moves.items():
-                        if src not in old and os.path.isfile(_abs(run, dst)) and not os.path.exists(_abs(run, src)):
-                            os.replace(_abs(run, dst), _abs(run, src))
+                    _place_files(run, {b: a for a, b in moves.items() if a not in old}, {})
                     for p in removed:
                         if p in old:
                             _write(_abs(run, p), old[p])
-                    moves, removed, copies = {}, [], {}
                     notes.append("The file moves, copies and deletions in this reply were undone too.")
+                if reverted:
+                    moves, removed, copies, main_now = {}, [], {}, state["main"]
         commit = None
+        if by_tools and not reverted and work.done_line():
+            notes.insert(0, work.done_line())
+        if main_now != state["main"] and not changed:  # only another main file was chosen
+            commit = message
+            reply_msg["diff"] = _file_ops_diff(old, new, changed, removed, moves, copies)
         if (removed or copies) and not changed:  # only moves, copies of figures or deletions: still a version
             commit = message
             reply_msg["diff"] = _file_ops_diff(old, new, changed, removed, moves, copies)
@@ -1031,9 +1099,9 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
     reply_msg["tokens"] = dict(job.tokens)
     with locking.project_lock(run):
         state = load_state(run)   # saved again from disk: changes made while the reply was written are kept
-        moved_main = moves.get(old_main_path)
-        if commit is not None and moved_main and os.path.isfile(_abs(run, moved_main)):
-            state["main"] = moved_main  # the main file was moved: compile it where it is now
+        if commit is not None and main_now != old_main_path and os.path.isfile(_abs(run, main_now)):
+            state["main"] = main_now  # the main file was moved, or another one was chosen
+            state["compile"] = None
         if commit is not None:
             reply_msg["prev_version"] = state["version"]
             reply_msg["version"] = _commit(run, state, commit)

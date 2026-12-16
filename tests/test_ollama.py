@@ -23,6 +23,8 @@ class Resp:
 
 
 def fake_post(url, json=None, stream=False, timeout=None, headers=None):
+    if url.endswith("/api/show"):  # these models can't call tools: the chat uses text edits (test_agent.py has the rest)
+        return Resp(200, {"capabilities": ["completion"]})
     calls.append({"url": url, "body": dict(json), "stream": stream, "headers": headers})  # a copy: retries reuse the body
     if json["model"] == "missing:7b":
         return Resp(404, {"error": 'model "missing:7b" not found, try pulling it first'})

@@ -64,6 +64,7 @@ def fake_stream(self, model, system, user, temperature=0.7, history=(), on_text=
 
 
 llm.LLM.stream_chat = fake_stream
+llm.supports_tools = lambda model: False   # text edits; tool calls are tested in test_agent.py
 DOC = ("\\documentclass{article}\n\\begin{document}\n\\input{intro}\n\\input{conclusion}\n\\end{document}\n")
 INTRO = "\\section{Introduction}\nCafé naïve 😀. Results improved.\nWe study X.\n"
 CONC = "\\section{Conclusion}\nResults improved.\n\nResults improved. Overall, X works.\n"

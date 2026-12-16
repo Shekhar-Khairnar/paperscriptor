@@ -258,6 +258,34 @@ class ImagesUnsupported(LLMError):
     pass
 
 
+class ToolsUnsupported(LLMError):
+    """The model can't call tools; the chat falls back to edits written as text."""
+
+
+class ToolCallError(LLMError):
+    """The model wrote a tool call that isn't valid JSON; it can be asked to send it again."""
+
+
+_tool_models: dict[str, bool] = {}
+
+
+def supports_tools(model: str) -> bool:
+    """Whether a local model can call tools (Ollama lists it among the model's capabilities). Cloud models answer
+    False: their chat uses edits written as text."""
+    if not is_local(model) or net.check_model(model, True):
+        return False
+    name = local_name(model)
+    if name not in _tool_models:
+        try:
+            r = requests.post(f"{config.OLLAMA_URL}/api/show", json={"model": name}, timeout=10)
+            if r.status_code != 200:
+                return False
+            _tool_models[name] = "tools" in (r.json().get("capabilities") or [])
+        except Exception:  # Ollama isn't running: the request itself gives the proper message
+            return False
+    return _tool_models[name]
+
+
 # --------------------------------------------------------------------------- #
 # Job state (read by the web server while the pipeline runs in a thread)
 # --------------------------------------------------------------------------- #
@@ -509,9 +537,18 @@ class LLM:
         return fallback()
 
     # ------------------------------------------------------------------ local models (Ollama)
-    def _ollama(self, model, system, user, images=(), temperature=0.7, history=(), web=False, on_text=None) -> str:
+    def tool_turn(self, model, messages, tools, on_text=None, temperature=0.2) -> dict:
+        """One turn of a conversation in which a local model may call tools. messages is the whole conversation.
+        Returns {"text", "calls": [{"name", "args"}], "message" (to append to messages), "cut" (the reply was cut off
+        or empty)}. Raises ToolsUnsupported, or ToolCallError for a call that can't be read."""
+        return self._ollama(model, None, None, temperature=temperature, on_text=on_text or (lambda t: None),
+                            messages=messages, tools=tools)
+
+    def _ollama(self, model, system, user, images=(), temperature=0.7, history=(), web=False, on_text=None,
+                messages=None, tools=None):
         """Call the local Ollama server with its native API, which lets us ask for a context window big enough for
-        a whole paper (Ollama's default is small and would silently cut long prompts)."""
+        a whole paper (Ollama's default is small and would silently cut long prompts). Returns the answer's text, or
+        what tool_turn describes when tools are given."""
         _model_allowed(model)
         name = local_name(model)
         if web and not getattr(self, "_told_web", False):
@@ -524,11 +561,12 @@ class LLM:
                 with open(p, "rb") as f:
                     pics.append(base64.b64encode(f.read()).decode())
             user_msg["images"] = pics
-        messages = ([{"role": "system", "content": system}] if system else []) + [
-            {"role": m["role"], "content": m["content"] if isinstance(m["content"], str) else str(m["content"])}
-            for m in history] + [user_msg]
+        if messages is None:
+            messages = ([{"role": "system", "content": system}] if system else []) + [
+                {"role": m["role"], "content": m["content"] if isinstance(m["content"], str) else str(m["content"])}
+                for m in history] + [user_msg]
         ctx = num_ctx()
-        need = int(sum(len(m["content"]) for m in messages) / 3.5) + 8192  # prompt tokens (rough) + room to answer
+        need = int(sum(len(m.get("content") or "") for m in messages) / 3.5) + 8192  # prompt tokens (rough) + room to answer
         if need > ctx and not getattr(self, "_told_ctx", False):
             self._told_ctx = True
             self.job.log(f"  ! This request needs about {need:,} tokens of context, more than the {ctx:,} "
@@ -537,9 +575,11 @@ class LLM:
         stream = on_text is not None
         # The same window every time: whatever the prompt leaves is room for the model to think and answer. The reply
         # (thinking included) is capped: a thinking model can otherwise go on for many thousands of tokens.
-        max_out = config.OLLAMA_NUM_PREDICT or (8192 if stream else 16384)
+        max_out = config.OLLAMA_NUM_PREDICT or (8192 if stream and not tools else 16384)  # (a tool may write a file)
         body = {"model": name, "messages": messages, "stream": stream,
                 "options": {"temperature": temperature, "num_ctx": ctx, "num_predict": max_out}}
+        if tools:
+            body["tools"] = tools
         if self.reasoning == "none":
             body["think"] = False  # reasoning effort "Off" also turns thinking off for local models that think
         elif self.reasoning:       # how long to think: Ollama takes low, medium or high
@@ -567,6 +607,11 @@ class LLM:
                     raise LLMError(f"The model '{name}' isn't installed in Ollama. Run:  ollama pull {name}")
                 if images and "image" in msg.lower():
                     raise ImagesUnsupported(msg)
+                if tools and "support tools" in msg.lower():
+                    _tool_models[name] = False
+                    raise ToolsUnsupported(msg)
+                if tools and "tool call" in msg.lower():
+                    raise ToolCallError(msg)
                 if "think" in body and "think" in msg.lower():
                     if isinstance(body.pop("think"), bool):  # "... does not support thinking": ask without the switch
                         can_switch = False
@@ -575,7 +620,7 @@ class LLM:
                 last_err = f"HTTP {r.status_code}: {msg}"
                 time.sleep(2)
                 continue
-            text, thinking, reason = "", "", None
+            text, thinking, reason, calls = "", "", None, []
             try:
                 if stream:
                     r.encoding = "utf-8"
@@ -589,7 +634,10 @@ class LLM:
                         except ValueError:
                             continue
                         if chunk.get("error"):
+                            if tools and "tool call" in str(chunk["error"]).lower():
+                                raise ToolCallError(str(chunk["error"]))
                             raise LLMError(f"Ollama error: {chunk['error']}")
+                        calls += (chunk.get("message") or {}).get("tool_calls") or []
                         thinking += (chunk.get("message") or {}).get("thinking") or ""
                         piece = (chunk.get("message") or {}).get("content") or ""
                         if piece:
@@ -620,6 +668,15 @@ class LLM:
             if reason == "length":
                 self.job.log("  ! The local model hit its output limit; the response may be cut off.")
             answer = visible_text(text).strip()
+            if tools:
+                message = {"role": "assistant", "content": answer}
+                if thinking:   # models that think between calls expect their thinking back
+                    message["thinking"] = thinking
+                if calls:
+                    message["tool_calls"] = calls
+                return {"text": answer, "message": message, "cut": not calls and (reason == "length" or not answer),
+                        "calls": [{"name": (c.get("function") or {}).get("name") or "",
+                                   "args": (c.get("function") or {}).get("arguments")} for c in calls]}
             if answer:
                 return answer
             # Only reasoning came back (Ollama's separate thinking field, or a <think> the model never closed): it
