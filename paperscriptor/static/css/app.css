@@ -557,6 +557,8 @@ a.icon-btn { display: inline-flex; align-items: center; justify-content: center;
 .model-note span { flex: 1; min-width: 200px; }
 .my-models { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 .my-models .btn-sm { min-height: 30px; padding: 2px 12px; font-size: .78rem; }
+.my-models { align-items: center; }
+.my-models-label { font-size: .8rem; color: var(--muted); min-width: 6.5rem; }
 .add-examples { display: grid; gap: 6px; margin-top: 8px; font-size: .8rem; color: var(--muted); }
 .add-examples div { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .add-examples span { min-width: 6.5rem; }

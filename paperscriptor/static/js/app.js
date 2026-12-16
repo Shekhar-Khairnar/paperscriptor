@@ -354,6 +354,10 @@
         showError("Add an online model first (its OpenRouter id), or switch to Local."); $("addModel").focus(); return;
       }
       if (src === "local") {
+        if (used.some(m => !m)) {
+          showError("No local model is selected. Add one by name below, or click Show removed recommendations.");
+          $("addModel").focus(); return;
+        }
         if (!models.ollama) { showError("Ollama isn't running on this computer. Start it and click Check again, or switch to Online."); return; }
         const missing = used.map(findLocal).find(m => m && !m.installed);
         if (missing) { showError(`Download ${missing.label || missing.id} first (button above), or pick another local model.`); return; }
@@ -513,7 +517,7 @@
   // it isn't installed) and the models added by name in this browser. Other models Ollama has are not listed, but
   // typing their name selects them. Online lists the OpenRouter ids added by name in this browser. The home page uses
   // one section at a time; the editor's picker shows both.
-  let models = { local: [], installed: [], online: [], ollama: false, url: "", loaded: false };
+  let models = { local: [], recommended: [], installed: [], online: [], ollama: false, url: "", loaded: false };
   const HOME_PICKERS = ["writer_model", "search_model"];
   const isLocalId = (m) => (m || "").toLowerCase().startsWith("ollama/");
 
@@ -524,9 +528,14 @@
   function setMyOnline(ids) { store.set("online_models", JSON.stringify([...new Set(ids)])); }
   const myLocal = () => savedList("local_models");
   function setMyLocal(ids) { store.set("local_models", JSON.stringify([...new Set(ids)])); }
-  // The recommendations, then the installed models this browser added (a model removed from Ollama drops out)
+  // Recommendations taken off the list with their ✕ in this browser (by name, e.g. "Qwen 4")
+  const hiddenRec = () => savedList("hidden_recommended");
+  function setHiddenRec(labels) { store.set("hidden_recommended", JSON.stringify([...new Set(labels)])); }
+  // The recommendations not taken off the list, then the installed models this browser added (a model removed from
+  // Ollama drops out)
   function buildLocal(recommended) {
-    const list = recommended.slice(), low = (id) => id.toLowerCase();
+    const hidden = hiddenRec(), low = (id) => id.toLowerCase();
+    const list = recommended.filter(m => !hidden.includes(m.label));
     for (const id of myLocal()) {
       const m = models.installed.find(x => low(x.id) === low(id) || low(x.id) === low(id) + ":latest");
       if (m && !list.some(x => low(x.id) === low(m.id))) list.push({ id: m.id, label: "", installed: true, size_gb: m.size_gb, mine: true });
@@ -566,9 +575,9 @@
 
   function loadModels() {
     return fetch("/api/models").then(r => r.json()).then(d => {
-      models = { local: [], installed: d.installed || [], online: d.online || [], ollama: !!d.ollama,
-                 url: d.ollama_url || "", loaded: true };
-      models.local = buildLocal(d.local || []);
+      models = { local: [], recommended: d.local || [], installed: d.installed || [], online: d.online || [],
+                 ollama: !!d.ollama, url: d.ollama_url || "", loaded: true };
+      models.local = buildLocal(models.recommended);
       // a model this browser used before stays in its list (Online, or Local while it is installed)
       for (const v of [...HOME_PICKERS.map(k => store.get(k)), store.get("editor_model"),
                        ...HOME_PICKERS.map(k => store.get(`${k}_local`))]) {
@@ -576,7 +585,7 @@
         const m = v && isLocalId(v) ? findLocal(v) : null;   // an installed model that isn't listed yet
         if (m && m.installed && !models.local.includes(m)) rememberLocal(m.id);
       }
-      models.local = buildLocal(d.local || []);
+      models.local = buildLocal(models.recommended);
       defaultModel = (models.local[0] || {}).id || "";
       showModels();  // also rebuilds the lists after a download
       edPicker();
@@ -606,7 +615,7 @@
     for (const id of HOME_PICKERS) {
       const sel = $(id + "Pick");
       sel.innerHTML = list.length ? optionsHtml(list)
-        : `<option value="">${!models.loaded ? "Looking for models…" : local ? "Couldn't list local models" : "No online models yet: add one below"}</option>`;
+        : `<option value="">${!models.loaded ? "Looking for models…" : local ? "No local models listed: add one below" : "No online models yet: add one below"}</option>`;
       if (!models.loaded) continue;  // keep the remembered choice until the lists arrive
       const match = (v) => { const m = local ? findLocal(v) : list.find(x => x.id === v); return m && list.includes(m) ? m.id : undefined; };
       const pick = match($(id).value) || match(store.get(`${id}_${src}`)) || (list[0] || {}).id || "";
@@ -668,7 +677,7 @@
     const name = raw.replace(/^ollama\//i, "");
     const have = findLocal("ollama/" + name);
     if (have && have.installed) {
-      rememberLocal(have.id); models.local = buildLocal(models.local.filter(m => !m.mine));
+      rememberLocal(have.id); models.local = buildLocal(models.recommended);
       $("writer_model").value = have.id; store.set("writer_model_local", have.id); showModels();
       say(`${have.id.slice("ollama/".length)} is already on this computer, so it is selected for writing.`);
       return;
@@ -701,29 +710,55 @@
   });
   $("addModel").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addModel(); } });
 
-  // Online models added by name, each with a remove button
-  // Models added by name (Online: OpenRouter ids; Local: models outside the recommendations), each with a remove
-  // button. Removing a local model only takes it off the list: it stays in Ollama.
+  // Every listed model as a tag with a ✕ (Online: the OpenRouter ids added here; Local: the recommendations and the
+  // models added by name). Removing a local model only takes it off the list: it stays in Ollama.
+  // Local also shows each recommendation with a ✕: it comes off the list in this browser (the model stays in Ollama,
+  // and typing its name still finds it); "Show removed recommendations" brings them all back.
   function renderMyModels() {
     const online = modelSource() === "online";
-    const mine = online ? myOnline() : models.local.filter(m => m.mine).map(m => m.id);
-    $("myModels").hidden = !mine.length;
-    const show = (id) => online ? id : id.slice("ollama/".length);
-    $("myModels").innerHTML = mine.map(id =>
-      `<button type="button" class="btn-sm" data-id="${escapeHtml(id)}" aria-label="Remove ${escapeHtml(show(id))} from the list">${escapeHtml(show(id))} ✕</button>`).join("");
+    const chip = (attr, value, name) =>
+      `<button type="button" class="btn-sm" ${attr}="${escapeHtml(value)}" aria-label="Remove ${escapeHtml(name)} from the list" `
+      + `title="Remove from the list">${escapeHtml(name)} ✕</button>`;
+    let html;
+    if (online) html = myOnline().map(id => chip("data-id", id, id)).join("");
+    else {
+      html = models.local.map(m => m.mine ? chip("data-id", m.id, m.id.slice("ollama/".length))
+                                          : chip("data-rec", m.label, m.label)).join("");
+      const n = models.loaded ? models.recommended.filter(m => hiddenRec().includes(m.label)).length : 0;
+      if (n) html += `<button type="button" class="btn-sm" data-restore="1">Show removed recommendations (${n})</button>`;
+    }
+    $("myModels").hidden = !html;
+    $("myModels").innerHTML = html && `<span class="my-models-label">In your list:</span>${html}`;
+  }
+  function forgetChoice(id) {  // a model taken off the list is no longer picked anywhere
+    for (const k of ["writer_model", "search_model", "editor_model", "writer_model_online", "search_model_online",
+                     "writer_model_local", "search_model_local"])
+      if (store.get(k) === id) store.del(k);
+    for (const k of HOME_PICKERS) if ($(k).value === id) $(k).value = "";
+    if ($("edModel").value === id) $("edModel").value = "";
   }
   $("myModels").addEventListener("click", (e) => {
+    const restore = e.target.closest("button[data-restore]");
+    if (restore) {
+      setHiddenRec([]); models.local = buildLocal(models.recommended);
+      showModels(); edPicker(); return;
+    }
+    const rec = e.target.closest("button[data-rec]");
+    if (rec) {
+      const m = models.local.find(x => !x.mine && x.label === rec.dataset.rec);
+      setHiddenRec(hiddenRec().concat(rec.dataset.rec));
+      models.local = buildLocal(models.recommended);
+      if (m) forgetChoice(m.id);
+      defaultModel = (models.local[0] || {}).id || "";
+      showModels(); edPicker(); return;
+    }
     const b = e.target.closest("button[data-id]"); if (!b) return;
     const id = b.dataset.id, low = id.toLowerCase();
     if (isLocalId(id)) {
       setMyLocal(myLocal().filter(x => x.toLowerCase() !== low && x.toLowerCase() + ":latest" !== low));
       models.local = models.local.filter(m => m.id !== id);
     } else setMyOnline(myOnline().filter(x => x !== id));
-    for (const k of ["writer_model", "search_model", "editor_model", "writer_model_online", "search_model_online",
-                     "writer_model_local", "search_model_local"])
-      if (store.get(k) === id) store.del(k);
-    for (const k of HOME_PICKERS) if ($(k).value === id) $(k).value = "";
-    if ($("edModel").value === id) $("edModel").value = "";
+    forgetChoice(id);
     showModels(); edPicker();
   });
 
