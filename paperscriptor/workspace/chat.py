@@ -7,7 +7,7 @@ import posixpath
 import re
 import time
 
-from .. import guards, latex, llm, locking, net, pipeline, references
+from .. import guards, ingest, latex, llm, locking, net, pipeline, references
 from .project import (
     HISTORY_TURNS,
     MAX_CONTEXT_CHARS,
@@ -89,6 +89,10 @@ About the app (so you can answer questions about it correctly):
 - The author downloads the compiled PDF with the "PDF" button at the top right, and the whole LaTeX project with
   the ".zip" button next to it. If the PDF is missing or out of date, they press "Compile".
 - You can only edit text files. You cannot create PDFs, images or other binary files, and you must not pretend to.
+- Word and PDF files in the project are read for you: their text appears below as "DOCUMENT" blocks. Read and use
+  them like any other source (for example, put a draft's sections into the .tex files as the author asks), but you
+  cannot edit the documents themselves. Never say you can't open a file whose DOCUMENT block is shown. Only files
+  listed as "can't be read" have no text for you; for those, name the file and ask for a .docx, .pdf or .txt copy.
 - You can create or edit any text file the author asks for: notes (notes.txt), to-do lists, a response to reviewers,
   a cover letter. Use an edit block with an empty SEARCH to create one. New files appear in the Files pane, and
   every file can be downloaded with its download button.
@@ -154,6 +158,35 @@ def _ordered_for_context(state: dict, files: dict, open_path: str | None) -> lis
     return order
 
 
+DOC_READ_EXTS = (".docx", ".pdf")  # documents whose text the chat reads (the same reader as the home page)
+# Not documents: archives, compiled output and build files, fonts; the model needn't hear they can't be read
+IGNORED_EXTS = {".zip", ".gz", ".tar", ".7z", ".rar", ".aux", ".log", ".out", ".toc", ".synctex", ".fls", ".fdb_latexmk",
+                ".blg", ".xdv", ".dvi", ".ttf", ".otf", ".pfb", ".afm", ".tfm", ".vf", ".ds_store", ".ini", ".db"}
+_doc_cache: dict = {}
+
+
+def _document_text(run: str, rel: str) -> str:
+    """The text of a Word or PDF file in the project, "" if it has none or can't be read. Cached until it changes."""
+    path = _abs(run, rel)
+    try:
+        st = os.stat(path)
+    except OSError:
+        return ""
+    key = (path, st.st_mtime, st.st_size)
+    if key not in _doc_cache:
+        text = ""
+        if st.st_size <= 50 * 1024 * 1024:
+            try:
+                with open(path, "rb") as f:
+                    text = ingest.extract_text(posixpath.basename(rel), f.read())[0]
+            except Exception:  # a scanned PDF without a text layer, a damaged file, ...
+                text = ""
+        if len(_doc_cache) > 64:
+            _doc_cache.clear()
+        _doc_cache[key] = text.strip()
+    return _doc_cache[key]
+
+
 def _context(run: str, state: dict, files: dict, open_path: str | None) -> tuple[str, set]:
     """Build the prompt context. Returns (text, set of files shown in full)."""
     parts = []
@@ -191,9 +224,31 @@ def _context(run: str, state: dict, files: dict, open_path: str | None) -> tuple
         shown.add(rel)
         tag = " (MAIN FILE, compiled)" if rel == state["main"] else " (open in the editor)" if rel == open_path else ""
         blocks.append(f"=== FILE: {rel}{tag} ===\n{text}\n=== END OF FILE: {rel} ===")
-    listing = []
+    listing, unreadable = [], set()
+    for f in list_files(run):  # Word and PDF documents the author added: their text, read-only
+        rel = f["path"]
+        ext = posixpath.splitext(rel.lower())[1]
+        if f["kind"] == "other" and ext not in DOC_READ_EXTS and ext not in IGNORED_EXTS:
+            unreadable.add(rel)
+        if ext not in DOC_READ_EXTS:
+            continue
+        text = _document_text(run, rel)
+        if ext == ".pdf" and len(text) < 500:  # a figure (little text), not a document
+            continue
+        if not text:
+            unreadable.add(rel)
+            continue
+        if budget < min(len(text), 1000):  # no room left in this request
+            continue
+        text = text[:min(MAX_INPUT_CHARS, budget)]
+        budget -= len(text)
+        shown.add(rel)
+        kind = "Word" if ext == ".docx" else "PDF"
+        blocks.append(f"=== DOCUMENT: {rel} (the text of this {kind} file, read for you; use it, but it can't be "
+                      f"edited) ===\n{text}\n=== END OF DOCUMENT: {rel} ===")
     for f in list_files(run):
-        note = "shown below" if f["path"] in shown else "not shown"
+        note = ("shown below" if f["path"] in shown else
+                "can't be read: ask for a .docx, .pdf or .txt copy" if f["path"] in unreadable else "not shown")
         listing.append(f"{f['path']}  ({f['kind']}, {f['size']:,} bytes, {note})")
     parts.append("--- PROJECT FILES ---\n" + "\n".join(listing[:400]))
     parts.append("--- FILE CONTENTS ---\n" + "\n\n".join(blocks))

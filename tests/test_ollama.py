@@ -195,6 +195,20 @@ SCRIPT.append("Nothing to change.")
 c.post(f"/api/projects/{pid}/chat", json={"message": "tighten it", "model": "ollama/qwen3:14b"})
 sent = "\n".join(m["content"] for m in calls[-1]["body"]["messages"])
 assert "STANDING INSTRUCTIONS" in sent and RULE in sent, sent[:600]
+# files the author put in the project: a Word draft is read for the model; a spreadsheet is named as unreadable
+import docx as _docx
+from paperscriptor.workspace.project import _abs as _proj_abs
+d0 = _docx.Document(); d0.add_heading("Introduction", 1); d0.add_paragraph("Our draft says retrieval lifts recall by 12 points.")
+RUN6 = os.path.join(config.RUNS_DIR, pid)
+d0.save(_proj_abs(RUN6, "draft.docx"))
+with open(_proj_abs(RUN6, "results.xlsx"), "wb") as f:
+    f.write(b"PK\x03\x04 not really a spreadsheet")
+SCRIPT.append("Nothing to change.")
+c.post(f"/api/projects/{pid}/chat", json={"message": "put the draft's introduction in", "model": "ollama/qwen3:14b"})
+sent = "\n".join(m["content"] for m in calls[-1]["body"]["messages"])
+assert "=== DOCUMENT: draft.docx" in sent and "retrieval lifts recall by 12 points" in sent, sent[-1500:]
+assert "results.xlsx" in sent and "can't be read" in sent.split("results.xlsx", 1)[1][:120], sent
+assert "draft.docx  (other" in sent and "shown below" in sent.split("draft.docx  (other", 1)[1][:60]
 d = c.post(f"/api/projects/{pid}/chat", json={"message": "x", "model": "google/gemini-3-flash-preview"})
 assert d.status_code == 400 and "local model" in d.json()["detail"]
 
