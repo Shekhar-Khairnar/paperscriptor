@@ -321,6 +321,10 @@ def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT
         )
     except ingest.InputError as e:
         raise RunError(str(e))
+    # The authors' standing instructions ("the data is complete: fill in only what is there, placeholders for the rest")
+    instructions = str(mat.get("instructions") or "").strip()
+    if len(instructions) > 5000:
+        raise RunError("Keep the instructions for the model under 5,000 characters; put material in the notes instead.")
     custom = template == "__custom__"
     if not custom:
         template_dir = os.path.join(config.TEMPLATES_DIR, os.path.basename(template))
@@ -353,6 +357,9 @@ def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT
         f.write(idea)
     with open(os.path.join(run_dir, "inputs", "experimental_log.md"), "w", encoding="utf-8") as f:
         f.write(experimental_log)
+    if instructions:  # the editor's chat reads it too, so later edits follow the same rules
+        with open(os.path.join(run_dir, "inputs", "instructions.md"), "w", encoding="utf-8") as f:
+            f.write(instructions)
     used = set()
     for doc in mat.get("documents") or []:
         name = _safe_name(os.path.splitext(str(doc.get("name") or "document"))[0] + ".txt", used)
@@ -376,6 +383,7 @@ def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT
         "template_dir": template_dir,
         "idea": idea,
         "experimental_log": experimental_log,
+        "instructions": instructions,
         "cutoff": cutoff or pipeline.default_cutoff(),
         "use_literature": use_literature,
         "use_web": use_web,
@@ -392,7 +400,7 @@ def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT
         "network": net.settings(),
     }
     settings = {k: v for k, v in cfg.items()
-                if k not in ("api_key", "s2_api_key", "openalex_api_key", "idea", "experimental_log")}
+                if k not in ("api_key", "s2_api_key", "openalex_api_key", "idea", "experimental_log", "instructions")}
     with open(os.path.join(run_dir, "inputs", "settings.json"), "w", encoding="utf-8") as f:
         json.dump(settings, f, indent=2)
 
@@ -410,6 +418,10 @@ def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT
             f"{careful_note}{f', {n_docs} document(s)' if n_docs else ''}.")
     if capture.summary(captured):
         job.log(capture.summary(captured))
+    if instructions:
+        first = instructions.splitlines()[0]
+        more = "…" if len(first) > 120 or len(instructions.splitlines()) > 1 else ""
+        job.log(f"Following your instructions in every step: \"{first[:120]}{more}\"")
     return job, cfg
 
 

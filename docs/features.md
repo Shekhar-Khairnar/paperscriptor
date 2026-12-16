@@ -11,6 +11,10 @@
 - **Point it at a folder** of notes, results and figures: documents are read, images become figures, and captions
   come from any file with "caption" in its name. Or add files one by one: Markdown, PDF, Word, CSV, JSON, LaTeX.
 - Templates: ICLR 2025, CVPR 2025, Nature (Springer Nature), or **your own journal kit** (.zip / folder).
+- **Instructions for the model**: tell every step how to treat your material before drafting starts, e.g. "the data
+  is complete: use only what is there and placeholders for the rest" (one click fills that in). The outline, drafting,
+  review, fact check and the editor's chat all follow it; placeholders appear as `[AUTHOR: …]` and go to `TODO.md`.
+  On the command line: `--instructions "..."`.
 - Tables use only your numbers. A revision is kept only if the AI reviewer's score doesn't drop and it keeps every
   figure, table and most of the text.
 - Pick the **reasoning effort** (off, low, medium, high). Each model shows its price per 1M input and output tokens,

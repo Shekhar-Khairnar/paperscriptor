@@ -199,6 +199,17 @@
           <p class="hint">Drafts, notes, proposals, result sheets. Set each one to <b>Idea</b>, <b>Results</b> or <b>Both</b>,
             so the writer knows where tables must come from. Scanned PDFs without a text layer can't be read.</p>
         </div>
+        <div class="field">
+          <div class="label-row">
+            <label for="instructions">Instructions for the model <span style="font-weight:400;color:var(--muted)">(optional)</span></label>
+            <button type="button" class="btn-sm" id="instrComplete">Data is complete: fill only what's there</button>
+          </div>
+          <textarea id="instructions" name="instructions" style="min-height:90px" aria-describedby="instr-hint"
+            placeholder="e.g. My data is complete. Use only what is in my notes and files, and put a placeholder wherever something is missing."></textarea>
+          <p class="hint" id="instr-hint">How the model should treat your material. Every step follows this, from the outline
+            to the fact check, and so does the editor's chat afterwards. Placeholders appear in the paper as
+            <code>[AUTHOR: …]</code> and are listed in <code>TODO.md</code>.</p>
+        </div>
         <input type="file" id="textFile" accept=".md,.markdown,.txt,.tex,.pdf,.docx,.csv,.tsv,.json" hidden>
       </section>
 

@@ -150,6 +150,34 @@ r = c.post("/api/jobs", data={"api_key": "", "writer_model": "ollama/qwen3:14b",
            files=[("materials", ("m.json", json.dumps({"idea": "idea"}), "application/json"))])
 assert r.status_code == 400 and "local models" in r.json()["detail"]   # cloud search model still needs a key
 
+# ---- 5b. the authors' instructions reach every model call of a run, and are kept with its inputs ----
+RULE = "The data is complete. Use only what is there; [AUTHOR: ...] placeholders for the rest."
+mark = len(calls)
+r = c.post("/api/jobs", data={"api_key": "", "writer_model": "ollama/qwen3:14b", "search_model": "ollama/qwen3:14b",
+                              "use_literature": "false", "refine_rounds": "0"},
+           files=[("materials", ("m.json", json.dumps({"idea": "idea", "experimental_log": "acc 91", "documents": [],
+                                                        "instructions": RULE}), "application/json"))])
+assert r.status_code == 200, r.text
+job_id = r.json()["id"]
+for _ in range(300):
+    snap = c.get(f"/api/jobs/{job_id}").json()
+    if snap["status"] in ("done", "error", "cancelled"):
+        break
+    time.sleep(0.1)
+chats = [x["body"] for x in calls[mark:] if x["url"].endswith("/api/chat")]
+assert chats, "the run made no model calls"
+for body in chats:
+    system = next((m["content"] for m in body["messages"] if m["role"] == "system"), "")
+    assert system.count(RULE) == 1 and llm.INSTRUCTIONS_HEAD in system, system[-400:]   # every call, exactly once
+with open(os.path.join(snap["run_dir"], "inputs", "instructions.md"), encoding="utf-8") as f:
+    assert f.read() == RULE
+assert any("Following your instructions" in l for l in snap["logs"]), snap["logs"]
+assert "instructions" not in json.load(open(os.path.join(snap["run_dir"], "inputs", "settings.json")))
+r = c.post("/api/jobs", data={"api_key": "", "writer_model": "ollama/qwen3:14b", "search_model": "ollama/qwen3:14b"},
+           files=[("materials", ("m.json", json.dumps({"idea": "idea", "instructions": "x" * 6000}), "application/json"))])
+assert r.status_code == 400 and "5,000" in r.json()["detail"]
+assert llm.LLM("", job)._with_instructions("sys") == "sys"                # no instructions: prompts unchanged
+
 # ---- 6. chat editing with a local model and no key ----
 buf = io.BytesIO()
 with zipfile.ZipFile(buf, "w") as z:
@@ -159,6 +187,14 @@ SCRIPT.append("<think>hmm</think>Updated.\n\nmain.tex\n<<<<<<< SEARCH\nOld.\n===
 d = c.post(f"/api/projects/{pid}/chat", json={"message": "change it", "model": "ollama/qwen3:14b"}).json()
 assert d["messages"][-1]["text"].startswith("Updated.") and d["version"] == 2, d["messages"][-1]
 assert "New." in c.get(f"/api/projects/{pid}/file", params={"path": "main.tex"}).json()["text"]
+# instructions given when the paper was written apply to later edits too
+os.makedirs(os.path.join(config.RUNS_DIR, pid, "inputs"), exist_ok=True)
+with open(os.path.join(config.RUNS_DIR, pid, "inputs", "instructions.md"), "w", encoding="utf-8") as f:
+    f.write(RULE)
+SCRIPT.append("Nothing to change.")
+c.post(f"/api/projects/{pid}/chat", json={"message": "tighten it", "model": "ollama/qwen3:14b"})
+sent = "\n".join(m["content"] for m in calls[-1]["body"]["messages"])
+assert "STANDING INSTRUCTIONS" in sent and RULE in sent, sent[:600]
 d = c.post(f"/api/projects/{pid}/chat", json={"message": "x", "model": "google/gemini-3-flash-preview"})
 assert d.status_code == 400 and "local model" in d.json()["detail"]
 

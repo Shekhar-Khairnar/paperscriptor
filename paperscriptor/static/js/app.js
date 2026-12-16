@@ -60,7 +60,17 @@
   }
 
   // ---------- drafts ----------
-  const DRAFT_FIELDS = ["idea", "experimental_log", "template", "refine_rounds", "template_rules", "max_searches", "budget"];
+  const DRAFT_FIELDS = ["idea", "experimental_log", "instructions", "template", "refine_rounds", "template_rules", "max_searches", "budget"];
+  // Instructions for the model: a ready-made one for complete data, added to whatever is already in the box
+  const COMPLETE_DATA = "My materials are complete: they are all the data there is. Write the paper using only what is in "
+    + "my notes, documents, template and figures. Do not invent numbers, results, settings, names or citations. Wherever "
+    + "the paper needs something that isn't there, put a short visible placeholder such as "
+    + "\\textbf{[AUTHOR: add the learning rate]} and keep writing.";
+  $("instrComplete").addEventListener("click", () => {
+    const box = $("instructions");
+    if (!box.value.includes(COMPLETE_DATA)) box.value = box.value.trim() ? `${box.value.trim()}\n${COMPLETE_DATA}` : COMPLETE_DATA;
+    box.dispatchEvent(new Event("input")); box.focus();
+  });
   for (const id of DRAFT_FIELDS) {
     $(id).addEventListener("input", () => store.set("draft_" + id, $(id).value));
   }
@@ -368,6 +378,7 @@
     const materials = {
       idea: $("idea").value,
       experimental_log: $("experimental_log").value,
+      instructions: $("instructions").value,
       documents: readyDocs.map(d => ({ name: d.name, role: d.role, text: d.text, truncated: !!d.truncated })),
     };
     fd.append("materials", new Blob([JSON.stringify(materials)], { type: "application/json" }), "materials.json");

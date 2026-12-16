@@ -193,7 +193,7 @@ def cmd_write(args):
             max_searches=args.max_searches, budget=args.budget, reasoning=args.reasoning, careful=args.careful,
             s2_api_key=os.environ.get("SEMANTIC_SCHOLAR_API_KEY", ""), openalex_api_key=os.environ.get("OPENALEX_API_KEY", ""),
             materials={"idea": "\n\n".join(idea_parts), "experimental_log": "\n\n".join(log_parts), "documents": docs,
-                       "source_files": raw, "origin": "cli"},
+                       "source_files": raw, "origin": "cli", "instructions": args.instructions or ""},
             figures=figures, template_uploads=uploads)
     except server.RunError as e:
         raise CliError(str(e))
@@ -736,6 +736,8 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--template", default="iclr2025",
                    help="iclr2025, cvpr2025, nature, or a path to your own template (.zip, folder or .tex)")
     w.add_argument("--rules", help="formatting rules for your own template, e.g. '8 pages max'")
+    w.add_argument("--instructions", help="how every step should treat your material, e.g. 'the data is complete: "
+                                          "use only what is there and placeholders for the rest'")
     w.add_argument("--writer", default=config.DEFAULT_WRITER,
                    help=f"writing model (default {config.DEFAULT_WRITER}); ollama/<model> runs locally")
     w.add_argument("--searcher", default=config.DEFAULT_SEARCH, help=f"paper-search model (default {config.DEFAULT_SEARCH})")

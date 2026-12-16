@@ -330,7 +330,21 @@ def _data_url(path: str) -> str:
         return f"data:{mime};base64,{base64.b64encode(f.read()).decode()}"
 
 
+INSTRUCTIONS_HEAD = ("--- INSTRUCTIONS FROM THE AUTHORS (follow them in this and every step; where they differ from "
+                     "the general rules above, they take priority) ---")
+
+
 class LLM:
+    instructions = ""  # the authors' standing instructions from the home page, added to every system prompt
+
+    def _with_instructions(self, system):
+        """The system prompt with the authors' instructions appended (once, however often it passes through here)."""
+        note = (self.instructions or "").strip()
+        if not note or (system and INSTRUCTIONS_HEAD in system):
+            return system
+        block = f"{INSTRUCTIONS_HEAD}\n{note}\n--- END OF THE AUTHORS' INSTRUCTIONS ---"
+        return f"{system}\n\n{block}" if system else block
+
     def __init__(self, api_key: str, job: Job, reasoning: str = ""):
         self.api_key = api_key
         self.reasoning = normalize_effort(reasoning)  # local models: only "none" counts (turns thinking off)
@@ -338,6 +352,7 @@ class LLM:
 
     def chat(self, model, system, user, images=(), temperature=0.7, web=False, history=()) -> str:
         _model_allowed(model)
+        system = self._with_instructions(system)
         if is_local(model):
             return self._ollama(model, system, user, images=images, temperature=temperature, history=history, web=web)
         if web:
@@ -426,6 +441,7 @@ class LLM:
         """Like chat(), but streams the reply and calls on_text(text_so_far) as it arrives.
         Falls back to chat() (with its retries and error messages) if streaming doesn't work."""
         _model_allowed(model)
+        system = self._with_instructions(system)
         if is_local(model):
             return self._ollama(model, system, user, temperature=temperature, history=history, on_text=on_text or (lambda t: None))
         messages = ([{"role": "system", "content": system}] if system else []) + list(history) + [

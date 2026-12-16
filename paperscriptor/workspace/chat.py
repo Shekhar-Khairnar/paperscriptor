@@ -175,6 +175,9 @@ def _context(run: str, state: dict, files: dict, open_path: str | None) -> tuple
     if not idea.strip() and not log.strip():
         parts.append("--- NOTE ---\nNo separate notes or experimental log are available. Use only facts and numbers "
                      "already in the project files.")
+    rules = _read(os.path.join(run, "inputs", "instructions.md"), 5_000)
+    if rules.strip():  # given on the home page when the paper was written; edits follow them too
+        parts.append(f"--- THE AUTHORS' STANDING INSTRUCTIONS (follow them in every edit) ---\n{rules}")
     bib = _bib_entries(files)
     parts.append("--- BIBLIOGRAPHY KEYS YOU MAY CITE ---\n" +
                  ("\n".join(f"{k}: {t}" if t else k for k, t in bib[:500]) or "(none)"))
