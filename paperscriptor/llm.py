@@ -160,14 +160,25 @@ def hf_gguf_files(repo: str) -> dict:
 OLLAMA_RENDERERS = {"inkling2_loop": "inkling2", "inkling2": "inkling2"}
 
 
+def is_inkling2(name: str) -> bool:
+    return bool(re.search(r"inkling[-_ .]?(?:mini[-_ .]?)?2", name, re.I))
+
+
 def _says_something(name: str) -> bool:
     try:
-        r = requests.post(f"{config.OLLAMA_URL}/api/chat", timeout=600, json={
+        body = {
             "model": name, "stream": False, "options": {"num_predict": 256, "num_ctx": 4096},
-            "messages": [{"role": "user", "content": "Reply with the single word: ready"}]})
-        d = r.json()
-        m = d.get("message") or {}
-        return bool((m.get("content") or "").strip() or (m.get("thinking") or "").strip())
+            "messages": [{"role": "user", "content": "Reply with the single word: ready"}]}
+        if is_inkling2(name):
+            body["think"] = False
+        url = f"{config.OLLAMA_URL}/api/chat"
+        r = requests.post(url, timeout=600, json=body)
+        if "think" in body and r.status_code == 400 and "think" in _ollama_error(r).lower():
+            body.pop("think")
+            r = requests.post(url, timeout=600, json=body)
+        m = r.json().get("message") or {}
+        return bool(visible_text(m.get("content") or "").strip()
+                    or (not is_inkling2(name) and (m.get("thinking") or "").strip()))
     except Exception:
         return False
 
@@ -260,6 +271,10 @@ class ImagesUnsupported(LLMError):
 
 class ToolsUnsupported(LLMError):
     """The model can't call tools; the chat falls back to edits written as text."""
+
+
+class ThinkingOnly(LLMError):
+    """Generation ended without either a visible answer or a tool call."""
 
 
 class ToolCallError(LLMError):
@@ -375,7 +390,7 @@ class LLM:
 
     def __init__(self, api_key: str, job: Job, reasoning: str = ""):
         self.api_key = api_key
-        self.reasoning = normalize_effort(reasoning)  # local models: only "none" counts (turns thinking off)
+        self.reasoning = normalize_effort(reasoning)
         self.job = job
 
     def chat(self, model, system, user, images=(), temperature=0.7, web=False, history=()) -> str:
@@ -575,17 +590,21 @@ class LLM:
         stream = on_text is not None
         # The same window every time: whatever the prompt leaves is room for the model to think and answer. The reply
         # (thinking included) is capped: a thinking model can otherwise go on for many thousands of tokens.
-        max_out = config.OLLAMA_NUM_PREDICT or (8192 if stream and not tools else 16384)  # (a tool may write a file)
+        max_out = config.OLLAMA_NUM_PREDICT or (8192 if stream else 16384)
         body = {"model": name, "messages": messages, "stream": stream,
                 "options": {"temperature": temperature, "num_ctx": ctx, "num_predict": max_out}}
         if tools:
             body["tools"] = tools
         if self.reasoning == "none":
             body["think"] = False  # reasoning effort "Off" also turns thinking off for local models that think
-        elif self.reasoning:       # how long to think: Ollama takes low, medium or high
-            body["think"] = {"minimal": "low", "xhigh": "high"}.get(self.reasoning, self.reasoning)
+        elif self.reasoning:
+            body["think"] = (self.reasoning if is_inkling2(name) else
+                             {"minimal": "low", "xhigh": "high"}.get(self.reasoning, self.reasoning))
         can_switch = True    # whether this model accepts Ollama's thinking switch
         stage = getattr(self.job, "stage", None)  # the editor chat's status line, shown while the reply is written
+        # Stop a stalled short-effort editor turn before it eats the whole response budget. Never cut
+        # a tool call or visible answer, or limit longer reasoning explicitly requested by the author.
+        brief = stage is not None and self.reasoning in ("none", "minimal", "low")
         thought_out = False  # an answer was lost because the model filled its context window thinking
         url = f"{config.OLLAMA_URL}/api/chat"
         last_err = "unknown error"
@@ -643,10 +662,13 @@ class LLM:
                         if piece:
                             text += piece
                             on_text(visible_text(text))
-                        if stage is not None:  # say it is thinking, and how far, instead of a silent "Writing…"
-                            hidden = len(thinking) + (len(text) - len(visible_text(text)))
-                            self.job.stage = (f"Thinking… about {hidden // 4:,} tokens so far"
-                                              if hidden and not visible_text(text).strip() else stage)
+                        if stage is not None:
+                            visible = visible_text(text)
+                            hidden = len(thinking) + len(text) - len(visible)
+                            waiting = hidden and not calls and not visible.strip()
+                            self.job.stage = f"Thinking… about {hidden // 4:,} tokens so far" if waiting else stage
+                            if brief and waiting and hidden >= 4096 and not chunk.get("done"):
+                                break
                         if chunk.get("done"):
                             reason = chunk.get("done_reason")
                             self.job.add_usage({"prompt_tokens": chunk.get("prompt_eval_count"),
@@ -668,7 +690,8 @@ class LLM:
             if reason == "length":
                 self.job.log("  ! The local model hit its output limit; the response may be cut off.")
             answer = visible_text(text).strip()
-            if tools:
+            only_thought = not answer and not calls and (thinking.strip() or "<think>" in text)
+            if tools and not only_thought:
                 message = {"role": "assistant", "content": answer}
                 if thinking:   # models that think between calls expect their thinking back
                     message["thinking"] = thinking
@@ -681,19 +704,18 @@ class LLM:
                 return answer
             # Only reasoning came back (Ollama's separate thinking field, or a <think> the model never closed): it
             # thought until it reached its limit. Ask once more with thinking off; asking again as-is ends the same way.
-            if thinking.strip() or "<think>" in text:
+            if only_thought:
                 thought_out = True
                 if can_switch and body.get("think") is not False:
                     body["think"] = False
                     if stage is not None:
                         self.job.stage = "Thinking took too long; answering without it…"
-                    self.job.log(f"  ! {name} was still thinking when it reached its limit ({max_out:,} tokens per "
-                                 f"reply, {ctx:,}-token context window) and gave no answer; asking again with thinking off.")
+                    self.job.log(f"  ! {name} returned only thinking; asking again with thinking off.")
                     continue
                 break
             last_err = "empty response from model"
         if thought_out:
-            raise LLMError(f"The local model '{name}' was still thinking when it reached its limit and gave no answer. "
+            raise ThinkingOnly(f"The local model '{name}' was still thinking when it reached its limit and gave no answer. "
                            "Set reasoning effort to Low or Off, raise OLLAMA_NUM_PREDICT or OLLAMA_NUM_CTX in .env if "
                            "your GPU has the memory, or pick another model.")
         raise LLMError(f"The local model '{name}' failed: {last_err}")

@@ -305,7 +305,9 @@ def fake_ollama(url, json=None, stream=False, timeout=None, headers=None):
     if url.endswith("/api/pull"):
         return Resp(200, lines=[json_dumps({"status": "success"})])
     if url.endswith("/api/chat"):
-        return Resp(200, {"message": {"role": "assistant", "content": answers.get(json["model"], "")}})
+        assert json["think"] is False
+        return Resp(200, {"message": {"role": "assistant", "content": answers.get(json["model"], ""),
+                                      "thinking": "planning"}})
     if url.endswith("/api/show"):
         return Resp(200, {"model_info": {"general.architecture": "inkling2_loop"}})
     if url.endswith("/api/create"):
@@ -346,6 +348,9 @@ assert calls[-1]["body"]["options"]["num_predict"] == 8192                      
 for effort, sent in (("low", "low"), ("high", "high"), ("minimal", "low"), ("xhigh", "high"), ("none", False)):
     SCRIPT[:] = ["ok"]
     llm.LLM("", job, reasoning=effort).chat("ollama/inkling-2-mini:q4_k_m", "", "x")
+    assert calls[-1]["body"]["think"] == (False if effort == "none" else effort)
+    SCRIPT[:] = ["ok"]
+    llm.LLM("", job, reasoning=effort).chat("ollama/other", "", "x")
     assert calls[-1]["body"]["think"] == sent, (effort, calls[-1]["body"].get("think"))
 orig_pred = config.OLLAMA_NUM_PREDICT; config.OLLAMA_NUM_PREDICT = 4000
 SCRIPT[:] = ["ok"]; llm.LLM("", job).chat("ollama/x:1b", "", "x")

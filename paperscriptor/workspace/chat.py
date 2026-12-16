@@ -43,6 +43,9 @@ The author asks you to change the project or asks questions about it. You edit t
 
 Rules:
 - Change only what the author asks for. Leave everything else exactly as it is.
+- The main file is the PDF entry point. You may edit any project text file. Follow \input and \include
+  to the source of each passage. Edit the files containing the actual text, including other documents if
+  requested. Never paste copies of sections into the main document to avoid editing their source files.
 - Never invent results, numbers, datasets, experiments or quotes. Numbers must come from the experimental log
   or already appear in the project. If a request needs information you do not have, say so instead of making it up.
 - Cite only with the bibliography keys listed below. Never invent keys or BibTeX entries yourself.
@@ -153,8 +156,22 @@ def _cited(files: dict) -> set:
     return keys
 
 
+def _mentioned_files(message: str, files: dict) -> list[str]:
+    """Resolve named project files, accepting short names only when unambiguous."""
+    paths = {}
+    for p in files:
+        for name in {p, posixpath.basename(p)}:
+            paths.setdefault(name.casefold(), []).append(p)
+    found = []
+    for token in PATH_TOKEN_RE.findall(message.replace("\\", "/")):
+        matches = paths.get(token.casefold(), [])
+        if len(matches) == 1 and matches[0] not in found:
+            found.append(matches[0])
+    return found
+
+
 def _ordered_for_context(state: dict, files: dict, open_path: str | None) -> list[str]:
-    """Open file, main file, files it \\input's, then the other .tex and notes files. .sty/.cls/.bib only if open."""
+    """Open file, main file, included sources, then other .tex and notes files."""
     order = []
 
     def add(p):
@@ -163,15 +180,19 @@ def _ordered_for_context(state: dict, files: dict, open_path: str | None) -> lis
 
     add(open_path)
     add(state["main"])
-    queue = [state["main"]]
+    queue = list(order)
+    base = posixpath.dirname(state["main"])
     while queue:
         cur = queue.pop(0)
         for ref in INPUT_RE.findall(files.get(cur, "")):
-            for cand in (ref, ref + ".tex"):
-                cand = posixpath.normpath(cand.strip())
-                if cand in files and cand not in order:
-                    add(cand)
-                    queue.append(cand)
+            for folder in dict.fromkeys((base, posixpath.dirname(cur), "")):
+                path = posixpath.normpath(posixpath.join(folder, ref.strip()))
+                cand = path if path in files else path + ".tex"
+                if cand in files:
+                    if cand not in order:
+                        add(cand)
+                        queue.append(cand)
+                    break
     for p in sorted(files, key=str.lower):
         if _ext(p) in (".tex", ".md", ".txt", ".csv", ".tsv"):
             add(p)
@@ -233,20 +254,33 @@ def _context(run: str, state: dict, files: dict, open_path: str | None, limit: i
                  ("\n".join(f"{k}: {t}" if t else k for k, t in bib[:500]) or "(none)"))
 
     shown, budget, blocks = set(), limit, []
+    named = _mentioned_files(message, files)
     order = _ordered_for_context(state, files, open_path)
     if venue.format_edit(message):
         # Prioritise the author's kit even when another long source file is open.
         order.sort(key=lambda p: 0 if p == main else
                    1 if posixpath.basename(p).lower() in ("guidelines.md", "template.tex") else 2)
+    elif message:
+        # Surface e.g. sections/results.tex for "rewrite the results", even behind a long main file.
+        words = set(re.findall(r"\w+", message.casefold()))
+        order.sort(key=lambda p: posixpath.splitext(posixpath.basename(p))[0].casefold() not in words)
+    if named:
+        parts.append("--- FILES NAMED IN THE REQUEST ---\n" + "\n".join(named))
+        order = named + [p for p in order if p not in named]
+    priority = set(named) | {p for p in (main, open_path) if p in files}
     partial = set()
     for rel in order:
         text = files[rel]
-        if len(text) > budget:
-            if rel in (main, open_path) and budget >= 1000:
+        priority.discard(rel)
+        # A long first file must leave room for the other requested sources.
+        allowance = budget - min(budget * len(priority) // (len(priority) + 1),
+                                 sum(min(8000, len(files[p])) for p in priority))
+        if len(text) > allowance:
+            if (rel in (main, open_path) or rel in named or _ext(rel) == ".tex") and allowance >= 1000:
                 # Preserve exact text around the preamble, title, abstract and bibliography for small edits.
-                size = min(budget, 16_000)
+                size = min(allowance, 16_000)
                 head, tail = text[:size * 3 // 4], text[-(size // 4):]
-                role = "MAIN FILE, compiled" if rel == main else "open in the editor"
+                role = "MAIN FILE, compiled" if rel == main else "project file"
                 blocks.append(f"=== EXCERPTS: {rel} ({role}, only edit visible passages, never replace the file) ===\n"
                               f"{head}\n[... middle omitted ...]\n{tail}\n=== END OF EXCERPTS: {rel} ===")
                 partial.add(rel)
@@ -359,6 +393,15 @@ NUDGE = ("You described a change to the files, but your reply had no edit block 
          "nothing changed. Make the change now: send only the edit blocks or the MOVE/COPY/DELETE lines that do it. "
          "To make a file with the same content as an existing one, write COPY old/path.tex -> new/path.tex instead of "
          "retyping it. If no change is needed after all, say so in one sentence.")
+
+
+def _edit_requested(message: str) -> bool:
+    """Retry a direct edit instruction once, even if the model answered with advice."""
+    return bool(re.match(r"^(?:(?:please|kindly|(?:can|could|would) you)\s+)*"
+                         r"(?:edit|rewrite|replace|revise|update|change|shorten|expand|fix|add|remove|insert|"
+                         r"create|move|rename|copy|delete|correct|rephrase|translate|split|merge|tighten)\b", message, re.I)
+                and not re.search(r"\b(?:without editing|do not (?:edit|change)|don't (?:edit|change)|"
+                                  r"explain only|suggestions only)\b", message, re.I))
 
 
 def parse_file_ops(text: str) -> list[tuple[str, str, str]]:
@@ -585,7 +628,7 @@ def chat_status(run: str) -> dict:
         path = next((h for h in reversed(hints) if PATH_LINE_RE.fullmatch(h)), None)
         stage = f"Editing {path}…" if path else "Editing…"
     return {"busy": True, "stage": stage, "reply": (_reply_text(text) if text else "")[:4000], "cost": round(job.cost, 5),
-            "tokens": dict(job.tokens), "edit": live_edit(text)}
+            "tokens": dict(job.tokens), "edit": getattr(job, "tool_edit", None) or live_edit(text)}
 
 
 def live_edit(text: str) -> dict | None:
@@ -930,11 +973,13 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
     context, shown = _context(run, state, old, open_path, limit, message)
     prompt = context + "\n\n" + request
     formatting = venue.format_edit(message)
+    edit_requested = formatting or _edit_requested(message)
     kit = (venue.target(message) or venue.current(run, old.get(state["main"], ""))) if formatting else ""
 
-    # The chat is a conversation: a local model left to its own default can think for minutes before a short reply
-    # ("hi"), so it thinks briefly unless the author picked an effort
-    client = llm.LLM(api_key, job, reasoning or ("low" if llm.is_local(model) else ""))
+    effort = reasoning
+    if not effort and llm.is_local(model):
+        effort = "none" if llm.is_inkling2(model) else "low"
+    client = llm.LLM(api_key, job, effort)
 
     def ask(user_text, hist, stage="Writing…", temperature=0.3):
         job.stage, job.partial = stage, ""
@@ -945,17 +990,28 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
     notes = []
     moves, removed, copies, old_main_path = {}, [], {}, state["main"]  # MOVE/COPY/DELETE lines in the reply
     announced, main_now, work = False, state["main"], None
+    retrying_as_text = False
     try:
         new, failed, first_reply = dict(old), [], ""
         if llm.supports_tools(model):  # the model works on a copy of the project with tools (see agent.py)
-            work = agent.Workspace(run, state, old, span, job, formatting=formatting, kit=kit, shown=shown)
+            work = agent.Workspace(run, state, old, span, job, edit_requested=edit_requested,
+                                   named=_mentioned_files(message, old), kit=kit, shown=shown)
             try:
                 text = agent.run(client, model, history, context.replace(", not shown)", ", not shown: use read_file)")
                                  .replace("excerpts only)", "excerpts only: use read_file)") + "\n\n" + request, work)
-            except llm.ToolsUnsupported:
-                work = None
+            except (llm.ToolsUnsupported, llm.ThinkingOnly) as exc:
+                if work.changed():
+                    # The last turn failed, but earlier successful tool calls still go through the normal checks.
+                    work.notes.append("The model stopped before finishing. Review the changes listed above.")
+                    text = ""
+                else:
+                    job.log(f"  Chat tools stalled ({exc}); retrying with text edits.")
+                    work = None
+                    retrying_as_text = True
+                    client.reasoning = "none"
+                    job.tool_edit = None
         if work is None:
-            text = ask(prompt, history)
+            text = ask(prompt, history, stage="Trying direct file edits…" if retrying_as_text else "Writing…")
         last_prompt, last_hist = prompt, history
         by_tools = work is not None and (work.changed() or not (BLOCK_RE.search(text) or parse_file_ops(text)))
         wanted = [] if work is not None else _parse_find(text)
@@ -996,17 +1052,17 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
             # The reply announces a change ("I'll create main.tex at the root…") but sends nothing that makes one:
             # nothing would change. Ask once to actually do it.
             announced = (work is None and not wanted and not BLOCK_RE.search(text) and not parse_file_ops(text)
-                         and not pipeline.extract_latex(text) and (formatting or ANNOUNCE_RE.search(_reply_text(text))))
-            if announced:
+                         and not pipeline.extract_latex(text) and (edit_requested or ANNOUNCE_RE.search(_reply_text(text))))
+            if announced and not retrying_as_text:
                 said = _reply_text(text)
                 hist_n = last_hist + [{"role": "user", "content": last_prompt}, {"role": "assistant", "content": text}]
                 last_prompt, last_hist = NUDGE, hist_n
-                if formatting:
+                if formatting or not ANNOUNCE_RE.search(said):
                     last_prompt = ("No edits have been applied. Use small SEARCH/REPLACE blocks for the actual "
-                                   "project files to carry out the formatting request now. If already compliant "
-                                   "or missing required information, explain that instead of inventing changes.")
+                                   "project files to carry out the request now. If this is only a question, already "
+                                   "done or missing information, explain that instead of inventing changes.")
                 text = ask(last_prompt, hist_n, stage="Making the requested change…", temperature=0.2)
-                if not formatting:
+                if not formatting and ANNOUNCE_RE.search(said):
                     first_reply = first_reply or said
             # MOVE/COPY/DELETE lines first, so edit blocks can name a file by its new path
             all_paths = {f["path"] for f in list_files(run)}
@@ -1014,7 +1070,13 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
             notes += op_notes
             main_now = moves.get(state["main"], state["main"])
             shown.update(dst for src, dst in moves.items() if src in shown)
-            edits = parse_edits(text, main_now)
+            named = _mentioned_files(message, new)
+            default = open_path if open_path in new and _ext(open_path) == ".tex" else main_now
+            if len(named) == 1:
+                default = named[0]
+            if span and span[0] in new:
+                default = span[0]
+            edits = parse_edits(text, default)
             if edits:
                 job.stage = "Applying edits…"
                 new, _, failed = apply_edits(new, edits, shown, span)
@@ -1031,7 +1093,7 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
                              "only the place to change (or write SEARCH ALL to change every occurrence on purpose).")
                     hist2 = last_hist + [{"role": "user", "content": last_prompt}, {"role": "assistant", "content": text}]
                     text2 = ask(retry, hist2, stage="Fixing edits that didn't match…", temperature=0.2)
-                    new, placed, failed2 = apply_edits(new, parse_edits(text2, main_now), shown, span)
+                    new, placed, failed2 = apply_edits(new, parse_edits(text2, default), shown, span)
                     failed += failed2 if placed else retryable
             elif not wanted:
                 full = pipeline.extract_latex(text)
@@ -1048,8 +1110,10 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
 
         reply = text.strip()[:6000] if by_tools else _reply_text(text) or first_reply
         if announced and not formatting and new == old and not copies and main_now == state["main"]:
-            notes.append("The model described a change but didn't make it (asked twice), so nothing changed. Ask "
-                         "for one concrete step, e.g. \"copy to/main.tex to main.tex\", or try a stronger model.")
+            if ANNOUNCE_RE.search(reply):
+                reply = "The model described a change but didn't make it (asked twice), so nothing changed."
+            else:
+                notes.append("No files changed after two attempts.")
         if failed:
             notes.append(f"{len(failed)} edit(s) couldn't be placed and were skipped.")
         main = main_now

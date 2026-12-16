@@ -2515,7 +2515,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       renderAttachments(); evReset();
     }
     $("edModel").value = store.get("editor_model") || store.get("writer_model") || defaultModel;
-    $("edReasoning").value = store.get("editor_reasoning") ?? store.get("reasoning") ?? "";
+    $("edReasoning").value = store.get("editor_reasoning") ?? "";
     syncEdPicker();
     $("zipLink").href = `/api/projects/${id}/zip`;
     $("pdfLink").hidden = true;
@@ -2877,7 +2877,9 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (!ed.open || !fileInfo(ed.open)) { ed.open = null; ed.dirty = false; return openFile(ed.data.main, { quiet: true }); }
     if (ed.dirty || !fileInfo(ed.open).editable) return;
     try {
-      const d = await apiGet(`/file?path=${encodeURIComponent(ed.open)}`);
+      const path = ed.open;
+      const d = await apiGet(`/file?path=${encodeURIComponent(path)}`);
+      if (ed.open !== path) return;
       if (d.text !== ed.openText && !ed.dirty) { ed.openText = d.text; editor.set(d.text, true); evMarks(); }
     } catch {}
     renderReview();
@@ -2929,7 +2931,9 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     const all = pendingChanges(); if (!all.length) return;
     const here = all.filter(c => c.file === ed.open);
     const cur = editor.line();
-    const next = here.find(c => c.line > cur) || here[0] || all[0];
+    const files = [...new Set(all.map(c => c.file))];
+    const nextFile = files[(files.indexOf(ed.open) + 1) % files.length];
+    const next = here.find(c => c.line > cur) || all.find(c => c.file === nextFile);
     if (next.file !== ed.open) await openFile(next.file, { line: next.line });
     else editor.jump(next.line);
   });
@@ -3132,7 +3136,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
         foot.appendChild(fl);
       }
       div.appendChild(foot);
-    } else if (m.role === "assistant" && m.cost && !m.error) {
+    } else if (m.role === "assistant" && (m.tokens || m.cost) && !m.error) {
       const foot = document.createElement("div"); foot.className = "msg-foot"; foot.textContent = "No files changed.";
       div.appendChild(foot);
     }
@@ -3660,6 +3664,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       try {
         const s = await apiGet("/chat/status");
         const box = $("msgs"), atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+        if (!ed.busy || ed.id !== id) return;
         if (s.busy) {
           const lt = $("liveText"), st = $("liveStage");
           if (lt && s.reply !== undefined) lt.textContent = s.reply;
@@ -3680,20 +3685,23 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   let liveOpening = false;
   async function showLiveEdit(edit) {
     if (!visual || !cm || !edit.search) return;
+    if (edit.complete && ed.lastPreview === edit.path + "#" + edit.index) return;
     const path = edit.path && fileInfo(edit.path)?.editable ? edit.path : ed.open;
     if (path !== ed.open) {
       if (ed.dirty || liveOpening) return;
       liveOpening = true;
       visual.live.clear();
       try { await openFile(path, { quiet: true }); } finally { liveOpening = false; }
-      if (ed.open !== path) return;
+      if (ed.open !== path || !ed.busy) return;
     }
     if (visual.live.show(edit)) {
+      if (edit.complete) ed.lastPreview = edit.path + "#" + edit.index;
       ed.liveFile = path;
       if (!isSmall() && !isWide() && ed.view !== "source") setView("source");  // phones stay on the chat
     }
   }
   function endLiveEdit() {
+    ed.lastPreview = null;
     ed.liveFile = null;
     if (visual) visual.live.clear();
   }
@@ -3713,7 +3721,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (ed.busy || !ed.data) return;
     if (ed.attachments.some(a => a.status === "reading")) { alert("Wait until the attached files have been read."); return; }
     if (ed.dirty && !(await saveFile(false))) return;
-    const id = ed.id, selection = ed.selection, selFile = ed.selFile, before = ed.data.version;
+    const id = ed.id, selection = ed.selection, selFile = ed.selFile, before = ed.data.version, startedOn = ed.open;
     const selectionSpan = selectionSpanFor(selection, selFile, ed.selRange);
     const atts = ed.attachments.filter(a => a.status === "ready").map(a => ({ name: a.name, text: a.text }));
     ed.data.messages.push({ role: "user", text, selection: selection || undefined, selection_file: selFile || undefined,
@@ -3738,7 +3746,14 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     setBusy(false);
     if (ed.id !== id) return;
     renderEditor();
-    await refreshOpen();
+    const reply = ed.data.messages.at(-1);
+    const changes = reply?.version > before ? reply.changes || [] : [];
+    const first = changes.find(c => isTexFile(c.file) && fileInfo(c.file)?.editable);
+    if (first && ed.open === startedOn && !ed.dirty && !changes.some(c => c.file === ed.open)) {
+      await openFile(first.file, { quiet: true, line: first.line });
+    } else {
+      await refreshOpen();
+    }
     const c = ed.data.compile;  // the chat compiles to check its edit; recompile only if that didn't happen
     if (ed.data.version !== before && ed.data.latex.engine && (!c || c.version !== ed.data.version || c.main !== ed.data.main)) compile();
   }

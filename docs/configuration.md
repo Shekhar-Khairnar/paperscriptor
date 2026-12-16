@@ -111,7 +111,13 @@ Set in `.env` (copy `.env.example`):
 | `PAPERSCRIPTOR_NETWORK` | `offline`, `hybrid` or `cloud` (default `cloud`) |
 | `PAPERSCRIPTOR_ALLOW` | Hybrid mode: the services to allow, comma-separated (`remote_models,literature,web_search,prices,trackers,downloads`) |
 | `OLLAMA_NUM_CTX` | Context window of local models in tokens: the prompt, the model's thinking and its answer must all fit. Default: 65536 on a GPU with 40 GB or more, else 32768. If a thinking model (Inkling 2 Mini, Qwen 4) fills it while thinking, the app asks once more with thinking off, then explains the error |
-| `OLLAMA_NUM_PREDICT` | Longest reply of a local model in tokens, thinking included (default 8192 in the chat, 16384 while writing a paper), so a thinking model can't run on for minutes. The chat also shows how far the model has thought, and asks local models to think briefly unless you pick an effort |
+| `OLLAMA_NUM_PREDICT` | Longest reply of a local model in tokens, thinking included. Defaults to 8192 per chat turn and 16384 while writing a paper. |
 | `WHISPER_MODEL` | Voice requests: a faster-whisper model folder or name (default: found next to the app, else `large-v3`) |
 | `PORT` | Web app port (default 8000) |
 | `PAPERSCRIPTOR_HOME` | Where `runs/`, `tools/` and `.env` live (default: the repo folder) |
+
+The editor has its own effort setting. **Default effort** requests no thinking from Inkling 2 Mini
+and low effort from other local models. Explicit editor settings take precedence. For short efforts,
+the editor interrupts a stream after 4096 characters of thinking alone. If thinking was enabled, it
+tries again with thinking off. If tools stall before any changes, the editor can retry using text edits
+with the same model. The main file controls which document compiles. You can name other files in chat.

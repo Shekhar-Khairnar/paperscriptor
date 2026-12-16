@@ -14,6 +14,7 @@ from .. import guards, latex, llm
 from . import venue
 from .chat import (
     ANNOUNCE_RE,
+    BLOCK_RE,
     EDITOR_SYSTEM_PROMPT,
     _document_text,
     _error_report,
@@ -21,6 +22,7 @@ from .chat import (
     _parse_find,
     apply_edits,
     caused_errors,
+    parse_file_ops,
     plan_file_ops,
 )
 from .project import WorkspaceError, is_text, list_files, safe_rel
@@ -49,7 +51,8 @@ AGENT_SYSTEM_PROMPT = _between(AGENT_SYSTEM_PROMPT, "Reply format:", "About the 
 3. Paths start at the project's root folder: main.tex is in the root, sections/intro.tex is in a folder.
 4. To change part of a file use edit_file. To put a file somewhere else use move_file; for a second copy use copy_file.
    Never retype a file to move or copy it. Write long new files in parts with append_to_file.
-5. Files listed as "not shown" can be read with read_file. Read a file before you edit it if you have not seen it.
+5. Use search_project to find passages across files. Use read_file for missing context. If you already see the
+   text to change, call edit_file directly. Do not repeatedly list files or read the same file.
 6. After changing LaTeX, call compile_project and fix the errors your change caused.
 7. When everything is done, reply in plain text with 1-4 sentences on what you changed. If the author only asked a
    question, answer it without calling tools that change files.
@@ -70,6 +73,8 @@ def _tool(name: str, description: str, required: tuple = (), **params) -> dict:
 _PATH = ("string", "Path from the project's root folder, e.g. main.tex or sections/intro.tex")
 TOOLS = [
     _tool("list_files", "List every file in the project as it is now, with the main file marked."),
+    _tool("search_project", "Find matching lines across project text files. Returns paths and line numbers.",
+          ("query",), query=("string", "A literal word, phrase, label or LaTeX command, case insensitive")),
     _tool("read_file", "Read a text file, or the text of a Word or PDF file.", ("path",), path=_PATH,
           start_line=("integer", "First line to read (optional)"), end_line=("integer", "Last line to read (optional)")),
     _tool("edit_file", "Replace one passage of a text file. old_text must be copied exactly from the file and occur "
@@ -109,9 +114,11 @@ def repair_latex(text: str) -> str:
 class Workspace:
     """The project as the model sees it: a copy in memory, changed only by tool calls."""
 
-    def __init__(self, run: str, state: dict, old: dict, span: list | None, job, *, formatting=False, kit="", shown=None):
+    def __init__(self, run: str, state: dict, old: dict, span: list | None, job, *,
+                 edit_requested=False, named=(), kit="", shown=None):
         self.run, self.state, self.job, self.span = run, state, job, span
-        self.formatting, self.kit = formatting, kit
+        self.edit_requested, self.kit = edit_requested, kit
+        self.named = named
         self.unseen = set(old).difference(shown) if shown is not None else set()
         self.old, self.files, self.main = old, dict(old), state["main"]
         # files that aren't (editable) text: path now -> path in the project on disk
@@ -169,6 +176,8 @@ class Workspace:
                 args = json.loads(args)
             except ValueError:
                 return "Error: the arguments were not valid JSON. Send the call again."
+        if args is not None and not isinstance(args, dict):
+            return "Error: send the arguments as a JSON object."
         args = dict(args or {})
         fn = getattr(self, "t_" + name, None)
         if not fn:
@@ -199,6 +208,26 @@ class Workspace:
         rows = [f"{p}{'  (MAIN FILE)' if p == self.main else ''}  {len(t):,} characters" for p, t in self.files.items()]
         rows += [f"{p}  (not a text file)" for p in self.others]
         return "\n".join(sorted(rows, key=str.lower))
+
+    def t_search_project(self, args) -> str:
+        query = repair_latex(str(args.get("query") or "")).strip().casefold()
+        if not query:
+            return "Error: give a non-empty search phrase."
+        self._step("Searching the project…", "Searched the project")
+        hits = []
+        for path in sorted(self.files, key=lambda p: not p.lower().endswith(".tex")):
+            count = 0
+            for number, line in enumerate(self.files[path].splitlines(), 1):
+                pos = line.casefold().find(query)
+                if pos < 0:
+                    continue
+                hits.append(f"{path}:{number}: {line[max(0, pos - 80):pos + 180]}")
+                count += 1
+                if len(hits) == 24:
+                    return "\n".join(hits) + "\n[More matches may exist. Narrow the query.]"
+                if count == 4:
+                    break
+        return "\n".join(hits) if hits else "No matching lines in the project's text files."
 
     def t_read_file(self, args) -> str:
         rel = self._path(args)
@@ -241,7 +270,9 @@ class Workspace:
         rel = self._text_path(args)
         if rel not in self.files:
             return self._missing(rel)
-        old, new = repair_latex(str(args.get("old_text") or "")), repair_latex(str(args.get("new_text") or ""))
+        if not isinstance(args.get("new_text"), str):
+            return "Error: new_text is required. Use an empty string only to delete the passage."
+        old, new = repair_latex(str(args.get("old_text") or "")), repair_latex(args["new_text"])
         if not old.strip():
             return "Error: old_text is empty. Give the passage to replace, or use write_file or append_to_file."
         if old == new:
@@ -256,6 +287,8 @@ class Workspace:
         self.files = files
         self._touch(rel)
         self._step(f"Editing {rel}…", f"Edited {rel}")
+        self.job.tool_edit = {"index": len(self.steps), "path": rel, "search": old[:20000],
+                              "replace": new[:20000], "complete": True}
         return f"Edited {rel}."
 
     def _closest(self, rel: str, old: str) -> str:
@@ -421,7 +454,7 @@ def fit(messages: list, limit: int) -> None:
 
 def context_limit() -> int:
     """Characters of project text to show up front: about half the context window, the rest is for the work."""
-    return max(24_000, int(llm.num_ctx() * 1.6))
+    return max(2_000, int(llm.num_ctx() * 1.6))
 
 
 def run(client, model: str, history: list, prompt: str, ws: Workspace) -> str:
@@ -429,8 +462,9 @@ def run(client, model: str, history: list, prompt: str, ws: Workspace) -> str:
     job = ws.job
     messages = [{"role": "system", "content": AGENT_SYSTEM_PROMPT}, *({"role": m["role"], "content": m["content"]} for m in history),
                 {"role": "user", "content": prompt}]
-    limit = int(max(8_000, llm.num_ctx() - 16_384) * 3.2)
+    limit = int(max(4_000, llm.num_ctx() - 8_192) * 3.2)
     nudged, bad, builds, last, text = False, 0, 0, None, ""
+    repeats = 0
 
     def show(t: str):
         job.partial = "\n".join(f"· {s}" for s in ws.steps[-8:]) + (f"\n\n{t}" if t else "")
@@ -444,20 +478,18 @@ def run(client, model: str, history: list, prompt: str, ws: Workspace) -> str:
             turn = client.tool_turn(model, messages, TOOLS, on_text=show)
         except llm.ToolCallError as e:
             bad += 1
-            if bad > 3:
-                raise llm.LLMError(f"The model kept sending tool calls that can't be read ({e}). Try again, or use "
-                                   "another model.") from None
+            if bad >= 2:
+                raise llm.ToolsUnsupported("Repeated unreadable tool calls") from e
             messages.append({"role": "user", "content": "Your last tool call was not valid JSON, so it was not run. Send "
                              "it again: double every backslash in LaTeX (\\\\begin), and use smaller pieces of text."})
             continue
         messages.append(turn["message"])
         if turn["calls"]:
-            if [(c["name"], c["args"]) for c in turn["calls"]] == last:
-                bad += 1
-                if bad > 3:
-                    ws.notes.append("The model repeated the same step without getting further, so it was stopped.")
-                    return text
-            last = [(c["name"], c["args"]) for c in turn["calls"]]
+            batch = [(c["name"], c["args"]) for c in turn["calls"]]
+            repeats = repeats + 1 if batch == last else 0
+            last = batch
+            if repeats >= 2:
+                raise llm.ToolsUnsupported("The model repeated the same step without progress")
             for c in turn["calls"]:
                 job.check()
                 answer = ws.call(c["name"], c["args"])
@@ -466,15 +498,31 @@ def run(client, model: str, history: list, prompt: str, ws: Workspace) -> str:
                 show("")
             continue
         text = turn["text"]
+        if not ws.changed() and (BLOCK_RE.search(text) or parse_file_ops(text)):
+            return text  # the reply already contains usable text edits
+        if turn["cut"] and not text and bad >= 2:
+            raise llm.ToolsUnsupported("The model returned empty tool turns")
         if turn["cut"] and bad < 3:
             bad += 1
             messages.append({"role": "user", "content": "Your last reply was empty or cut off. Continue: call the next "
                              "tool (write long files in parts with append_to_file), or give the final summary."})
             continue
-        if not nudged and (ANNOUNCE_RE.search(text) or ws.formatting) and (not ws.changed() or _PROMISE_RE.search(text)):
+        if not nudged and ws.edit_requested and len(ws.named) > 1 and ws.changed():
+            remaining = [p for p in ws.named if p in ws.files and ws.files[p] == ws.old.get(p)]
+            if remaining:
+                nudged = True
+                messages.append({"role": "user", "content": "The following named files are unchanged: "
+                                 + ", ".join(remaining) + ". Check the original request. Complete any missing edits "
+                                 "with tools. Leave reference files and already correct text untouched."})
+                continue
+        if not nudged and (ANNOUNCE_RE.search(text) or ws.edit_requested) and (not ws.changed() or _PROMISE_RE.search(text)):
             nudged = True
-            messages.append({"role": "user", "content": NUDGE_TOOLS})
+            messages.append({"role": "user", "content": NUDGE_TOOLS if ANNOUNCE_RE.search(text) else
+                             "No edits were applied. Carry out the requested edits using tools now. If the request "
+                             "only asks for information, needs clarification or is already satisfied, explain why."})
             continue
+        if nudged and ws.edit_requested and not ws.changed() and llm.is_inkling2(model):
+            raise llm.ToolsUnsupported("No edit after two tool requests")
         if ws.changed() and latex.engine() and builds < 2:  # build it before calling it done
             record = ws.compile()
             if not record["ok"] and _introduced(ws, record):

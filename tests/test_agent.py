@@ -1,6 +1,5 @@
 """The chat's tool mode: a local model changes the project by calling tools, against a fake Ollama (no network, no
 LaTeX). Run: python tests/test_agent.py"""
-import io
 import json
 import os
 import sys
@@ -204,6 +203,67 @@ for i in range(10):
 agent.fit(msgs, 25_000)
 assert sum(map(agent._size, msgs)) <= 25_000 and msgs[1]["content"] == "request" and msgs[-1]["content"] == "9" * 3000
 assert "Removed to save space" in msgs[3]["content"]
+
+# ---- Inkling editor on a 64K context. The compiler root stays open while edits touch two other files.
+MODEL = "ollama/hf.co/bartowski/Inkling-2-Mini-GGUF:Q8_0"
+config.OLLAMA_NUM_CTX = 65536
+root = SIMPLE.replace("Text.", "\\input{sections/intro}\n\\input{sections/results}")
+pid, run = project({"main.tex": root, "sections/intro.tex": "Old premise.", "sections/results.tex": "Old result.",
+                    "sections/notes.tex": "notes"}, "main.tex")
+stalled = Resp(200, lines=[json.dumps({"message": {"thinking": "wait " * 900}}), "unreachable"])
+intro = {"path": "sections/intro.tex", "old_text": "Old premise.", "new_text": "New premise."}
+result = {"path": "sections/results.tex", "old_text": "Old result.", "new_text": "New result."}
+live = []
+def with_status(url, **kwargs):
+    if url.endswith("/api/chat"):
+        live.append(workspace.chat_status(run))
+    return fake_post(url, **kwargs)
+llm.requests.post = with_status
+text, st = ask(pid, "Edit intro.tex and results.tex", stalled, [("search_project", {"query": "old"})],
+               [("edit_file", intro)], [("edit_file", result)], "Updated both.", open_path="main.tex", reasoning="low")
+assert BODIES[0]["think"] == "low" and BODIES[1]["think"] is False
+assert BODIES[0]["options"]["num_ctx"] == 65536 and BODIES[0]["options"]["num_predict"] == 8192
+assert BODIES[0]["messages"] == BODIES[1]["messages"]
+assert "sections/results.tex:1:" in BODIES[2]["messages"][-1]["content"]
+assert live[-2]["edit"]["path"] == intro["path"] and live[-1]["edit"]["path"] == result["path"]
+assert read("main.tex") == root and read(intro["path"]) == "New premise." and read(result["path"]) == "New result."
+assert st["version"] == 2 and st["main"] == "main.tex"
+assert set(st["messages"][-1]["diff"]["files"]) == {intro["path"], result["path"]}
+llm.requests.post = fake_post
+
+# When tool generation stalls without edits, switch to text edits once. The explicitly named file wins
+# over the open file for a pathless block. A later failure cannot erase an already successful edit.
+block = "<<<<<<< SEARCH\nNew premise.\n=======\nRevised premise.\n>>>>>>> REPLACE"
+text, st = ask(pid, "Rewrite intro.tex", stalled, block, open_path="main.tex")
+assert BODIES[0]["think"] is False and "tools" not in BODIES[1] and BODIES[1]["think"] is False
+assert read("main.tex") == root and read(intro["path"]) == "Revised premise."
+text, st = ask(pid, "Edit results.tex", [("edit_file", {**result, "old_text": "New result.", "new_text": "Revised."})], stalled)
+assert "stopped before finishing" in text and read(result["path"]) == "Revised."
+loop = [("read_file", {"path": "main.tex"})]
+text, st = ask(pid, "Update sections/results.tex", loop, loop, loop,
+               "sections/results.tex\n<<<<<<< SEARCH\nRevised.\n=======\nUpdated.\n>>>>>>> REPLACE")
+assert "tools" not in BODIES[-1] and read(result["path"]) == "Updated."
+text, st = ask(pid, "Rewrite intro.tex", "Here's how to do that.", [("edit_file", {
+    **intro, "old_text": "Revised premise.", "new_text": "Better."})], "Done.")
+assert read(intro["path"]) == "Better."
+text, st = ask(pid, "How do I edit intro.tex?", "Use the Files pane.")
+assert len(BODIES) == 1 and read(intro["path"]) == "Better."
+text, st = ask(pid, "Edit intro.tex and results.tex", [("edit_file", {**intro, "old_text": "Better."})],
+               "Done.", [("edit_file", {**result, "old_text": "Updated."})], "Done.")
+assert "sections/results.tex" in BODIES[2]["messages"][-1]["content"]
+assert read(intro["path"]) == "New premise." and read(result["path"]) == "New result."
+text, st = ask(pid, "Rewrite intro.tex", "Here is my plan.", "Done.", block)
+assert len(BODIES) == 3 and "tools" not in BODIES[-1] and read(intro["path"]) == "Revised premise."
+
+# Even a main file larger than the budget leaves room for named files and an excerpt of each long file.
+long_files = {"main.tex": root + "x" * 150000, "sections/intro.tex": "Intro" * 8000,
+              "sections/results.tex": "Results" * 6000, "paper.cls": "Class definition"}
+context, shown = wchat._context(run, st, long_files, "main.tex", 14000, "Edit intro.tex, results.tex and paper.cls")
+assert "paper.cls" in shown and "IntroIntro" in context and "ResultsResults" in context and root in context
+assert wchat._mentioned_files("edit intro.tex", {"x/intro.tex": "", "y/intro.tex": ""}) == []
+assert wchat._ordered_for_context({"main": "sub/main.tex"}, {"sub/main.tex": r"\input{chapters/a}",
+    "sub/chapters/a.tex": r"\input{b}", "sub/chapters/b.tex": "", "aaa.tex": ""}, "sub/main.tex")[1:3] == [
+        "sub/chapters/a.tex", "sub/chapters/b.tex"]
 
 # ---- 11. cloud models keep the text edits; stopping leaves the project alone
 assert llm.supports_tools("openai/gpt-6-luna") is False
