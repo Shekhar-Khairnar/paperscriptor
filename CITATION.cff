@@ -5,8 +5,8 @@ type: software
 authors:
   - family-names: Khairnar
     given-names: Shekhar Madhav
-version: 1.0.0
-date-released: 2026-11-22
+version: 2.0.0
+date-released: 2026-12-15
 license: Apache-2.0
 keywords:
   - large language models
