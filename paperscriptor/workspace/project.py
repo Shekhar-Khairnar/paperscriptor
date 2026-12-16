@@ -540,7 +540,7 @@ def _plain_words(code: str) -> str:
 def _template_name(run: str) -> str:
     try:
         with open(os.path.join(run, "inputs", "settings.json"), encoding="utf-8") as f:
-            return os.path.basename(json.load(f).get("template_dir") or "")
+            return (json.load(f).get("template_dir") or "").replace("\\", "/").rstrip("/").split("/")[-1]
     except (OSError, ValueError):
         return ""
 
@@ -600,7 +600,8 @@ def outline(run: str) -> dict:
         return in_doc
 
     walk(state["main"], 0, False)
-    name = _template_name(run)
+    from . import venue
+    name = venue.current(run, _read(_abs(run, state["main"]), 30_000))
     return {"items": items, "words": total[0], "template": name, "limit": config.PAGE_LIMITS.get(name)}
 
 

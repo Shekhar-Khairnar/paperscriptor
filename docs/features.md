@@ -84,6 +84,11 @@ No model is used for these checks.
 
 Works with any LaTeX project, including Overleaf downloads.
 
+- **Format a paper in chat.** Try “Convert main.tex to the CVPR 2025 review format. Keep the results, figures
+  and bibliography.” Chat can use the bundled CVPR 2025, ICLR 2025 and Nature templates and add missing style
+  files when the main document adopts that format. For another venue or year, upload the venue's LaTeX files
+  to the project and point chat to its template and guidelines. Check the diff, PDF, anonymity and page count
+  before submitting.
 - **Files pane**: right-click a file or folder (or use its ⋯ button) to open, rename, move, copy, download, delete or set
   the main file, and to create files and folders. Drag files and folders to move them; drop files from outside to
   upload them into a folder.

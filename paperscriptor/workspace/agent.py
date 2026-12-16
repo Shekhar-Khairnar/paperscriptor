@@ -11,6 +11,7 @@ import posixpath
 import re
 
 from .. import guards, latex, llm
+from . import venue
 from .chat import (
     ANNOUNCE_RE,
     EDITOR_SYSTEM_PROMPT,
@@ -108,8 +109,10 @@ def repair_latex(text: str) -> str:
 class Workspace:
     """The project as the model sees it: a copy in memory, changed only by tool calls."""
 
-    def __init__(self, run: str, state: dict, old: dict, span: list | None, job):
+    def __init__(self, run: str, state: dict, old: dict, span: list | None, job, *, formatting=False, kit="", shown=None):
         self.run, self.state, self.job, self.span = run, state, job, span
+        self.formatting, self.kit = formatting, kit
+        self.unseen = set(old).difference(shown) if shown is not None else set()
         self.old, self.files, self.main = old, dict(old), state["main"]
         # files that aren't (editable) text: path now -> path in the project on disk
         self.others = {f["path"]: f["path"] for f in list_files(run) if f["path"] not in old}
@@ -218,6 +221,8 @@ class Workspace:
             part = part[:MAX_READ].rsplit("\n", 1)[0] or part[:MAX_READ]
             b = a + part.count("\n")
             more = f"\n[Cut here. Continue with start_line={b + 1}.]"
+        if part == text:
+            self.unseen.discard(rel)
         return f"{rel}, lines {a}-{b} of {len(lines)}:\n{part}{more}"
 
     def _missing(self, rel: str) -> str:
@@ -266,6 +271,8 @@ class Workspace:
         rel = self._text_path(args)
         text = repair_latex(str(args.get("content") or ""))
         before = self.files.get(rel)
+        if before and rel in self.unseen:
+            return f"Error: you have not seen all of {rel}. Read it first or use edit_file on the relevant passages."
         if rel == self.main and "\\documentclass" not in text:
             return (f"Error: {rel} is the main file and the new content has no \\documentclass, so nothing was written. "
                     "Send the complete document, or use edit_file to change part of it.")
@@ -297,6 +304,10 @@ class Workspace:
         if not said.startswith(("Moved", "Copied", "Deleted")):
             return "Error: " + said
         self.files, self.main = files, moves.get(self.main, self.main)
+        if src in self.unseen and dst:
+            self.unseen.add(dst)
+        if kind != "copy":
+            self.unseen.discard(src)
         if src in self.others:
             self.others[dst] = self.others[src]
             if kind == "move":
@@ -364,7 +375,10 @@ class Workspace:
         from .build import compile_files  # build imports chat
         if not (self.built and self.built[0] == self.files and self.built[1] == self.main):
             self._step("Compiling…", "Compiled")
-            self.built = (dict(self.files), self.main, compile_files(self.run, self.main, self.files, self.others))
+            files = dict(self.files)
+            if self.kit and files.get(self.main) != self.old.get(self.main):
+                files.update(venue.support_files(self.kit, files.get(self.main, ""), set(self.old) | set(files)))
+            self.built = (dict(self.files), self.main, compile_files(self.run, self.main, files, self.others))
         return self.built[2]
 
     def report(self, record: dict) -> str:
@@ -457,7 +471,7 @@ def run(client, model: str, history: list, prompt: str, ws: Workspace) -> str:
             messages.append({"role": "user", "content": "Your last reply was empty or cut off. Continue: call the next "
                              "tool (write long files in parts with append_to_file), or give the final summary."})
             continue
-        if not nudged and ANNOUNCE_RE.search(text) and (not ws.changed() or _PROMISE_RE.search(text)):
+        if not nudged and (ANNOUNCE_RE.search(text) or ws.formatting) and (not ws.changed() or _PROMISE_RE.search(text)):
             nudged = True
             messages.append({"role": "user", "content": NUDGE_TOOLS})
             continue

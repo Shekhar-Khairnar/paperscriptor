@@ -54,7 +54,7 @@ DEFAULT_WRITER = "openai/gpt-6-luna"  # cheap, follows instructions, and its rea
 DEFAULT_SEARCH = "thinkingmachines/inkling-2-small"  # accurate paper titles, cheap; openai/gpt-oss-20b is cheaper still
 # Page limits of the built-in templates, shown next to the PDF's page count in the editor's outline
 PAGE_LIMITS = {
-    "iclr2025": {"pages": 9, "note": "ICLR: 9 pages of main text; references and appendix don't count"},
+    "iclr2025": {"pages": 10, "note": "ICLR 2025 allows 10 pages of main text, excluding references and appendix"},
     "cvpr2025": {"pages": 8, "note": "CVPR: 8 pages; references don't count"},
 }
 CAREFUL_MODEL = "openai/gpt-oss-120b"  # Careful mode: a second, different model double-checks automatic edits
