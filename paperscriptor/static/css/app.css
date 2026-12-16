@@ -287,6 +287,27 @@ a.icon-btn { display: inline-flex; align-items: center; justify-content: center;
                font-weight: 400; font-size: .85rem; background: transparent; text-align: left; }
 .tree button:hover:not(:disabled) { background: var(--hover); }
 .tree button[aria-current="true"] { background: var(--field); font-weight: 600; }
+.tree-row { position: relative; border-radius: 8px; }
+.tree .tree-more { position: absolute; right: 3px; top: 3px; width: 28px; min-height: 28px; height: 28px; padding: 0; justify-content: center; opacity: 0; }
+.tree-row:hover .tree-more, .tree-row:focus-within .tree-more { opacity: 1; }
+.tree-row:hover > button:first-child, .tree-row:focus-within > button:first-child { padding-right: 34px; }
+@media (hover: none) { .tree .tree-more { opacity: 1; } .tree-row > button:first-child { padding-right: 34px; } }
+.tree .tree-more:hover:not(:disabled) { background: var(--border); }
+.tree-row.drop-in { outline: 2px solid var(--fg); outline-offset: -2px; background: var(--hover); }
+.tree.drop-root { box-shadow: inset 0 0 0 2px var(--fg); border-radius: 8px; }
+.file-menu { position: fixed; z-index: 70; min-width: 190px; padding: 5px; background: var(--card); color: var(--fg); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, .22); }
+.file-menu button { display: block; width: 100%; text-align: left; min-height: 34px; padding: 6px 12px; border: none; border-radius: 8px; background: transparent; font-size: .86rem; font-weight: 500; }
+.file-menu button:hover, .file-menu button:focus-visible { background: var(--hover); outline: none; }
+.file-menu button.danger { color: var(--danger); }
+.file-menu button[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.file-menu hr { border: none; border-top: 1px solid var(--border); margin: 5px 4px; }
+.file-dlg { width: min(420px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); color: var(--fg); }
+.file-dlg::backdrop { background: rgba(0, 0, 0, .45); }
+.file-dlg h2 { margin: 0 0 14px; font-size: 1.05rem; overflow-wrap: anywhere; }
+.file-dlg label { display: grid; gap: 6px; margin-bottom: 12px; font-size: .84rem; font-weight: 600; }
+.file-dlg label[hidden] { display: none; }
+.file-dlg-error { margin: 0; color: var(--danger); font-size: .84rem; }
+.file-dlg-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .tree .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tree svg { width: 15px; height: 15px; flex: none; color: var(--muted); }
 .tree .chev { transition: transform .15s ease; }

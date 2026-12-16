@@ -1078,7 +1078,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     $("outline").hidden = which !== "outline";
     $("evidencePane").hidden = which !== "evidence";
     $("edGrid").dataset.left = which;
-    $("newFileBtn").hidden = $("uploadBtn").hidden = $("refreshFilesBtn").hidden = which !== "files";
+    $("newFileBtn").hidden = $("newFolderBtn").hidden = $("uploadBtn").hidden = $("refreshFilesBtn").hidden = which !== "files";
     if (which === "outline") loadOutline();
     if (which === "evidence") loadEvidence();
   }
@@ -2603,45 +2603,226 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
 
   // ----- file tree -----
   function renderTree() {
-    const root = { dirs: {}, files: [] };
-    for (const f of ed.data.files) {
-      const parts = f.path.split("/"); let node = root;
-      parts.slice(0, -1).forEach((part, i) => {
-        const key = parts.slice(0, i + 1).join("/");
-        node = node.dirs[part] ||= { key, dirs: {}, files: [] };
+    const root = { key: "", dirs: {}, files: [] };
+    const nodeFor = (folder) => {
+      let node = root;
+      if (folder) folder.split("/").forEach((part, i, parts) => {
+        node = node.dirs[part] ||= { key: parts.slice(0, i + 1).join("/"), dirs: {}, files: [] };
       });
-      node.files.push(f);
-    }
+      return node;
+    };
+    (ed.data.folders || []).forEach(nodeFor);
+    for (const f of ed.data.files) nodeFor(dirOf(f.path)).files.push(f);
     const ul = $("tree"); ul.innerHTML = "";
+    const row = (path, isDir, main) => {  // the file or folder, and its menu button
+      const li = document.createElement("li"), r = document.createElement("div"); r.className = "tree-row";
+      r.dataset.path = path; r.dataset.dir = isDir ? "1" : "";
+      main.draggable = true;
+      const more = document.createElement("button"); more.type = "button"; more.className = "tree-more";
+      more.innerHTML = ICON_MORE; more.title = "More";
+      more.setAttribute("aria-label", `More for ${path}`); more.setAttribute("aria-haspopup", "menu");
+      more.addEventListener("click", () => { const b = more.getBoundingClientRect(); openFileMenu(b.right, b.bottom + 2, path, isDir, more); });
+      r.append(main, more); li.appendChild(r);
+      return li;
+    };
     const draw = (node, depth, parent) => {
       for (const name of Object.keys(node.dirs).sort((a, b) => a.localeCompare(b))) {
         const dir = node.dirs[name], open = !ed.collapsed.has(dir.key);
-        const li = document.createElement("li");
         const b = document.createElement("button"); b.type = "button";
         b.style.paddingLeft = `${8 + depth * 14}px`;
         b.setAttribute("aria-expanded", String(open));
         b.innerHTML = `${ICON.chev}${ICON.folder}<span class="nm"></span>`;
-        b.querySelector(".nm").textContent = name;
+        b.querySelector(".nm").textContent = name; b.title = dir.key;
         b.addEventListener("click", () => { open ? ed.collapsed.add(dir.key) : ed.collapsed.delete(dir.key); renderTree(); });
-        li.appendChild(b);
+        const li = row(dir.key, true, b);
         if (open) { const sub = document.createElement("ul"); draw(dir, depth + 1, sub); li.appendChild(sub); }
         parent.appendChild(li);
       }
       for (const f of node.files.sort((a, b) => a.path.localeCompare(b.path))) {
-        const li = document.createElement("li");
         const b = document.createElement("button"); b.type = "button";
         b.style.paddingLeft = `${8 + depth * 14 + 15}px`;
         if (f.path === ed.open) b.setAttribute("aria-current", "true");
         const icon = f.kind === "tex" || f.kind === "text" ? ICON.tex : f.kind === "bib" ? ICON.bib : f.kind === "image" ? ICON.image : ICON.file;
         b.innerHTML = `${icon}<span class="nm"></span>${f.path === ed.data.main ? '<span class="badge">Main</span>' : ""}`;
-        b.querySelector(".nm").textContent = (f.path === ed.open && ed.dirty ? "● " : "") + f.path.split("/").pop();
+        b.querySelector(".nm").textContent = (f.path === ed.open && ed.dirty ? "● " : "") + baseOf(f.path);
         b.title = f.path;
         b.addEventListener("click", () => openFile(f.path));
-        li.appendChild(b); parent.appendChild(li);
+        parent.appendChild(row(f.path, false, b));
       }
     };
     draw(root, 0, ul);
   }
+
+  // ----- Files pane: menu (right-click, the ⋯ button or the keyboard's menu key), dialogs, drag to move -----
+  const ICON_MORE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
+  const dirOf = (p) => p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
+  const baseOf = (p) => p.slice(p.lastIndexOf("/") + 1);
+  const joinPath = (dir, name) => (dir ? dir + "/" : "") + name;
+  const ROOT_LABEL = "Top folder";
+
+  let menuFrom = null;  // where the focus goes back to
+  function closeFileMenu(refocus) {
+    if ($("fileMenu").hidden) return;
+    $("fileMenu").hidden = true;
+    if (refocus && menuFrom?.isConnected) menuFrom.focus();
+    menuFrom = null;
+  }
+  function openFileMenu(x, y, path, isDir, from) {
+    closeFileMenu(false);
+    const menu = $("fileMenu"), isMain = path === ed.data.main, dir = path === null ? "" : isDir ? path : dirOf(path);
+    const items = path === null ? [] : isDir ? [
+      ["Rename…", () => renamePath(path)], ["Move to…", () => movePath(path)], ["Delete folder…", () => deletePath(path, true), "danger"], null,
+    ] : [
+      ["Open", () => openFile(path)],
+      !isMain && path.toLowerCase().endsWith(".tex") && ["Set as main file", () => setMain(path)],
+      ["Rename…", () => renamePath(path)], ["Move to…", () => movePath(path)], ["Make a copy…", () => copyPath(path)],
+      ["Download", () => { const a = document.createElement("a"); a.href = `/api/projects/${ed.id}/raw?path=${encodeURIComponent(path)}&download=1`; a.click(); }],
+      ["Delete…", () => deletePath(path, false), "danger", isMain && "The main file can't be deleted. Set another main file first."], null,
+    ];
+    items.push(["New file…", () => newFileIn(dir)], ["New folder…", () => newFolderIn(dir)], ["Upload files…", () => uploadTo(dir)]);
+    menu.innerHTML = "";
+    for (const it of items.filter(x => x !== false)) {
+      if (!it) { const hr = document.createElement("hr"); menu.appendChild(hr); continue; }
+      const b = document.createElement("button"); b.type = "button"; b.setAttribute("role", "menuitem"); b.tabIndex = -1;
+      b.textContent = it[0]; if (it[2]) b.className = it[2];
+      if (it[3]) { b.setAttribute("aria-disabled", "true"); b.title = it[3]; }
+      b.addEventListener("click", () => { if (it[3]) return; closeFileMenu(true); it[1](); });
+      menu.appendChild(b);
+    }
+    menu.setAttribute("aria-label", path === null ? "Files" : path);
+    menu.hidden = false; menuFrom = from;
+    const w = menu.offsetWidth, h = menu.offsetHeight;  // keep it on the screen
+    menu.style.left = `${Math.max(8, Math.min(x, innerWidth - w - 8))}px`;
+    menu.style.top = `${Math.max(8, y + h > innerHeight - 8 ? Math.min(y - h, innerHeight - h - 8) : y)}px`;
+    menu.querySelector("button").focus();
+  }
+  $("fileMenu").addEventListener("keydown", (e) => {
+    const all = [...$("fileMenu").querySelectorAll("button")], i = all.indexOf(document.activeElement);
+    const go = { ArrowDown: (i + 1) % all.length, ArrowUp: (i - 1 + all.length) % all.length, Home: 0, End: all.length - 1 }[e.key];
+    if (go !== undefined) { e.preventDefault(); all[go].focus(); }
+    else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); closeFileMenu(true); }
+  });
+  document.addEventListener("pointerdown", (e) => { if (!$("fileMenu").contains(e.target)) closeFileMenu(false); });
+  addEventListener("blur", () => closeFileMenu(false));
+  addEventListener("resize", () => closeFileMenu(false));
+  $("tree").addEventListener("scroll", () => closeFileMenu(false));
+  $("tree").addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    const r = e.target.closest(".tree-row"), btn = r?.querySelector("button");
+    let { clientX: x, clientY: y } = e;
+    if (r && !x && !y) { const b = r.getBoundingClientRect(); x = b.left + 24; y = b.bottom; }  // opened with the keyboard
+    openFileMenu(x, y, r ? r.dataset.path : null, !!r?.dataset.dir, btn || null);
+  });
+
+  // One small dialog for names and folders. run(name, folder) does the work; an error stays in the dialog.
+  let fileDlgRun = null;
+  function fileDialog({ title, ok, label = "", name = null, folder = null, skip = () => false, hint = "", run }) {
+    $("fileDlgTitle").textContent = title; $("fileDlgOk").textContent = ok;
+    $("fileDlgHint").textContent = hint; $("fileDlgHint").hidden = !hint; $("fileDlgError").textContent = "";
+    $("fileDlgNameRow").hidden = name === null; $("fileDlgNameLabel").textContent = label; $("fileDlgName").value = name ?? "";
+    $("fileDlgFolderRow").hidden = folder === null;
+    $("fileDlgFolder").innerHTML = "";
+    for (const f of ["", ...(ed.data.folders || [])].filter(f => !skip(f))) $("fileDlgFolder").add(new Option(f || ROOT_LABEL, f, false, f === folder));
+    fileDlgRun = run;
+    $("fileDlg").showModal();
+    if (name !== null) {  // the name is selected without its ending, ready to type over
+      const inp = $("fileDlgName"), dot = name.lastIndexOf(".");
+      inp.focus(); inp.setSelectionRange(0, dot > 0 ? dot : name.length);
+    } else $("fileDlgFolder").focus();
+  }
+  $("fileDlgCancel").addEventListener("click", () => $("fileDlg").close());
+  $("fileDlgForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("fileDlgName").value.trim();
+    if (!$("fileDlgNameRow").hidden && (!name || /[\\/]/.test(name))) {
+      $("fileDlgError").textContent = name ? "A name can't contain a slash. Choose the folder below instead." : "Type a name."; return;
+    }
+    $("fileDlgOk").disabled = true;
+    try { await fileDlgRun(name, $("fileDlgFolder").value); $("fileDlg").close(); }
+    catch (err) { $("fileDlgError").textContent = netMessage(err); }
+    $("fileDlgOk").disabled = false;
+  });
+
+  // Run a file operation, then show the result; the open file stays open, also under a new path
+  async function fileOp(url, body, moved = null) {
+    if (ed.busy) throw new Error("The model is working on the project. Wait for it to finish, or press stop.");
+    if (ed.dirty && !(await saveFile(false))) throw new Error("Your unsaved changes couldn't be saved, so nothing was moved.");
+    const main = ed.data.main;
+    ed.data = await api(url, body);
+    if (ed.data.main !== main) { ed.pdfStamp = 0; ed.pdf.url = null; }  // the main file moved: its PDF is built again
+    if (moved && ed.open && (ed.open === moved.from || ed.open.startsWith(moved.from + "/"))) {
+      ed.open = moved.to + ed.open.slice(moved.from.length);
+    }
+    renderEditor();
+    if (!ed.open || !fileInfo(ed.open)) { ed.open = null; ed.openText = ""; await openFile(ed.data.main, { quiet: true }); }
+    else renderSourceHead();
+    if (ed.data.main !== main && ed.data.latex.engine) compile();
+  }
+  const show = (folder) => { for (let f = folder; f; f = dirOf(f)) ed.collapsed.delete(f); };  // open the folders around it
+  function newFileIn(folder) {
+    fileDialog({ title: "New file", ok: "Create", label: "Name", name: "untitled.tex", folder, hint: "A text file, such as .tex, .bib, .md or .txt.",
+      run: async (name, dir) => { const p = joinPath(dir, name); show(dir); await fileOp("/new", { path: p }); await openFile(p); } });
+  }
+  function newFolderIn(folder) {
+    fileDialog({ title: "New folder", ok: "Create", label: "Name", name: "", folder,
+      run: async (name, dir) => { show(dir); await fileOp("/folder", { path: joinPath(dir, name) }); } });
+  }
+  function renamePath(path) {
+    fileDialog({ title: `Rename ${baseOf(path)}`, ok: "Rename", label: "New name", name: baseOf(path),
+      run: (name) => { const to = joinPath(dirOf(path), name); return fileOp("/rename", { path, new_path: to }, { from: path, to }); } });
+  }
+  async function moveInto(path, dir) {
+    const to = joinPath(dir, baseOf(path));
+    if (to === path) return;
+    show(dir);
+    await fileOp("/rename", { path, new_path: to }, { from: path, to });
+  }
+  function movePath(path) {
+    fileDialog({ title: `Move ${baseOf(path)}`, ok: "Move", folder: dirOf(path), skip: (f) => f === path || f.startsWith(path + "/"),
+      hint: "Files that refer to it (\\input, \\includegraphics) are not changed.", run: (_, dir) => moveInto(path, dir) });
+  }
+  function copyPath(path) {
+    const b = baseOf(path), dot = b.lastIndexOf("."), name = dot > 0 ? `${b.slice(0, dot)}-copy${b.slice(dot)}` : `${b}-copy`;
+    fileDialog({ title: `Copy ${b}`, ok: "Copy", label: "Name of the copy", name, folder: dirOf(path),
+      run: async (n, dir) => { show(dir); await fileOp("/copy", { path, new_path: joinPath(dir, n) }); } });
+  }
+  async function deletePath(path, isDir) {
+    const inside = isDir ? ed.data.files.filter(f => f.path.startsWith(path + "/")) : ed.data.files.filter(f => f.path === path);
+    const lost = inside.some(f => !f.editable);
+    const what = isDir ? `the folder ${path}` + (inside.length ? ` and the ${inside.length} file${inside.length > 1 ? "s" : ""} in it` : "") : path;
+    if (!confirm(`Delete ${what}?` + (!inside.length ? "" : lost ? " Images and other non-text files can't be brought back."
+                                                                 : " You can bring it back with the version list."))) return;
+    try { await fileOp("/delete", { path }); } catch (err) { alert(netMessage(err)); }
+  }
+  let uploadFolder = null;  // set when the upload was started from a folder's menu
+  function uploadTo(folder) { uploadFolder = folder; $("uploadInput").value = ""; $("uploadInput").click(); }
+
+  // Drag a file or folder onto a folder (or the empty space below, for the top folder)
+  const DRAG = "application/x-paperscriptor-path";
+  let dragged = null;
+  const dropFolder = (el) => { const r = el.closest?.(".tree-row"); return !r ? "" : r.dataset.dir ? r.dataset.path : dirOf(r.dataset.path); };
+  const canDrop = (dir) => dragged !== null && dir !== dirOf(dragged) && dir !== dragged && !dir.startsWith(dragged + "/");
+  function markDrop(dir) {
+    $("tree").classList.toggle("drop-root", dir === "");
+    document.querySelectorAll("#tree .drop-in").forEach(x => x.classList.remove("drop-in"));
+    if (dir) [...document.querySelectorAll("#tree .tree-row")].find(r => r.dataset.dir && r.dataset.path === dir)?.classList.add("drop-in");
+  }
+  $("tree").addEventListener("dragstart", (e) => {
+    const r = e.target.closest?.(".tree-row"); if (!r) return;
+    dragged = r.dataset.path; e.dataTransfer.setData(DRAG, dragged); e.dataTransfer.effectAllowed = "move";
+  });
+  $("tree").addEventListener("dragend", () => { dragged = null; markDrop(null); });
+  $("tree").addEventListener("dragover", (e) => {
+    const dir = dropFolder(e.target), files = [...e.dataTransfer.types].includes("Files");
+    if (files || canDrop(dir)) { e.preventDefault(); if (!files) e.dataTransfer.dropEffect = "move"; markDrop(dir); } else markDrop(null);
+  });
+  $("tree").addEventListener("dragleave", (e) => { if (!$("tree").contains(e.relatedTarget)) markDrop(null); });
+  $("tree").addEventListener("drop", async (e) => {
+    const dir = dropFolder(e.target), path = dragged; markDrop(null);
+    if (path === null || !canDrop(dir)) return;  // files from outside: the pane's own drop handler uploads them
+    e.preventDefault(); e.stopPropagation(); dragged = null;
+    try { await moveInto(path, dir); } catch (err) { alert(netMessage(err)); }
+  });
 
   // ----- source pane -----
   function renderSourceHead() {
@@ -2802,29 +2983,9 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     } catch (err) { alert(err.message); $("mainSel").value = ed.data.main; }
   }
 
-  $("newFileBtn").addEventListener("click", async () => {
-    const base = ed.open && ed.open.includes("/") ? ed.open.slice(0, ed.open.lastIndexOf("/") + 1) : "";
-    const name = (prompt("Name of the new file, for example supplementary.tex or sections/results.tex", base) || "").trim().replace(/\\/g, "/").replace(/^\/+/, "");
-    if (!name || name.endsWith("/")) return;
-    if (ed.dirty && !(await saveFile(false))) return;
-    try {
-      ed.data = await api("/new", { path: name });
-      renderEditor();
-      if (fileInfo(name)) openFile(name);
-    } catch (err) { alert(err.message); }
-  });
-  $("renameBtn").addEventListener("click", async () => {
-    const p = ed.open; if (!p) return;
-    const name = (prompt("New name or path for this file", p) || "").trim().replace(/\\/g, "/").replace(/^\/+/, "");
-    if (!name || name === p) return;
-    if (ed.dirty && !(await saveFile(false))) return;
-    try {
-      ed.data = await api("/rename", { path: p, new_path: name });
-      ed.open = null; ed.openText = "";
-      renderEditor();
-      await openFile(fileInfo(name) ? name : ed.data.main, { quiet: true });
-    } catch (err) { alert(err.message); }
-  });
+  $("newFileBtn").addEventListener("click", () => newFileIn(ed.open ? dirOf(ed.open) : ""));
+  $("newFolderBtn").addEventListener("click", () => newFolderIn(""));
+  $("renameBtn").addEventListener("click", () => { if (ed.open) renamePath(ed.open); });
   async function uploadFiles(files, folder = "") {
     if (!files.length) return;
     const fd = new FormData(); files.forEach(f => fd.append("files", f, f.name)); fd.append("folder", folder);
@@ -2837,7 +2998,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     } catch (err) { alert(netMessage(err)); }
     $("uploadBtn").disabled = false;
   }
-  $("uploadBtn").addEventListener("click", () => { $("uploadInput").value = ""; $("uploadInput").click(); });
+  $("uploadBtn").addEventListener("click", () => { uploadFolder = null; $("uploadInput").value = ""; $("uploadInput").click(); });
   // Refresh: read the project again from disk (files changed outside the app, or a list that looks out of date)
   $("refreshFilesBtn").addEventListener("click", async () => {
     const b = $("refreshFilesBtn");
@@ -2851,6 +3012,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   });
   $("uploadInput").addEventListener("change", (e) => {
     const files = [...e.target.files]; if (!files.length) return;
+    if (uploadFolder !== null) { const to = uploadFolder; uploadFolder = null; show(to); uploadFiles(files, to); return; }
     const dir = ed.open && ed.open.includes("/") ? ed.open.slice(0, ed.open.lastIndexOf("/")) : "";
     const folder = dir && confirm(`Put the files in the folder "${dir}"?\n\nPress Cancel to put them in the top folder.`) ? dir : "";
     uploadFiles(files, folder);
@@ -2859,18 +3021,9 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     const pane = document.querySelector(".ed-grid .files");
     ["dragenter", "dragover"].forEach(ev => pane.addEventListener(ev, (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); pane.classList.add("drag-over"); } }));
     ["dragleave", "drop"].forEach(ev => pane.addEventListener(ev, (e) => { if (ev === "dragleave" && pane.contains(e.relatedTarget)) return; pane.classList.remove("drag-over"); }));
-    pane.addEventListener("drop", (e) => { e.preventDefault(); uploadFiles([...e.dataTransfer.files]); });
+    pane.addEventListener("drop", (e) => { e.preventDefault(); const to = e.target.closest("#tree") ? dropFolder(e.target) : ""; show(to); uploadFiles([...e.dataTransfer.files], to); });
   })();
-  $("deleteBtn").addEventListener("click", async () => {
-    const p = ed.open; if (!p || p === ed.data.main) return;
-    if (!confirm(`Delete ${p}?` + (fileInfo(p)?.editable ? " You can bring it back with the version list." : ""))) return;
-    try {
-      ed.data = await api("/delete", { path: p });
-      ed.dirty = false; ed.open = null; ed.openText = "";
-      renderEditor();
-      await openFile(ed.data.main, { quiet: true });
-    } catch (err) { alert(err.message); }
-  });
+  $("deleteBtn").addEventListener("click", () => { if (ed.open && ed.open !== ed.data.main) deletePath(ed.open, false); });
 
   // ----- versions -----
   $("versionSel").addEventListener("change", () => {

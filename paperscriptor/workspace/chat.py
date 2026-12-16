@@ -24,6 +24,7 @@ from .project import (
     _read,
     _snapshot,
     _write,
+    drop_empty_folders,
     is_text,
     list_files,
     load_state,
@@ -1050,6 +1051,7 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
                     changed = [p for p in changed if p not in moved]
                 for p in changed:
                     _write(_abs(run, p), new[p])
+                drop_empty_folders(run, removed)
             if latex.engine():
                 hist3 = last_hist + [{"role": "user", "content": last_prompt}, {"role": "assistant", "content": text}]
                 new, changed, record, reverted = _compile_check(run, job, {**state, "main": main_now}, old, new, changed,
@@ -1064,6 +1066,8 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
                             _write(_abs(run, p), old[p])
                     notes.append("The file moves, copies and deletions in this reply were undone too.")
                 if reverted:
+                    drop_empty_folders(run, [*copies, *moves.values(), *(p for p in work.files if p not in old)] if by_tools
+                                       else [*copies, *moves.values()])
                     moves, removed, copies, main_now = {}, [], {}, state["main"]
         commit = None
         if by_tools and not reverted and work.done_line():

@@ -630,6 +630,16 @@ def project_new(pid: str, body: PathBody):
     return _ws(workspace.new_file, _run(pid), body.path)
 
 
+@app.post("/api/projects/{pid}/folder")
+def project_new_folder(pid: str, body: PathBody):
+    return _ws(workspace.new_folder, _run(pid), body.path)
+
+
+@app.post("/api/projects/{pid}/copy")
+def project_copy(pid: str, body: RenameBody):
+    return _ws(workspace.copy_file, _run(pid), body.path, body.new_path)
+
+
 @app.post("/api/projects/{pid}/delete")
 def project_delete(pid: str, body: PathBody):
     return _ws(workspace.delete_file, _run(pid), body.path)

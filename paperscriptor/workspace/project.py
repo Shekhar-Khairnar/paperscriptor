@@ -112,6 +112,37 @@ def _all_files(run: str) -> list[str]:
     return sorted(out, key=str.lower)
 
 
+def list_folders(run: str) -> list[str]:
+    """Every folder in the project, empty ones included."""
+    paper, out = _paper(run), []
+    for root, dirs, _ in os.walk(paper):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "__MACOSX"]
+        out += [os.path.relpath(os.path.join(root, d), paper).replace("\\", "/") for d in dirs]
+    return sorted(out, key=str.lower)
+
+
+def drop_empty_folders(run: str, paths) -> None:
+    """Remove the folders these files were in if nothing is left in them (a file moved or deleted by the chat or by
+    going back to a version)."""
+    for rel in paths:
+        folder = posixpath.dirname(rel)
+        while folder:
+            try:
+                os.rmdir(_abs(run, folder))  # only removes an empty folder
+            except (OSError, WorkspaceError):
+                break
+            folder = posixpath.dirname(folder)
+
+
+def _new_path(rel: str) -> str:
+    """A path for something new: a valid name on every system, without spaces or dots at the ends of its parts."""
+    rel = safe_rel(rel)
+    for part in rel.split("/"):
+        if re.search(r'[<>:"|?*\x00-\x1f]', part) or part != part.strip() or part.endswith("."):
+            raise WorkspaceError(f"'{part}' can't be used as a name. Leave out < > : \" | ? * and a dot or space at the end.")
+    return rel
+
+
 def _hidden(rel: str, all_set: set) -> bool:
     """Build outputs: aux/log files and the PDF next to a .tex file of the same name."""
     low = rel.lower()
@@ -374,6 +405,7 @@ def summary(run: str) -> dict:
         "main": state["main"],
         "main_candidates": _main_candidates(run),
         "files": list_files(run),
+        "folders": list_folders(run),
         "version": state["version"],
         "versions": state["versions"],
         "messages": state["messages"],
@@ -695,7 +727,7 @@ def save_file(run: str, rel: str, text: str) -> dict:
 @_locked
 def new_file(run: str, rel: str) -> dict:
     state = load_state(run)
-    rel = safe_rel(rel)
+    rel = _new_path(rel)
     if not is_text(rel):
         raise WorkspaceError("New files must be text files, such as .tex, .bib or .md.")
     path = _abs(run, rel)
@@ -710,16 +742,56 @@ def new_file(run: str, rel: str) -> dict:
 
 @_locked
 def delete_file(run: str, rel: str) -> dict:
+    """Delete a file, or a folder with everything in it."""
     state = load_state(run)
     rel = safe_rel(rel)
+    path = _abs(run, rel)
     if rel == state["main"]:
         raise WorkspaceError("This is the main file. Choose another main file first.")
-    path = _abs(run, rel)
-    if not os.path.isfile(path):
+    if os.path.isdir(path):
+        inside = [f["path"] for f in list_files(run) if f["path"].startswith(rel + "/")]
+        if state["main"] in inside:
+            raise WorkspaceError(f"The main file ({state['main']}) is in this folder. Move it or choose another main file first.")
+        try:
+            shutil.rmtree(path)
+        except OSError as e:
+            raise WorkspaceError(f"Couldn't delete all of {rel}: {e.strerror}. Close any program that has a file in it open.", 409)
+        if not inside:  # an empty folder: nothing to keep a version of
+            return summary(run)
+        what, lost = f"the folder {rel} ({len(inside)} file{'s' if len(inside) > 1 else ''})", not all(map(is_text, inside))
+    elif os.path.isfile(path):
+        os.remove(path)
+        what, lost = rel, not is_text(rel)
+    else:
         raise WorkspaceError(f"'{rel}' doesn't exist.", 404)
-    os.remove(path)
-    n = _commit(run, state, f"Deleted {rel}")
-    _event(state, f"Deleted {rel} (version {n})." + ("" if is_text(rel) else " Undo can't bring back non-text files."), n)
+    n = _commit(run, state, f"Deleted {what}")
+    _event(state, f"Deleted {what} (version {n})." + (" Undo can't bring back non-text files." if lost else ""), n)
+    save_state(run, state)
+    return summary(run)
+
+
+@_locked
+def new_folder(run: str, rel: str) -> dict:
+    rel = _new_path(rel)
+    if os.path.exists(_abs(run, rel)):
+        raise WorkspaceError(f"'{rel}' already exists.")
+    os.makedirs(_abs(run, rel))
+    return summary(run)
+
+
+@_locked
+def copy_file(run: str, rel: str, new_rel: str) -> dict:
+    state = load_state(run)
+    rel, new_rel = safe_rel(rel), _new_path(new_rel)
+    src, dst = _abs(run, rel), _abs(run, new_rel)
+    if not os.path.isfile(src):
+        raise WorkspaceError(f"'{rel}' doesn't exist.", 404)
+    if os.path.exists(dst):
+        raise WorkspaceError(f"'{new_rel}' already exists.")
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copy2(src, dst)
+    n = _commit(run, state, f"Copied {rel} to {new_rel}")
+    _event(state, f"Copied {rel} to {new_rel} (version {n}).", n)
     save_state(run, state)
     return summary(run)
 
@@ -805,6 +877,7 @@ def restore(run: str, n: int, text_only: bool = False) -> dict:
             for rel in current:
                 if rel not in files and rel != state["main"]:
                     os.remove(_abs(run, rel))
+                    drop_empty_folders(run, [rel])
         for sid, snap in changes.items():
             store.activate(sid, snap, notify=False)
         if state["main"] not in files and complete:
@@ -915,18 +988,33 @@ def _seed_auto_edits(run: str, state: dict):
 
 @_locked
 def rename_file(run: str, rel: str, new_rel: str) -> dict:
+    """Rename or move a file, or a folder with everything in it. The main file stays the main file."""
     state = load_state(run)
-    rel, new_rel = safe_rel(rel), safe_rel(new_rel)
+    rel, new_rel = safe_rel(rel), _new_path(new_rel)
     src, dst = _abs(run, rel), _abs(run, new_rel)
-    if not os.path.isfile(src):
+    folder = os.path.isdir(src)
+    if not folder and not os.path.isfile(src):
         raise WorkspaceError(f"'{rel}' doesn't exist.", 404)
-    if os.path.exists(dst):
+    if rel == new_rel:
+        return summary(run)
+    if folder and new_rel.startswith(rel + "/"):
+        raise WorkspaceError("A folder can't be moved into itself.")
+    if os.path.exists(dst) and not os.path.samefile(src, dst):  # the same file: only upper/lower case changes
         raise WorkspaceError(f"'{new_rel}' already exists.")
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    os.replace(src, dst)
+    try:
+        os.replace(src, dst)
+    except OSError as e:
+        raise WorkspaceError(f"Couldn't move {rel}: {e.strerror}. Close any program that has it open.", 409)
     if state["main"] == rel:
         state["main"], state["compile"] = new_rel, None
-    n = _commit(run, state, f"Renamed {rel} to {new_rel}")
-    _event(state, f"Renamed {rel} to {new_rel} (version {n}). References to it in other files were not changed.", n)
+    elif folder and state["main"].startswith(rel + "/"):
+        state["main"], state["compile"] = new_rel + state["main"][len(rel):], None
+    if folder and not any(f["path"].startswith(new_rel + "/") for f in list_files(run)):
+        return summary(run)  # an empty folder: nothing to keep a version of
+    moved = posixpath.basename(rel) == posixpath.basename(new_rel)
+    what = f"{'Moved' if moved else 'Renamed'} {'the folder ' if folder else ''}{rel} to {new_rel}"
+    n = _commit(run, state, what)
+    _event(state, f"{what} (version {n}). References to it in other files were not changed.", n)
     save_state(run, state)
     return summary(run)

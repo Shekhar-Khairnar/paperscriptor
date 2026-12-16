@@ -84,6 +84,13 @@ No model is used for these checks.
 
 Works with any LaTeX project, including Overleaf downloads.
 
+- **Files pane**: right-click a file or folder (or use its ⋯ button) to open, rename, move, copy, download, delete or set
+  the main file, and to create files and folders. Drag files and folders to move them; drop files from outside to
+  upload them into a folder.
+- **The chat works with tools** when a local model supports them in Ollama (gpt-oss, Qwen 4, Muse Glimmer): it reads,
+  edits, moves and compiles a copy of the project step by step, sees each result, and the changes are saved at the
+  end as one version. The "Done:" line is written by the app from what really happened. Other models, and cloud
+  models, send their edits as text.
 - **Visual mode**: read and type in the paper itself, not the code. Headings, citations (hover for the paper),
   math, figures and tables are shown as they will look; click a figure, table or equation to edit its LaTeX.
   Switch to Code any time (Alt+V).
