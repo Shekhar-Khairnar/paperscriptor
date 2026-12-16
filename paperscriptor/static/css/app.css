@@ -268,6 +268,9 @@ body.col-dragging iframe, body.col-dragging .pane, body.col-dragging .CodeMirror
 .pane-head .spacer { flex: 1; }
 .pane-head .btn-sm { white-space: nowrap; }
 .source .pane-head { flex-wrap: wrap; row-gap: 4px; }
+/* a narrow Files pane: its buttons go to a second row together instead of under the editor */
+.ed-grid > section.files > .pane-head { flex-wrap: wrap; row-gap: 4px; }
+.pane-actions { display: flex; gap: 2px; margin-left: auto; flex: none; }
 #modeSeg button { padding: 4px 10px; }
 .v-raw { font-family: var(--font-mono); font-size: .86em; }
 .muted-sm { font-size: .78rem; color: var(--muted); }
@@ -739,3 +742,7 @@ a.btn-sm { display: inline-flex; align-items: center; text-decoration: none; col
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+/* the Files pane's refresh button turns while the project is read again */
+#refreshFilesBtn.spinning svg { animation: refresh-spin .8s linear infinite; }
+@keyframes refresh-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #refreshFilesBtn.spinning svg { animation: none; } }

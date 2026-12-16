@@ -1078,7 +1078,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     $("outline").hidden = which !== "outline";
     $("evidencePane").hidden = which !== "evidence";
     $("edGrid").dataset.left = which;
-    $("newFileBtn").hidden = $("uploadBtn").hidden = which !== "files";
+    $("newFileBtn").hidden = $("uploadBtn").hidden = $("refreshFilesBtn").hidden = which !== "files";
     if (which === "outline") loadOutline();
     if (which === "evidence") loadEvidence();
   }
@@ -2838,6 +2838,17 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     $("uploadBtn").disabled = false;
   }
   $("uploadBtn").addEventListener("click", () => { $("uploadInput").value = ""; $("uploadInput").click(); });
+  // Refresh: read the project again from disk (files changed outside the app, or a list that looks out of date)
+  $("refreshFilesBtn").addEventListener("click", async () => {
+    const b = $("refreshFilesBtn");
+    b.disabled = true; b.classList.add("spinning");
+    try {
+      ed.data = await apiGet("");
+      renderEditor();
+      await refreshOpen();
+    } catch (err) { alert(netMessage(err)); }
+    b.disabled = false; b.classList.remove("spinning");
+  });
   $("uploadInput").addEventListener("change", (e) => {
     const files = [...e.target.files]; if (!files.length) return;
     const dir = ed.open && ed.open.includes("/") ? ed.open.slice(0, ed.open.lastIndexOf("/")) : "";
@@ -2929,6 +2940,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     div.appendChild(document.createTextNode(m.text));
     if (m.role === "assistant" && m.version) {
       const foot = document.createElement("div"); foot.className = "msg-foot";
+      if (!m.diff || typeof m.diff !== "object") m.diff = { added: 0, removed: 0, files: [], text: String(m.diff || "") };
       const files = m.diff.files || [];
       foot.innerHTML = `<span><span class="add">+${m.diff.added}</span> <span class="del">−${m.diff.removed}</span> lines${files.length > 1 ? ` in ${files.length} files` : ""} · v${m.version}</span>`;
       const show = document.createElement("button"); show.type = "button"; show.textContent = "Show changes";

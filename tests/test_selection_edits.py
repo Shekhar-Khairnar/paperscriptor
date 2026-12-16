@@ -58,6 +58,8 @@ def fake_stream(self, model, system, user, temperature=0.7, history=(), on_text=
     CALLS.append(user)
     if REPLY.get("during"):
         REPLY.pop("during")()
+    if REPLY.get("seq"):  # several replies in a row (a follow-up question gets the next one)
+        return REPLY["seq"].pop(0)
     return REPLY["text"]
 
 
@@ -160,7 +162,7 @@ ops = wchat.parse_file_ops("Moving it.\nMOVE to/main.tex -> main.tex\n`DELETE to
                            "main.tex\n<<<<<<< SEARCH\nDELETE inside a block\n=======\n\n>>>>>>> REPLACE\n")
 assert ops == [("move", "to/main.tex", "main.tex"), ("delete", "to/old.tex", ""), ("move", "a.tex", "b.tex")], ops
 files = {"to/main.tex": "M", "notes.txt": "N"}
-f2, moves, removed, notes = wchat.plan_file_ops(
+f2, moves, removed, notes, _ = wchat.plan_file_ops(
     [("move", "to/main.tex", "main.tex"), ("delete", "nope.tex", ""), ("move", "notes.txt", "main.tex"),
      ("delete", "main.tex", ""), ("move", "fig.png", "figures/fig.png")],
     files, {"to/main.tex", "notes.txt", "fig.png"}, "to/main.tex")
@@ -168,7 +170,7 @@ assert f2 == {"main.tex": "M", "notes.txt": "N"} and moves == {"to/main.tex": "m
 assert removed == ["to/main.tex", "fig.png"], removed
 assert any("no such file" in n for n in notes) and any("already exists" in n for n in notes), notes
 # moved main file: deleting it under its new name is refused only because it is the main file (checked by path)
-_, _, removed2, notes2 = wchat.plan_file_ops([("delete", "to/main.tex", "")], files, {"to/main.tex"}, "to/main.tex")
+_, _, removed2, notes2, _ = wchat.plan_file_ops([("delete", "to/main.tex", "")], files, {"to/main.tex"}, "to/main.tex")
 assert removed2 == [] and "main file" in notes2[0], notes2
 
 # through the chat: "move main.tex to the root" really moves it, the main file follows, and it can be undone
@@ -206,5 +208,44 @@ d = c.post(f"/api/projects/{pid}/chat", json={"message": "delete intro", "model"
 text = d["messages"][-1]["text"]
 assert not os.path.exists(os.path.join(run, "paper", "intro.tex")) and "Deleted intro.tex." in text, text
 assert os.path.isfile(os.path.join(run, "paper", "to", "main.tex")) and "main file" in text, text
+
+# COPY: a new file with the same content (text in memory, a figure on disk); nothing is removed
+ops = wchat.parse_file_ops("COPY template.tex -> main.tex\nCOPY fig.png -> figures/fig2.png\n")
+assert ops == [("copy", "template.tex", "main.tex"), ("copy", "fig.png", "figures/fig2.png")], ops
+f3, mv3, rm3, nt3, cp3 = wchat.plan_file_ops(ops + [("copy", "template.tex", "intro.tex")],
+                                             {"template.tex": "T", "intro.tex": "I"}, {"template.tex", "fig.png", "intro.tex"}, "x.tex")
+assert f3 == {"template.tex": "T", "intro.tex": "I", "main.tex": "T"} and cp3 == {"figures/fig2.png": "fig.png"}
+assert mv3 == {} and rm3 == [] and any("already exists" in n for n in nt3), nt3
+
+# A reply that only announces a change gets one follow-up; then the change is made
+CALLS.clear()
+REPLY["seq"] = ["I'll create main2.tex at the root with the same content as to/main.tex.",
+                "COPY to/main.tex -> main2.tex"]
+d = c.post(f"/api/projects/{pid}/chat", json={"message": "make a copy at the root", "model": "ollama/fake:1b"}).json()
+text = d["messages"][-1]["text"]
+assert len(CALLS) == 2 and "nothing changed" in CALLS[1] and "COPY" in CALLS[1], CALLS[-1][:200]
+assert read(run, "main2.tex") == read(run, "to/main.tex"), "the copy was made"
+assert text.startswith("I'll create main2.tex") and "Copied to/main.tex to main2.tex." in text, text
+# ... and if it still only talks, the author is told plainly that nothing changed
+REPLY["seq"] = ["I've removed the old file and updated main.tex.", "I have now updated the file as described."]
+before = {p: read(run, p) for p in ("main2.tex", "to/main.tex")}
+d = c.post(f"/api/projects/{pid}/chat", json={"message": "fix it", "model": "ollama/fake:1b"}).json()
+text = d["messages"][-1]["text"]
+assert "described a change but didn't make it" in text and "nothing changed" in text, text
+assert {p: read(run, p) for p in before} == before
+# a plain answer to a question gets no follow-up
+CALLS.clear(); REPLY.pop("seq", None)
+REPLY["text"] = "The main file is to/main.tex; it uses vgtc.cls from the root."
+c.post(f"/api/projects/{pid}/chat", json={"message": "which file is main?", "model": "ollama/fake:1b"})
+assert len(CALLS) == 1, len(CALLS)
+
+# a project whose earlier reply holds its change summary as plain text (saved by an older version) still chats
+from paperscriptor.workspace.project import save_state
+st = workspace.load_state(run)
+st["messages"].append({"role": "assistant", "text": "Moved it.", "time": 1.0, "version": st["version"], "diff": "- to/x.tex"})
+save_state(run, st)
+REPLY["text"] = "Nothing to change."
+r = c.post(f"/api/projects/{pid}/chat", json={"message": "still there?", "model": "ollama/fake:1b"})
+assert r.status_code == 200 and r.json()["messages"][-1]["text"].startswith("Nothing"), r.text[:300]
 
 print("ALL SELECTION EDIT TESTS PASSED")

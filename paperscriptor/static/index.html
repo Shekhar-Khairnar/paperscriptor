@@ -372,12 +372,17 @@
           <button type="button" role="tab" data-left="evidence" aria-selected="false" title="Check the paper's numbers against your results">Evidence<span class="sr-only" id="evTabSr"></span><span class="ev-badge" id="evBadge" aria-hidden="true" hidden></span></button>
         </div>
         <span class="spacer"></span>
+        <div class="pane-actions">
         <button type="button" class="icon-btn" id="newFileBtn" aria-label="New file" title="New file">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
         </button>
         <button type="button" class="icon-btn" id="uploadBtn" aria-label="Upload files" title="Upload files">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
         </button>
+        <button type="button" class="icon-btn" id="refreshFilesBtn" aria-label="Refresh the file list" title="Refresh the file list">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+        </button>
+        </div>
         <input type="file" id="uploadInput" multiple hidden>
       </div>
       <ul class="tree" id="tree" aria-label="Project files"></ul>

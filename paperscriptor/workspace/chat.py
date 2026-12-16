@@ -5,6 +5,7 @@ import json
 import os
 import posixpath
 import re
+import shutil
 import time
 
 from .. import guards, ingest, latex, llm, locking, net, pipeline, references
@@ -82,11 +83,13 @@ the new lines
      content after =======. If you create a new .tex file that should appear in the paper, also add the matching
      \input{...} line to the right file.
    - Only edit files whose content you were shown.
-   - To move or rename a file, write a line MOVE old/path.tex -> new/path.tex. To delete a file, write a line
-     DELETE path/file.tex. Each on its own line, outside any block. After a MOVE, edit the file under its new
-     path. The main file can be moved but not deleted.
+   - To move or rename a file, write a line MOVE old/path.tex -> new/path.tex. To make a new file with the same
+     content as an existing one, write COPY old/path.tex -> new/path.tex (never retype a whole file to copy it). To
+     delete a file, write a line DELETE path/file.tex. Each on its own line, outside any block. After a MOVE or COPY,
+     edit the file under its new path. The main file can be moved but not deleted.
    - Files change only through edit blocks and MOVE/DELETE lines. Never say you created, moved, deleted or changed
-     a file without sending the block or line that does it.
+     a file without sending the block or line that does it. Don't announce a change for later ("I'll create…"):
+     make it in this reply.
 3. If the author only asked a question, send no edit blocks.
 4. Files the author attached to a message are reference material (notes, results, reviews). Use their content,
    but do not add them to the project unless asked.
@@ -296,7 +299,7 @@ def _apply_one(text: str, search: str, replace: str, span: list | None = None,
 # A file path inside a sentence or a decorated line ("**main.tex** (root):", "Create main.tex at the root:")
 PATH_TOKEN_RE = re.compile(r"(?<![\w./-])((?:[\w-]+/)*[\w.-]+\.(?:tex|bib|sty|cls|bst|md|txt|csv|tsv|json|cfg|def|clo))"
                            r"(?![\w/-])", re.I)
-FILE_OP_RE = re.compile(r"(?im)^[ \t>*`-]*(MOVE|RENAME|DELETE)[ \t]+`?([^\s`]+)`?(?:[ \t]+(?:->|→|=>|to)[ \t]+`?([^\s`]+)`?)?"
+FILE_OP_RE = re.compile(r"(?im)^[ \t>*`-]*(MOVE|RENAME|COPY|DELETE)[ \t]+`?([^\s`]+)`?(?:[ \t]+(?:->|→|=>|to)[ \t]+`?([^\s`]+)`?)?"
                         r"[ \t`*]*$")
 
 
@@ -321,23 +324,46 @@ def parse_edits(text: str, default_path: str) -> list[tuple[str, str, str, bool]
     return edits
 
 
+# "I'll create main.tex…", "I've moved…", "Let me update…": a reply that says it changes the files
+ANNOUNCE_RE = re.compile(r"\b(?:I'll|I will|I'm going to|I am going to|let me|I've|I have|I'm|I am|now I)\b[^.\n]{0,60}?"
+                         r"\b(?:creat|add|mov|cop|renam|delet|remov|updat|chang|fix|replac|insert|put|writ|point|"
+                         r"set|edit|rewrit|swap|split|merg)\w*", re.I)
+NUDGE = ("You described a change to the files, but your reply had no edit block and no MOVE, COPY or DELETE line, so "
+         "nothing changed. Make the change now: send only the edit blocks or the MOVE/COPY/DELETE lines that do it. "
+         "To make a file with the same content as an existing one, write COPY old/path.tex -> new/path.tex instead of "
+         "retyping it. If no change is needed after all, say so in one sentence.")
+
+
 def parse_file_ops(text: str) -> list[tuple[str, str, str]]:
-    """MOVE/RENAME a -> b and DELETE a lines outside the edit blocks: [("move", a, b) | ("delete", a, "")]."""
+    """MOVE/RENAME a -> b, COPY a -> b and DELETE a lines outside the edit blocks:
+    [("move", a, b) | ("copy", a, b) | ("delete", a, "")]."""
     outside = BLOCK_RE.sub("", text)
     ops = []
     for verb, src, dst in FILE_OP_RE.findall(outside):
         verb = verb.upper()
-        if verb in ("MOVE", "RENAME") and dst:
-            ops.append(("move", src.strip("`'\""), dst.strip("`'\"")))
+        if verb in ("MOVE", "RENAME", "COPY") and dst:
+            ops.append(("copy" if verb == "COPY" else "move", src.strip("`'\""), dst.strip("`'\"")))
         elif verb == "DELETE" and not dst:
             ops.append(("delete", src.strip("`'\""), ""))
     return ops
 
 
-def plan_file_ops(ops: list, files: dict, all_paths: set, main: str) -> tuple[dict, dict, list, list]:
-    """Apply MOVE/DELETE to the text files in memory. Returns (files, moves {src: dst} for every moved file,
-    removed paths, notes). A move onto an existing file, a missing source or deleting the main file is refused."""
-    files, moves, removed, notes = dict(files), {}, [], []
+def _file_ops_diff(old: dict, new: dict, changed: list, removed: list, moves: dict, copies: dict) -> dict:
+    """The change summary of a reply: edited text files, text files moved or deleted (as new and deleted files),
+    and figures moved or copied (listed by name, since they have no text to compare)."""
+    after = {p: t for p, t in {**old, **{p: new[p] for p in changed}}.items() if p not in removed}
+    d = _diff(old, after)
+    for p in list(copies) + [dst for src, dst in moves.items() if src not in old] + [p for p in removed if p not in old]:
+        if p not in d["files"]:
+            d["files"].append(p)
+    return d
+
+
+def plan_file_ops(ops: list, files: dict, all_paths: set, main: str) -> tuple[dict, dict, list, list, dict]:
+    """Apply MOVE/COPY/DELETE to the text files in memory. Returns (files, moves {src: dst} for every moved file,
+    removed paths, notes, copies {dst: src} of files that aren't text, which are copied on disk). A move or copy onto
+    an existing file, a missing source or deleting the main file is refused."""
+    files, moves, removed, notes, copies = dict(files), {}, [], [], {}
     present = set(all_paths) | set(files)
     for kind, src, dst in ops:
         try:
@@ -356,19 +382,27 @@ def plan_file_ops(ops: list, files: dict, all_paths: set, main: str) -> tuple[di
                 continue
             files.pop(src, None); present.discard(src); removed.append(src)
             notes.append(f"Deleted {src}.")
-        else:
-            if src == dst:
-                continue
-            if dst in present:
-                notes.append(f"Couldn't move {src} to {dst}: {dst} already exists. Delete or rename it first.")
-                continue
+            continue
+        if src == dst:
+            continue
+        if dst in present:
+            notes.append(f"Couldn't {kind} {src} to {dst}: {dst} already exists. Delete or rename it first.")
+            continue
+        if kind == "copy":
             if src in files:
-                files[dst] = files.pop(src)
-            if src == main:
-                main = dst  # still the main file, under its new name
-            moves[src] = dst; present.discard(src); present.add(dst); removed.append(src)
-            notes.append(f"Moved {src} to {dst}.")
-    return files, moves, removed, notes
+                files[dst] = files[src]
+            else:
+                copies[dst] = copies.get(src, src)  # (a copy of a copy made in this reply: from the original)
+            present.add(dst)
+            notes.append(f"Copied {src} to {dst}.")
+            continue
+        if src in files:
+            files[dst] = files.pop(src)
+        if src == main:
+            main = dst  # still the main file, under its new name
+        moves[src] = dst; present.discard(src); present.add(dst); removed.append(src)
+        notes.append(f"Moved {src} to {dst}.")
+    return files, moves, removed, notes, copies
 
 
 def apply_edits(files: dict, edits: list, shown: set, span: list | None = None) -> tuple[dict, int, list]:
@@ -428,7 +462,7 @@ def _reply_text(text: str) -> str:
     reply_lines = [l for l in reply_lines if not FILE_OP_RE.match(l)]  # MOVE/DELETE lines: reported as notes instead
     reply = "\n".join(reply_lines).strip()
     if not reply:
-        tail = BLOCK_RE.sub("", text)
+        tail = FILE_OP_RE.sub("", BLOCK_RE.sub("", text))
         reply = re.sub(r"```latex.*?(```|\Z)", "", tail, flags=re.S).strip()[:1500]
     return reply
 
@@ -439,7 +473,8 @@ def _history(state: dict) -> list[dict]:
     for m in msgs[-HISTORY_TURNS:]:
         text = m["text"]
         if m["role"] == "assistant" and m.get("version"):
-            text += f"\n(Edits applied to {', '.join(m.get('diff', {}).get('files', [])) or 'the project'}.)"
+            diff = m.get("diff") if isinstance(m.get("diff"), dict) else {}  # (an older reply may hold plain text)
+            text += f"\n(Edits applied to {', '.join(diff.get('files', [])) or 'the project'}.)"
         out.append({"role": m["role"], "content": text})
     return out
 
@@ -825,7 +860,8 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
 
     reply_msg = {"role": "assistant", "time": time.time()}
     notes = []
-    moves, removed, old_main_path = {}, [], state["main"]  # MOVE/DELETE lines in the reply
+    moves, removed, copies, old_main_path = {}, [], {}, state["main"]  # MOVE/COPY/DELETE lines in the reply
+    announced = False
     try:
         text = ask(prompt, history)
         last_prompt, last_hist = prompt, history
@@ -860,9 +896,19 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
             last_hist = history + [{"role": "user", "content": prompt}, {"role": "assistant", "content": text}]
             last_prompt = follow
             text = ask(follow, last_hist)
-        # MOVE/DELETE lines first, so edit blocks can name a file by its new path
+        # The reply announces a change ("I'll create main.tex at the root…") but sends nothing that makes one:
+        # nothing would change. Ask once to actually do it.
+        announced = (not wanted and not BLOCK_RE.search(text) and not parse_file_ops(text)
+                     and not pipeline.extract_latex(text) and bool(ANNOUNCE_RE.search(_reply_text(text))))
+        if announced:
+            said = _reply_text(text)
+            hist_n = last_hist + [{"role": "user", "content": last_prompt}, {"role": "assistant", "content": text}]
+            last_prompt, last_hist = NUDGE, hist_n
+            text = ask(NUDGE, hist_n, stage="Making the change it described…", temperature=0.2)
+            first_reply = first_reply or said
+        # MOVE/COPY/DELETE lines first, so edit blocks can name a file by its new path
         all_paths = {f["path"] for f in list_files(run)}
-        new, moves, removed, op_notes = plan_file_ops(parse_file_ops(text), new, all_paths, state["main"])
+        new, moves, removed, op_notes, copies = plan_file_ops(parse_file_ops(text), new, all_paths, state["main"])
         notes += op_notes
         main_now = moves.get(state["main"], state["main"])
         edits = parse_edits(text, main_now)
@@ -895,6 +941,9 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
             raise llm.Cancelled()
 
         reply = _reply_text(text) or first_reply
+        if announced and not any(new.get(p) != old.get(p) for p in new) and not removed and not copies:
+            notes.append("The model described a change but didn't make it (asked twice), so nothing changed. Ask "
+                         "for one concrete step, e.g. \"copy to/main.tex to main.tex\", or try a stronger model.")
         if failed:
             notes.append(f"{len(failed)} edit(s) couldn't be placed and were skipped.")
         main = main_now
@@ -905,12 +954,16 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
         changed = [p for p in new if new[p] != old.get(p)]
         removed = [p for p in removed if p not in new]
         record, reverted = None, False
-        if changed or removed:
+        if changed or removed or copies:
             valid = {k for k, _ in _bib_entries(new)} | _cited(old)
             for p in changed:
                 if p.lower().endswith(".tex"):
                     new[p] = pipeline.fix_citations(new[p], valid, job)
             with locking.project_lock(run):
+                for dst, src in copies.items():  # files that aren't text (figures, PDFs): copied as they are
+                    if os.path.isfile(_abs(run, src)) and not os.path.exists(_abs(run, dst)):
+                        os.makedirs(os.path.dirname(_abs(run, dst)), exist_ok=True)
+                        shutil.copy2(_abs(run, src), _abs(run, dst))
                 for src, dst in moves.items():  # files that aren't text (figures, PDFs): moved as they are
                     if src not in old and os.path.isfile(_abs(run, src)) and not os.path.exists(_abs(run, dst)):
                         os.makedirs(os.path.dirname(_abs(run, dst)), exist_ok=True)
@@ -937,19 +990,22 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
                 hist3 = last_hist + [{"role": "user", "content": last_prompt}, {"role": "assistant", "content": text}]
                 new, changed, record, reverted = _compile_check(run, job, {**state, "main": main_now}, old, new,
                                                                 changed, ask, hist3, notes)
-                if reverted and removed:  # the edit was undone: so are its moves and deletions
+                if reverted and (removed or copies):  # the edit was undone: so are its moves, copies and deletions
+                    for dst in copies:
+                        if os.path.isfile(_abs(run, dst)):
+                            os.remove(_abs(run, dst))
                     for src, dst in moves.items():
                         if src not in old and os.path.isfile(_abs(run, dst)) and not os.path.exists(_abs(run, src)):
                             os.replace(_abs(run, dst), _abs(run, src))
                     for p in removed:
                         if p in old:
                             _write(_abs(run, p), old[p])
-                    moves, removed = {}, []
-                    notes.append("The file moves and deletions in this reply were undone too.")
+                    moves, removed, copies = {}, [], {}
+                    notes.append("The file moves, copies and deletions in this reply were undone too.")
         commit = None
-        if removed and not changed:  # only moves or deletions: still a version you can go back from
+        if (removed or copies) and not changed:  # only moves, copies of figures or deletions: still a version
             commit = message
-            reply_msg["diff"] = "\n".join(f"- {p}" for p in removed)
+            reply_msg["diff"] = _file_ops_diff(old, new, changed, removed, moves, copies)
         if changed:
             changes = guards.hunks(old, {p: new[p] for p in changed})
             materials = "\n\n".join([_read(os.path.join(run, "inputs", "idea.md"), MAX_INPUT_CHARS),
@@ -961,10 +1017,10 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
             evidence_note = _evidence_note(run, changes, old, new, changed)
             if evidence_note:
                 notes.append(evidence_note)
-            reply_msg["diff"] = _diff(old, {**old, **{p: new[p] for p in changed}})
+            reply_msg["diff"] = _file_ops_diff(old, new, changed, removed, moves, copies)
             reply_msg["changes"] = changes
             commit = message
-        reply_msg["text"] = "\n\n".join(x for x in [reply or ("Done." if changed or removed else "(The model sent an empty reply.)")] + notes)
+        reply_msg["text"] = "\n\n".join(x for x in [reply or ("Done." if changed or removed or copies else "(The model sent an empty reply.)")] + notes)
     except llm.Cancelled:
         reply_msg.update(text="Stopped. No changes were made.", error=True)
         commit, record, reverted = None, None, False
