@@ -110,7 +110,7 @@ Set in `.env` (copy `.env.example`):
 | `OLLAMA_URL` | Local Ollama server (default `http://127.0.0.1:11434`) |
 | `PAPERSCRIPTOR_NETWORK` | `offline`, `hybrid` or `cloud` (default `cloud`) |
 | `PAPERSCRIPTOR_ALLOW` | Hybrid mode: the services to allow, comma-separated (`remote_models,literature,web_search,prices,trackers,downloads`) |
-| `OLLAMA_NUM_CTX` | Largest context window for local models (default 32768) |
+| `OLLAMA_NUM_CTX` | Context window of local models in tokens: the prompt, the model's thinking and its answer must all fit. Default: 65536 on a GPU with 40 GB or more, else 32768. If a thinking model (Inkling 2 Mini, Qwen 4) fills it while thinking, the app asks once more with thinking off, then explains the error |
 | `WHISPER_MODEL` | Voice requests: a faster-whisper model folder or name (default: found next to the app, else `large-v3`) |
 | `PORT` | Web app port (default 8000) |
 | `PAPERSCRIPTOR_HOME` | Where `runs/`, `tools/` and `.env` live (default: the repo folder) |

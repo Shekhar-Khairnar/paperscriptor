@@ -23,10 +23,12 @@ class Resp:
 
 
 def fake_post(url, json=None, stream=False, timeout=None, headers=None):
-    calls.append({"url": url, "body": json, "stream": stream, "headers": headers})
+    calls.append({"url": url, "body": dict(json), "stream": stream, "headers": headers})  # a copy: retries reuse the body
     if json["model"] == "missing:7b":
         return Resp(404, {"error": 'model "missing:7b" not found, try pulling it first'})
     reply = SCRIPT.pop(0) if SCRIPT else "<think>let me think</think>Plain answer."
+    if callable(reply):  # a scripted reply that depends on the request: returns a ready Resp
+        return reply(json)
     if stream:
         parts = [reply[i:i + 7] for i in range(0, len(reply), 7)]
         lines = [json_dumps({"message": {"content": p}, "done": False}) for p in parts]
@@ -46,12 +48,63 @@ assert cl.chat("ollama/qwen3:14b", "be brief", "hi " * 40000) == "Hello from qwe
 call = calls[-1]
 assert call["url"] == "http://ollama.test:11434/api/chat" and call["headers"] is None
 assert call["body"]["model"] == "qwen3:14b" and call["body"]["stream"] is False
-assert call["body"]["options"]["num_ctx"] == config.OLLAMA_NUM_CTX  # big prompt -> capped at the max
+assert call["body"]["options"]["num_ctx"] == llm.num_ctx()     # big prompt -> the whole window
 assert any("more than the" in l for l in job.logs), job.logs           # and the user is told
 assert job.cost == 0.0
+assert "think" not in call["body"]                                       # thinking left to the model by default
 SCRIPT.append("short")
 cl.chat("ollama/qwen3:14b", "", "tiny prompt")
-n = calls[-1]["body"]["options"]["num_ctx"]; assert n <= 12288 and n % 4096 == 0, n  # small prompt -> small window
+assert calls[-1]["body"]["options"]["num_ctx"] == llm.num_ctx()  # same window for a small prompt: no reload, room to think
+
+# ---- 1b. context window: from .env, else from the GPU's memory ----
+orig_ctx, orig_vram = config.OLLAMA_NUM_CTX, llm.gpu_memory_gb
+config.OLLAMA_NUM_CTX = 0
+for vram, want in ((47.5, 65536), (24.0, 32768), (None, 32768)):   # large GPU, smaller GPU, no NVIDIA GPU
+    llm._auto_ctx.clear(); llm.gpu_memory_gb = lambda v=vram: v
+    assert llm.num_ctx() == want, (vram, llm.num_ctx())
+config.OLLAMA_NUM_CTX = 98304
+assert llm.num_ctx() == 98304                                            # .env wins
+config.OLLAMA_NUM_CTX, llm.gpu_memory_gb = orig_ctx, orig_vram
+llm._auto_ctx.clear()
+
+# ---- 1c. a thinking model that fills its window thinking: asked again with thinking off ----
+def thought_only(body):  # Ollama puts the reasoning in "thinking"; the answer never came
+    return Resp(200, {"message": {"role": "assistant", "content": "", "thinking": "hmm " * 500}, "done": True,
+                      "done_reason": "length"})
+def answers_if_no_think(body):
+    return Resp(200, {"message": {"role": "assistant", "content": "Answer without thinking."}, "done": True,
+                      "done_reason": "stop"}) if body.get("think") is False else thought_only(body)
+job = llm.Job("t", tempfile.mkdtemp()); cl = llm.LLM("", job)
+SCRIPT[:] = [thought_only, answers_if_no_think]
+assert cl.chat("ollama/inkling-2-mini:q4_k_m", "", "write the intro") == "Answer without thinking."
+assert "think" not in calls[-2]["body"] and calls[-1]["body"]["think"] is False, calls[-1]["body"]
+assert any("asking again with thinking turned off" in l for l in job.logs), job.logs
+# still nothing: a clear error, not "empty response", and no endless retries
+SCRIPT[:] = [thought_only, thought_only, thought_only]; n = len(calls)
+try:
+    cl.chat("ollama/inkling-2-mini:q4_k_m", "", "write the intro"); raise SystemExit("expected an error")
+except llm.LLMError as e:
+    assert "context window was full" in str(e) and "OLLAMA_NUM_CTX" in str(e), e
+assert len(calls) - n == 2, len(calls) - n                               # once as asked, once without thinking
+SCRIPT.clear()
+# the same when streaming, with an unclosed <think> in the text instead of a thinking field
+SCRIPT[:] = ["<think>still going and going", "Streamed answer."]
+seen = []
+assert cl.stream_chat("ollama/raw-model:7b", "", "x", on_text=seen.append) == "Streamed answer."
+assert calls[-1]["body"]["think"] is False
+# a model without Ollama's thinking switch: the switch is dropped, not retried forever
+def no_switch(body):
+    if "think" in body:
+        return Resp(400, {"error": '"old-model" does not support thinking'})
+    return Resp(200, {"message": {"content": "Fine."}, "done": True, "done_reason": "stop"})
+SCRIPT[:] = [no_switch, no_switch]  # refused with the switch, then answers without it
+assert llm.LLM("", job, reasoning="none").chat("ollama/old-model:7b", "", "x") == "Fine."
+assert "think" not in calls[-1]["body"] and calls[-2]["body"]["think"] is False
+# reasoning effort "Off" turns thinking off from the start
+SCRIPT[:] = ["ok"]
+llm.LLM("", job, reasoning="none").chat("ollama/inkling-2-mini:q4_k_m", "", "x")
+assert calls[-1]["body"]["think"] is False
+SCRIPT.clear()
 
 # ---- 2. streaming: live text never shows the <think> part ----
 seen = []

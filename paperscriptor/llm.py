@@ -108,6 +108,21 @@ def gpu_memory_gb() -> float | None:
     return gpu_info()[0]
 
 
+_auto_ctx: list[int] = []
+
+
+def num_ctx() -> int:
+    """The context window to ask Ollama for: OLLAMA_NUM_CTX from .env, else 65536 tokens on a GPU with 40 GB or more
+    (room for a long paper plus a thinking model's reasoning) and 32768 otherwise. Every request uses the same size:
+    Ollama reloads the model whenever it changes, and a thinking model needs the room left after the prompt."""
+    if config.OLLAMA_NUM_CTX > 0:
+        return config.OLLAMA_NUM_CTX
+    if not _auto_ctx:
+        vram = gpu_memory_gb()
+        _auto_ctx.append(65536 if vram and vram >= 40 else 32768)
+    return _auto_ctx[0]
+
+
 def hf_gguf_files(repo: str) -> dict:
     """The GGUF builds of a Hugging Face repo with their sizes, which fit the GPU, and the best one that fits:
     the largest that leaves about 2.5 GB of GPU memory for the context (the text the model is working on)."""
@@ -318,7 +333,7 @@ def _data_url(path: str) -> str:
 class LLM:
     def __init__(self, api_key: str, job: Job, reasoning: str = ""):
         self.api_key = api_key
-        self.reasoning = normalize_effort(reasoning)  # ignored by local models
+        self.reasoning = normalize_effort(reasoning)  # local models: only "none" counts (turns thinking off)
         self.job = job
 
     def chat(self, model, system, user, images=(), temperature=0.7, web=False, history=()) -> str:
@@ -496,15 +511,21 @@ class LLM:
         messages = ([{"role": "system", "content": system}] if system else []) + [
             {"role": m["role"], "content": m["content"] if isinstance(m["content"], str) else str(m["content"])}
             for m in history] + [user_msg]
+        ctx = num_ctx()
         need = int(sum(len(m["content"]) for m in messages) / 3.5) + 8192  # prompt tokens (rough) + room to answer
-        if need > config.OLLAMA_NUM_CTX and not getattr(self, "_told_ctx", False):
+        if need > ctx and not getattr(self, "_told_ctx", False):
             self._told_ctx = True
-            self.job.log(f"  ! This request needs about {need:,} tokens of context, more than the {config.OLLAMA_NUM_CTX:,} "
+            self.job.log(f"  ! This request needs about {need:,} tokens of context, more than the {ctx:,} "
                          "allowed for local models, so the model may miss part of it. Set OLLAMA_NUM_CTX higher in .env "
                          "if your computer has the memory.")
         stream = on_text is not None
+        # The same window every time: whatever the prompt leaves is room for the model to think and answer
         body = {"model": name, "messages": messages, "stream": stream,
-                "options": {"temperature": temperature, "num_ctx": min(config.OLLAMA_NUM_CTX, -(-need // 4096) * 4096)}}
+                "options": {"temperature": temperature, "num_ctx": ctx}}
+        if self.reasoning == "none":
+            body["think"] = False  # reasoning effort "Off" also turns thinking off for local models that think
+        can_switch = True    # whether this model accepts Ollama's thinking switch
+        thought_out = False  # an answer was lost because the model filled its context window thinking
         url = f"{config.OLLAMA_URL}/api/chat"
         last_err = "unknown error"
         for attempt in range(3):
@@ -525,10 +546,15 @@ class LLM:
                     raise LLMError(f"The model '{name}' isn't installed in Ollama. Run:  ollama pull {name}")
                 if images and "image" in msg.lower():
                     raise ImagesUnsupported(msg)
+                if "think" in body and "think" in msg.lower():  # "... does not support thinking": ask without the switch
+                    body.pop("think")
+                    can_switch = False
+                    last_err = msg
+                    continue
                 last_err = f"HTTP {r.status_code}: {msg}"
                 time.sleep(2)
                 continue
-            text, reason = "", None
+            text, thinking, reason = "", "", None
             try:
                 if stream:
                     r.encoding = "utf-8"
@@ -543,6 +569,7 @@ class LLM:
                             continue
                         if chunk.get("error"):
                             raise LLMError(f"Ollama error: {chunk['error']}")
+                        thinking += (chunk.get("message") or {}).get("thinking") or ""
                         piece = (chunk.get("message") or {}).get("content") or ""
                         if piece:
                             text += piece
@@ -556,7 +583,8 @@ class LLM:
                     data = r.json()
                     if data.get("error"):
                         raise LLMError(f"Ollama error: {data['error']}")
-                    text, reason = (data.get("message") or {}).get("content") or "", data.get("done_reason")
+                    msg = data.get("message") or {}
+                    text, thinking, reason = msg.get("content") or "", msg.get("thinking") or "", data.get("done_reason")
                     self.job.add_usage({"prompt_tokens": data.get("prompt_eval_count"),
                                         "completion_tokens": data.get("eval_count")})
             except requests.RequestException as e:
@@ -566,10 +594,24 @@ class LLM:
                 r.close()
             if reason == "length":
                 self.job.log("  ! The local model hit its output limit; the response may be cut off.")
-            text = visible_text(text).strip()
-            if text:
-                return text
+            answer = visible_text(text).strip()
+            if answer:
+                return answer
+            # Only reasoning came back (Ollama's separate thinking field, or a <think> the model never closed): it
+            # thought until the window was full. Ask once more with thinking off; repeating as-is would end the same way.
+            if thinking.strip() or "<think>" in text:
+                thought_out = True
+                if can_switch and body.get("think") is not False:
+                    body["think"] = False
+                    self.job.log(f"  ! {name} filled its {ctx:,}-token context window thinking and gave no answer; "
+                                 "asking again with thinking turned off.")
+                    continue
+                break
             last_err = "empty response from model"
+        if thought_out:
+            raise LLMError(f"The local model '{name}' thought until its {ctx:,}-token context window was full and gave "
+                           "no answer. Set OLLAMA_NUM_CTX higher in .env if your GPU has the memory, set reasoning "
+                           "effort to Off, or pick another model.")
         raise LLMError(f"The local model '{name}' failed: {last_err}")
 
 
