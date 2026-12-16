@@ -70,6 +70,7 @@ The **Models** card on the home page has two sections:
 | [Command line](docs/cli.md) | Every command, with examples |
 | [Configuration](docs/configuration.md) | Local models, privacy and network modes, voice, costs, `.env` |
 | [How it works and development](docs/development.md) | The pipeline, project structure, tests |
+| [Changelog](CHANGELOG.md) | What's new in version 2 |
 
 ## Cost and privacy
 
@@ -91,7 +92,7 @@ If PaperScriptor helps your work, please cite it, and star ⭐ the repo so other
   author  = {Khairnar, Shekhar Madhav},
   title   = {PaperScriptor: a local web app and CLI for writing and editing LaTeX research papers with LLMs},
   year    = {2026},
-  version = {1.0.0}
+  version = {2.0.0}
 }
 ```
 

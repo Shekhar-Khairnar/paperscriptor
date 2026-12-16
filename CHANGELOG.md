@@ -1,0 +1,40 @@
+# Changelog
+
+## 2.0.0 (2026-12-15)
+
+Version 2 checks the paper against your own results and runs fully on your computer when you want it to.
+
+### Models
+
+- The home page has two model sections. **Local** (the default) recommends Inkling 2 Mini, Qwen 4, Muse Glimmer
+  and Gemma 4, and downloads the one you pick through Ollama. **Online** uses OpenRouter with the model ids you add.
+- Type an Ollama name, or paste a Hugging Face model name or link, to download a model and use it.
+- Network modes (offline, hybrid, cloud): offline mode makes sure nothing leaves your computer.
+
+### Numbers checked against your results
+
+- Import results files (CSV, TSV, JSON) and W&B run exports as evidence. Every number in the paper is matched to the
+  result it reports; contradictions, unclear values and claims your data don't support are listed in the
+  **Evidence** tab and by `paperscriptor verify`.
+- The paper is also checked against itself: numbers that disagree between the abstract, the text and the tables.
+- **Refresh** after a rerun: only the statements the new results change are updated, after a test compile, with one
+  Undo for the text and the results together.
+- Automatic fixes and chat edits that would contradict your results are stopped.
+
+### Safety of your work
+
+- Every version keeps the results it used, and restoring a version brings both back.
+- A change cut short by a crash or power loss is rolled back the next time the project opens.
+- Changes from the web app and the command line to the same project wait for each other.
+- A compile check that couldn't build the paper says so; the editor names the version of the PDF on screen.
+- A chat edit changes the passage you selected, even when the same words appear elsewhere.
+
+### References
+
+- Each project keeps a reference library with the full record of every cited paper and the titles that couldn't be
+  verified. References without a known venue become `@misc` instead of guessing arXiv.
+
+## 1.0.0 (2026-11-22)
+
+First release: writes a LaTeX paper from your notes and results (outline, literature, sections, review, fact check)
+and edits it in a browser editor with files, source, PDF and chat.
