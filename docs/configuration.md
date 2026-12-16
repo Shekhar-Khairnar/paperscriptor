@@ -12,26 +12,34 @@
 
 The home page's **Models** card switches between **Local · this computer** and **Online · OpenRouter**.
 
-**Local** needs [Ollama](https://ollama.com) installed and running; no API key. The model boxes list:
+**Local** needs [Ollama](https://ollama.com) installed and running; no API key. The model boxes list four
+recommended models, the same on every computer:
 
-- **Inkling 2 Mini**, always. If it isn't on this computer yet, *Download Inkling 2 Mini* fetches the largest build of
-  `bartowski/Inkling-2-Mini-GGUF` that fits your GPU (without an NVIDIA GPU you pick the build) and tests that it
-  writes text. An installed copy is recognised by name, so a computer that already has it uses it straight away.
-- Every model already installed in Ollama on the computer the app runs on, with its size.
+| Model | Downloaded as | Download |
+|---|---|---|
+| **Inkling 2 Mini** (26B, 5.4B active) | the largest build of `bartowski/Inkling-2-Mini-GGUF` that fits your GPU (without an NVIDIA GPU you pick the build) | about 19 GB at Q4_K_M |
+| **Qwen 4** (35B, 3B active) | `qwen4:35b-a3b` from the Ollama library | 37 GB |
+| **Muse Glimmer** (30B) | `muse-glimmer:30b` from the Ollama library | 18 GB |
+| **Gemma 4** (12B) | `gemma4:12b` from the Ollama library | 8 GB |
 
-To use any other model, type it under *Add a model by name* (the examples under the box fill it in for you). It is
-selected if it is installed, otherwise downloaded automatically:
+Pick one: if it isn't on this computer yet, *Download* fetches it and tests that it writes text. A copy that is
+already installed is recognised by name (another size of the same model counts too), so it is used straight away.
+
+Other models already in Ollama are not listed. To use one, or any other model, type it under *Add a model by name*
+(the examples under the box fill it in for you). It is selected if it is installed, otherwise downloaded
+automatically, and it stays in the list in this browser (the ✕ under the box takes it off the list; it stays in
+Ollama):
 
 | You type | What happens |
 |---|---|
-| An Ollama name: `gemma4:12b` (8 GB), `muse-glimmer:30b` (18 GB), `qwen4:35b-a3b` (36 GB) | Ollama downloads it from [its library](https://ollama.com/library) |
-| A Hugging Face model name or link: `unsloth/gemma-4-12b-it-GGUF`, `https://huggingface.co/unsloth/Muse-Glimmer-30B-GGUF` | The largest build that fits your GPU is picked (Q4_K_M without an NVIDIA GPU) and Ollama downloads it |
+| An Ollama name: `gemma4:26b`, `gemma4:e4b` | Ollama downloads it from [its library](https://ollama.com/library) |
+| A Hugging Face model name or link: `unsloth/gemma-4-12b-it-GGUF`, `https://huggingface.co/meta-models/Muse-Glimmer-30B-GGUF` | The largest build that fits your GPU is picked (Q4_K_M without an NVIDIA GPU) and Ollama downloads it |
 | A Hugging Face name with a build: `unsloth/gemma-4-12b-it-GGUF:Q4_K_M` | That build is downloaded |
 
 The Hugging Face repo must contain GGUF files (its name usually ends in `-GGUF`). *Pick a build from Hugging Face*
 lists every build with its size, to choose one yourself. On the command line: `paperscriptor pull
-unsloth/gemma-4-12b-it-GGUF`, `--writer ollama/gemma4:12b`, and `paperscriptor models` to list what is installed. With a local writer, Careful mode
-double-checks with the same local model, so nothing leaves your computer.
+unsloth/gemma-4-12b-it-GGUF`, `--writer ollama/gemma4:12b`, and `paperscriptor models` to list what is installed. With a local writer,
+Careful mode double-checks with the same local model, so nothing leaves your computer.
 
 **Online** lists no models until you add some: type an OpenRouter id such as `openai/gpt-oss-120b` under *Add a model
 by name* (it is saved in the browser; click it under the box to remove it). The OpenRouter key is only sent in this

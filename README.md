@@ -54,11 +54,10 @@ paperscriptor                # starts the web app
 
 The **Models** card on the home page has two sections:
 
-- **Local · this computer** (the default): install and start [Ollama](https://ollama.com). The list shows
-  **Inkling 2 Mini** (one click downloads it the first time) and every model Ollama already has on that computer.
-  To use another one, type its Ollama name (e.g. `gemma4:12b`, `muse-glimmer:30b`, `qwen4:35b-a3b`) under *Add a
-  model by name*, or paste a Hugging Face model name or link (e.g. `unsloth/gemma-4-12b-it-GGUF`). It is downloaded
-  automatically if needed.
+- **Local · this computer** (the default): install and start [Ollama](https://ollama.com). The list recommends
+  **Inkling 2 Mini**, **Qwen 4**, **Muse Glimmer** and **Gemma 4**; one click downloads the one you pick. For another
+  model, type its Ollama name or paste a Hugging Face model name or link (a GGUF repo, e.g.
+  `unsloth/gemma-4-12b-it-GGUF`) under *Add a model by name*: it is downloaded if needed and used.
   Add `--offline` (or Settings > Network) to make sure nothing leaves your computer.
 - **Online · OpenRouter**: paste your key into the page (or put it in `.env`, copied from `.env.example`), then add
   any [OpenRouter](https://openrouter.ai/models) model id by name, e.g. `openai/gpt-oss-120b`.

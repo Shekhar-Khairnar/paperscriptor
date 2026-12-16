@@ -33,12 +33,13 @@ the web app is changing the project, a command waits up to a minute, then stops 
 ## Local models and network modes
 
 ```bash
-paperscriptor ask last "Fix the grammar" --model ollama/qwen3:14b   # local model
-paperscriptor --offline write my_study_folder/ --writer ollama/qwen3:14b --no-literature   # nothing leaves the computer
-paperscriptor --network hybrid --allow literature write my_study_folder/ --writer ollama/qwen3:14b
+paperscriptor ask last "Fix the grammar" --model ollama/gemma4:12b  # local model
+paperscriptor --offline write my_study_folder/ --writer ollama/gemma4:12b --no-literature  # nothing leaves the computer
+paperscriptor --network hybrid --allow literature write my_study_folder/ --writer ollama/gemma4:12b
 paperscriptor network                                                # what is sent where
 paperscriptor models                                                 # local models you have installed
 paperscriptor pull bartowski/Inkling-2-Mini-GGUF                     # a local model from Hugging Face
+paperscriptor pull qwen4:35b-a3b                                     # or from the Ollama library
 ```
 
 See [configuration](configuration.md) for what each network mode allows.
