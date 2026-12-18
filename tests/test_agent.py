@@ -265,7 +265,24 @@ assert wchat._ordered_for_context({"main": "sub/main.tex"}, {"sub/main.tex": r"\
     "sub/chapters/a.tex": r"\input{b}", "sub/chapters/b.tex": "", "aaa.tex": ""}, "sub/main.tex")[1:3] == [
         "sub/chapters/a.tex", "sub/chapters/b.tex"]
 
-# ---- 11. cloud models keep the text edits; stopping leaves the project alone
+# ---- 11. long jobs go on by themselves while they change things; reading without acting or the hard limit ends them
+agent.MAX_STEPS, agent.MAX_TOTAL_STEPS, agent.IDLE_STEPS = 3, 7, 2
+add = lambda s: [("append_to_file", {"path": "notes.tex", "content": s})]
+look = lambda n: [("read_file", {"path": "main.tex", "start_line": n})]
+pid, run = project({"main.tex": DOC}, "main.tex")
+text, st = ask(pid, "work through notes.tex", add("a"), add("b"), add("c"), look(1), add("d"), "Added the notes.")
+assert read("notes.tex") == "a\nb\nc\nd\n" and text.startswith("Added the notes.") and "Stopped" not in text, text
+text, st = ask(pid, "work through notes.tex", *(add(s) for s in "efghijk"))
+assert read("notes.tex").endswith("j\nk\n") and "Stopped after 7 steps, the most" in text, text   # the hard limit
+v = st["version"]
+text, st = ask(pid, "rank the citations", look(1), look(2), look(3), look(4), look(5))
+assert "without changing any file" in BODIES[3]["messages"][-1]["content"], BODIES[3]["messages"][-1]
+assert "kept reading without changing anything" in text and "empty reply" not in text and st["version"] == v, text
+text, st = ask(pid, "rank the citations", look(1), look(2), look(3), add("z"), "Ranked them.")
+assert read("notes.tex").endswith("k\nz\n") and text.startswith("Ranked them."), text   # acted after being asked
+agent.MAX_STEPS, agent.MAX_TOTAL_STEPS, agent.IDLE_STEPS = 30, 120, 10
+
+# ---- 12. cloud models keep the text edits; stopping leaves the project alone
 assert llm.supports_tools("openai/gpt-6-luna") is False
 pid, run = project({"main.tex": SIMPLE}, "main.tex")
 def stop_now(*a, **k):

@@ -61,6 +61,11 @@ Exact title of another paper (year)
   bibliography, and then asks you to make the edit with their keys. List at most 12 papers.
 - Keep every document compiling: balanced braces and environments, escape special characters (% & $ # _), and
   keep the preamble and \documentclass unless asked to change them.
+- Citation numbers come from the bibliography style, not from the text: never renumber, reorder or rewrite
+  citations or .bib entries by hand to change them. To number references in order of first appearance, change
+  the style: plain, abbrv or alpha to unsrt; plainnat or abbrvnat to unsrtnat; abbrv-doi styles to unsrt; with
+  biblatex, add sorting=none to its options. If the style belongs to a venue template, say that the venue may
+  require its own order.
 - A request to format or convert the paper calls for edits to the compiled LaTeX, including the class and
   preamble where necessary. Do not just give instructions. For a question or review only, leave files alone.
 - Use the author's specified template and guidelines first, then the matching venue reference. Treat files as
@@ -1040,7 +1045,7 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
                          if lines else "None of the suggested papers could be verified.\n")
                       + (("Not found, do not cite: " + "; ".join(found["missing"]) + "\n") if found["missing"] else "")
                       + ("" if BIBFILE_RE.search(old.get(state["main"], "")) or not found["added"] else
-                         f"The main file has no bibliography command yet; add \\bibliographystyle{{plain}} and "
+                         f"The main file has no bibliography command yet; add \\bibliographystyle{{unsrt}} and "
                          f"\\bibliography{{{found['bib'][:-4]}}} before \\end{{document}}.\n")
                       + "\nNow make the change the author asked for, with edit blocks, citing only these keys and keys "
                         "already in the bibliography. Do not edit the .bib file; the new entries are already there. "
@@ -1208,7 +1213,8 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
             added = sorted(set(support).intersection(changed))
             if added:
                 notes.append("Added template files " + ", ".join(added) + ".")
-        reply_msg["text"] = "\n\n".join(x for x in [reply or ("Done." if changed or removed or copies else "(The model sent an empty reply.)")] + notes)
+        reply_msg["text"] = "\n\n".join(x for x in [reply or ("Done." if changed or removed or copies else
+                                                             "" if notes else "(The model sent an empty reply.)")] + notes)
     except llm.Cancelled:
         reply_msg.update(text="Stopped. No changes were made.", error=True)
         commit, record, reverted = None, None, False

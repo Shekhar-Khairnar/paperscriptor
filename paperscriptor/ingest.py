@@ -207,7 +207,7 @@ def _fix_bibliography(tex: str) -> str:
     tex = re.sub(r"\\bibliography\{[^}]*\}", r"\\bibliography{references}", tex)
     tex = re.sub(r"\\addbibresource(\[[^\]]*\])?\{[^}]*\}", r"\\addbibresource{references.bib}", tex)
     if "\\bibliography{" not in tex and "\\addbibresource" not in tex and "\\end{document}" in tex:
-        tex = tex.replace("\\end{document}", "\\bibliographystyle{plain}\n\\bibliography{references}\n\n\\end{document}", 1)
+        tex = tex.replace("\\end{document}", "\\bibliographystyle{unsrt}\n\\bibliography{references}\n\n\\end{document}", 1)
     return tex
 
 

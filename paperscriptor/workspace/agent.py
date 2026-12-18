@@ -27,7 +27,9 @@ from .chat import (
 )
 from .project import WorkspaceError, is_text, list_files, safe_rel
 
-MAX_STEPS = 30            # model turns per request
+MAX_STEPS = 30            # model turns per round; another round follows only if this one changed something
+MAX_TOTAL_STEPS = 120     # hard limit per request, however much it changes
+IDLE_STEPS = 10           # last turns given after a round without any change, with a request to act
 MAX_COMPILES = 5          # builds the model may ask for per request
 MAX_READ = 40_000         # characters per read_file answer
 
@@ -134,6 +136,10 @@ class Workspace:
     # ------------------------------------------------------------------ what changed
     def edited(self) -> list[str]:
         return [p for p, t in self.files.items() if t != self.old.get(p)]
+
+    def snapshot(self) -> tuple:
+        """The project as it is now, to tell whether a run of steps changed anything."""
+        return dict(self.files), self.main, dict(self.others)
 
     def changed(self) -> bool:
         return (self.files != self.old or self.main != self.state["main"]
@@ -469,10 +475,33 @@ def run(client, model: str, history: list, prompt: str, ws: Workspace) -> str:
     def show(t: str):
         job.partial = "\n".join(f"· {s}" for s in ws.steps[-8:]) + (f"\n\n{t}" if t else "")
 
-    for _ in range(MAX_STEPS):
+    step, budget, idle, mark = 0, MAX_STEPS, False, ws.snapshot()
+    while True:
+        if step >= budget:
+            # Keep going on its own while the work moves forward. A round that changes nothing gets one short last
+            # chance; MAX_TOTAL_STEPS ends it in any case, so this can never run forever.
+            now = ws.snapshot()
+            if step >= MAX_TOTAL_STEPS:
+                ws.notes.append(f"Stopped after {step} steps, the most one request may take. The changes so far are "
+                                "kept. Ask again to finish the rest.")
+                return text
+            if now != mark:
+                mark, idle, budget = now, False, min(step + MAX_STEPS, MAX_TOTAL_STEPS)
+                job.log(f"  Chat agent: continuing after {step} steps")
+            elif not idle:
+                idle, budget = True, min(step + IDLE_STEPS, MAX_TOTAL_STEPS)
+                job.log(f"  Chat agent: {step} steps without a change, asking it to act")
+                messages.append({"role": "user", "content": f"You have used {step} steps without changing any file. "
+                                 "Stop reading and searching. Make the edits now with edit_file, or if nothing needs "
+                                 "to change, reply with your answer."})
+            else:
+                ws.notes.append(f"Stopped after {step} steps: the model kept reading without changing anything. "
+                                "Try a more specific request, e.g. name the file or section to change.")
+                return text
+        step += 1
         job.check()
         fit(messages, limit)
-        job.stage = "Working…" if ws.steps else "Thinking…"
+        job.stage = ("Working…" if ws.steps else "Thinking…") + (f" (step {step})" if step > MAX_STEPS else "")
         show("")
         try:
             turn = client.tool_turn(model, messages, TOOLS, on_text=show)
@@ -533,8 +562,6 @@ def run(client, model: str, history: list, prompt: str, ws: Workspace) -> str:
                 continue
         ws.talked_only = nudged and not ws.changed()
         return text
-    ws.notes.append(f"Stopped after {MAX_STEPS} steps. Ask again to continue from here.")
-    return text
 
 
 _PROMISE_RE = re.compile(r"\b(?:I'll|I will|I'm going to|I am going to|let me|next,? I)\b", re.I)
