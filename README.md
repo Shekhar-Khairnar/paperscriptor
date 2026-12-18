@@ -4,7 +4,7 @@
 
 **Turn your notes and results into a LaTeX paper, then refine it by chatting with AI, all on your own machine.**
 
-Built on Google Research's [PaperOrchestra](https://github.com/google-research/paper-orchestra) · Cloud models via [OpenRouter](https://openrouter.ai) or **local models via [Ollama](https://ollama.com)** · Web app + CLI · Apache-2.0
+[Built on Google Research's PaperOrchestra](#built-on-paperorchestra) · Cloud models via [OpenRouter](https://openrouter.ai) or **local models via [Ollama](https://ollama.com)** · Web app + CLI · Apache-2.0
 
 ⭐ **If PaperScriptor helps you, please star the repo and [cite it](#citation).** ⭐
 
@@ -15,6 +15,25 @@ https://github.com/user-attachments/assets/e772b7b1-b608-4e2d-9f3e-b306376f2d78
 <sub>Demo (2 minutes, made-up demo paper): from a study folder to a Nature-style paper, then chat edits in the editor.</sub>
 
 ![How PaperScriptor writes a paper: your materials go through six steps (outline, literature, sections, review, edit and fact check, package) to a LaTeX paper and PDF](docs/pipeline.png)
+
+## Built on PaperOrchestra
+
+The writing pipeline is Google Research's [PaperOrchestra](https://github.com/google-research/paper-orchestra)
+([paper](https://arxiv.org/abs/2604.05018)): its four agents write the paper, with their prompts used word for word.
+PaperScriptor runs them on your own machine and adds what comes after a first draft.
+
+| Step | Agent | From |
+|---|---|---|
+| 1 | Outline | PaperOrchestra |
+| 2 | Literature review | PaperOrchestra, plus a check that every cited paper exists |
+| 3 | Section writing | PaperOrchestra |
+| 4 | Review and refinement | PaperOrchestra |
+| 5 | Editor pass and fact check against your notes and results | PaperScriptor |
+| 6 | LaTeX packaging and PDF | PaperScriptor |
+
+**Added by PaperScriptor:** local models through Ollama, the fact and number checks, the LaTeX editor with chat
+edits, versions and undo, your own standing instructions for every step, and the command line. The ICLR and CVPR
+templates also come from PaperOrchestra. This project is not affiliated with Google.
 
 ## Why PaperScriptor
 
@@ -27,15 +46,29 @@ https://github.com/user-attachments/assets/e772b7b1-b608-4e2d-9f3e-b306376f2d78
 | 📄 **A full LaTeX editor** | File tree, code editor, live PDF, double-click the PDF to jump to the source, versions and undo. |
 | 🔒 **Private by design** | Runs on `127.0.0.1`. Use local models through Ollama, and **offline mode** makes sure nothing is sent to another computer. Or use cloud models at about **$0.10** per paper. |
 
-![Write a paper: local models recommended on a fresh install, progress on the right](docs/screenshots/home.png)
+<details>
+<summary><b>Screenshots</b> (home page, editor, evidence check, chat edit)</summary>
+<br>
+
+**Write a paper.** Local models are recommended on a fresh install; progress shows on the right.
+
+![The home page: materials and models on the left, progress on the right](docs/screenshots/home.png)
+
+**The editor.** Files, source, PDF and chat.
 
 ![The editor: files, source, PDF and chat](docs/screenshots/editor.png)
 
-![The Evidence tab after a results refresh: numbers updated, one contradicted claim and one unclear value listed for review](docs/screenshots/evidence.png)
+**Evidence.** After a results refresh: numbers updated, one contradicted claim and one unclear value listed for review.
 
-![A chat edit that found two real papers, added them to the bibliography and cited them](docs/screenshots/chat-citations.png)
+![The Evidence tab after a results refresh](docs/screenshots/evidence.png)
+
+**Chat edit.** It found two real papers, added them to the bibliography and cited them.
+
+![A chat edit that added and cited two verified papers](docs/screenshots/chat-citations.png)
 
 <sub>Screenshots use a made-up demo paper.</sub>
+
+</details>
 
 ## Quick start
 
@@ -114,8 +147,8 @@ Please also cite **PaperOrchestra**, which this project builds on:
 [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for third-party parts:
 
 - Prompts, ICLR/CVPR templates and pipeline design come from
-  [google-research/paper-orchestra](https://github.com/google-research/paper-orchestra) (Apache-2.0). This project is
-  not affiliated with Google.
+  [google-research/paper-orchestra](https://github.com/google-research/paper-orchestra) (Apache-2.0); see
+  [Built on PaperOrchestra](#built-on-paperorchestra). This project is not affiliated with Google.
 - The Springer Nature class files are under LPPL 1.3c.
 
 > **Note:** AI makes mistakes. Check every number and claim, and follow your venue's policy on AI-assisted writing.
