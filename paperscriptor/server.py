@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from . import writing_guides
 from . import config, ingest, journal, latex, llm, locking, net, pipeline, voice, workspace
 from .config import DEFAULT_SEARCH, DEFAULT_WRITER, TEMPLATE_LABELS
 from . import evidence
@@ -72,6 +73,8 @@ def get_config():
         "default_reasoning": config.DEFAULT_REASONING,
         "efforts": list(llm.EFFORTS),
         "default_cutoff": pipeline.default_cutoff(),
+        "guides": writing_guides.list_guides(),
+        "guides_dir": writing_guides.user_dir(),
         "env_key": bool(os.environ.get("OPENROUTER_API_KEY")),
         "runs_dir": config.RUNS_DIR,
         "restart_needed": _code_stamp() != LOADED_CODE,
@@ -323,6 +326,11 @@ def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT
         raise RunError(str(e))
     # The authors' standing instructions ("the data is complete: fill in only what is there, placeholders for the rest")
     instructions = str(mat.get("instructions") or "").strip()
+    try:  # the writing guide chosen for the paper: its rules go into every prompt
+        guide_id = str(mat.get("guide") or "").strip()
+        guide = writing_guides.guide_text(guide_id)
+    except writing_guides.GuideError as e:
+        raise RunError(str(e))
     if len(instructions) > 5000:
         raise RunError("Keep the instructions for the model under 5,000 characters; put material in the notes instead.")
     custom = template == "__custom__"
@@ -357,6 +365,9 @@ def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT
         f.write(idea)
     with open(os.path.join(run_dir, "inputs", "experimental_log.md"), "w", encoding="utf-8") as f:
         f.write(experimental_log)
+    if guide:  # kept with the paper: the chat follows it too, and the run can be repeated if the guide changes
+        with open(os.path.join(run_dir, "inputs", "writing_guide.md"), "w", encoding="utf-8") as f:
+            f.write(guide)
     if instructions:  # the editor's chat reads it too, so later edits follow the same rules
         with open(os.path.join(run_dir, "inputs", "instructions.md"), "w", encoding="utf-8") as f:
             f.write(instructions)
@@ -384,6 +395,8 @@ def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT
         "idea": idea,
         "experimental_log": experimental_log,
         "instructions": instructions,
+        "guide": guide,
+        "guide_id": guide_id if guide else "",
         "cutoff": cutoff or pipeline.default_cutoff(),
         "use_literature": use_literature,
         "use_web": use_web,
@@ -400,7 +413,7 @@ def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT
         "network": net.settings(),
     }
     settings = {k: v for k, v in cfg.items()
-                if k not in ("api_key", "s2_api_key", "openalex_api_key", "idea", "experimental_log", "instructions")}
+                if k not in ("api_key", "s2_api_key", "openalex_api_key", "idea", "experimental_log", "instructions", "guide")}
     with open(os.path.join(run_dir, "inputs", "settings.json"), "w", encoding="utf-8") as f:
         json.dump(settings, f, indent=2)
 
@@ -418,6 +431,8 @@ def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT
             f"{careful_note}{f', {n_docs} document(s)' if n_docs else ''}.")
     if capture.summary(captured):
         job.log(capture.summary(captured))
+    if guide:
+        job.log(f"Writing guide: {guide.splitlines()[0]}.")
     if instructions:
         first = instructions.splitlines()[0]
         more = "…" if len(first) > 120 or len(instructions.splitlines()) > 1 else ""

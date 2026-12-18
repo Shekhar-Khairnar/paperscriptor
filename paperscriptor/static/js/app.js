@@ -37,6 +37,10 @@
     $("search_model").value = store.get(`search_model_${modelSource()}`) || store.get("search_model") || "";
     showModels();
     $("cutoff").value = store.get("cutoff") || cfg.default_cutoff;
+    guides = cfg.guides || []; guidesDir = cfg.guides_dir || "";
+    for (const g of guides) $("guide").add(new Option(g.title + (g.builtin ? "" : " (yours)"), g.id));
+    $("guide").value = guides.some(g => g.id === store.get("guide")) ? store.get("guide") : "";
+    showGuide();
     $("envHint").hidden = !cfg.env_key;
     // Old servers don't send this flag at all; the editor endpoints they lack are a sure sign too
     $("restartBanner").hidden = !cfg.restart_needed && "restart_needed" in cfg;
@@ -60,6 +64,24 @@
   }
 
   // ---------- drafts ----------
+  // Writing guide: house rules the model follows in every step (the built-in ones, and .md files in your guides folder)
+  let guides = [], guidesDir = "";
+  function showGuide() {
+    const g = guides.find(x => x.id === $("guide").value), hint = $("guide-hint");
+    hint.textContent = "";
+    if (!g) {
+      hint.textContent = "Rules for how the paper is written: structure, citations, wording. The model follows the "
+        + "guide in every step, and in the editor's chat afterwards."
+        + (guidesDir ? ` To add your own, put a .md file with the rules in ${guidesDir}.` : "");
+      return;
+    }
+    hint.append((g.credit || "The model follows this guide in every step, and in the editor's chat afterwards.") + " ");
+    if (/^https?:\/\//.test(g.source)) {
+      const a = document.createElement("a"); a.href = g.source; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Original guide";
+      hint.append(a);
+    }
+  }
+  $("guide").addEventListener("change", () => { store.set("guide", $("guide").value); showGuide(); });
   const DRAFT_FIELDS = ["idea", "experimental_log", "instructions", "template", "refine_rounds", "template_rules", "max_searches", "budget"];
   // Instructions for the model: a ready-made one for complete data, added to whatever is already in the box
   const COMPLETE_DATA = "My materials are complete: they are all the data there is. Write the paper using only what is in "
@@ -383,6 +405,7 @@
       idea: $("idea").value,
       experimental_log: $("experimental_log").value,
       instructions: $("instructions").value,
+      guide: $("guide").value,
       documents: readyDocs.map(d => ({ name: d.name, role: d.role, text: d.text, truncated: !!d.truncated })),
     };
     fd.append("materials", new Blob([JSON.stringify(materials)], { type: "application/json" }), "materials.json");

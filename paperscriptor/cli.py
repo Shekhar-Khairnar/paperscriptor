@@ -193,7 +193,7 @@ def cmd_write(args):
             max_searches=args.max_searches, budget=args.budget, reasoning=args.reasoning, careful=args.careful,
             s2_api_key=os.environ.get("SEMANTIC_SCHOLAR_API_KEY", ""), openalex_api_key=os.environ.get("OPENALEX_API_KEY", ""),
             materials={"idea": "\n\n".join(idea_parts), "experimental_log": "\n\n".join(log_parts), "documents": docs,
-                       "source_files": raw, "origin": "cli", "instructions": args.instructions or ""},
+                       "source_files": raw, "origin": "cli", "instructions": args.instructions or "", "guide": args.guide or ""},
             figures=figures, template_uploads=uploads)
     except server.RunError as e:
         raise CliError(str(e))
@@ -260,6 +260,17 @@ def cmd_list(args):
     for p in projects:
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(p["updated"]))
         print(f"{p['id']}  {when}  {'imported ' if p['imported'] else 'written  '}  {p['title']}")
+    return 0
+
+
+def cmd_guides(args):
+    from . import writing_guides
+    for g in writing_guides.list_guides():
+        print(f"{g['id']}  {g['title']}{'' if g['builtin'] else '  (yours)'}")
+        if g["source"]:
+            print(f"    {g['source']}")
+    print(f"\nUse one with:  paperscriptor write <folder> --guide <id>\nAdd your own: put a .md file with the rules in "
+          f"{writing_guides.user_dir()}")
     return 0
 
 
@@ -736,6 +747,7 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--template", default="iclr2025",
                    help="iclr2025, cvpr2025, nature, or a path to your own template (.zip, folder or .tex)")
     w.add_argument("--rules", help="formatting rules for your own template, e.g. '8 pages max'")
+    w.add_argument("--guide", help="writing guide to follow, e.g. zhuang-liu-lab (see `paperscriptor guides`)")
     w.add_argument("--instructions", help="how every step should treat your material, e.g. 'the data is complete: "
                                           "use only what is there and placeholders for the rest'")
     w.add_argument("--writer", default=config.DEFAULT_WRITER,
@@ -767,6 +779,7 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--quant", help="which build, e.g. UD-Q3_K_XL (default: the largest that fits your GPU)")
     pl.set_defaults(func=cmd_pull)
     sub.add_parser("models", help="list local Ollama models you can use").set_defaults(func=cmd_models)
+    sub.add_parser("guides", help="list the writing guides a paper can follow").set_defaults(func=cmd_guides)
 
     f = sub.add_parser("files", help="list a paper's files")
     f.add_argument("project")

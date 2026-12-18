@@ -377,16 +377,25 @@ INSTRUCTIONS_HEAD = ("--- INSTRUCTIONS FROM THE AUTHORS (follow them in this and
                      "the general rules above, they take priority) ---")
 
 
+GUIDE_HEAD = ("--- WRITING GUIDE (the house style chosen for this paper: follow it wherever you write or revise text. "
+              "It never overrides the rules above about facts: do not invent results, numbers or citations, and do not "
+              "add citations to reach a count. The venue's template and formatting rules come first) ---")
+
+
 class LLM:
     instructions = ""  # the authors' standing instructions from the home page, added to every system prompt
+    guide = ""         # the writing guide chosen for the paper (writing_guides.py), added before the instructions
 
     def _with_instructions(self, system):
-        """The system prompt with the authors' instructions appended (once, however often it passes through here)."""
-        note = (self.instructions or "").strip()
-        if not note or (system and INSTRUCTIONS_HEAD in system):
-            return system
-        block = f"{INSTRUCTIONS_HEAD}\n{note}\n--- END OF THE AUTHORS' INSTRUCTIONS ---"
-        return f"{system}\n\n{block}" if system else block
+        """The system prompt with the writing guide and the authors' instructions appended (once each, however often
+        it passes through here). The instructions come last: they are about this paper, so they win."""
+        guide, note = (self.guide or "").strip(), (self.instructions or "").strip()
+        blocks = [system] if system else []
+        if guide and GUIDE_HEAD not in (system or ""):
+            blocks.append(f"{GUIDE_HEAD}\n{guide}\n--- END OF THE WRITING GUIDE ---")
+        if note and INSTRUCTIONS_HEAD not in (system or ""):
+            blocks.append(f"{INSTRUCTIONS_HEAD}\n{note}\n--- END OF THE AUTHORS' INSTRUCTIONS ---")
+        return "\n\n".join(blocks) if blocks else system
 
     def __init__(self, api_key: str, job: Job, reasoning: str = ""):
         self.api_key = api_key

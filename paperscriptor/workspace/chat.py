@@ -246,6 +246,10 @@ def _context(run: str, state: dict, files: dict, open_path: str | None, limit: i
     if not idea.strip() and not log.strip():
         parts.append("--- NOTE ---\nNo separate notes or experimental log are available. Use only facts and numbers "
                      "already in the project files.")
+    guide = _read(os.path.join(run, "inputs", "writing_guide.md"), 12_000)
+    if guide.strip():  # the writing guide the paper was written with; edits keep to it
+        parts.append("--- WRITING GUIDE (the house style of this paper: follow it in the text you write or revise; it "
+                     f"never justifies inventing facts or citations) ---\n{guide}")
     rules = _read(os.path.join(run, "inputs", "instructions.md"), 5_000)
     if rules.strip():  # given on the home page when the paper was written; edits follow them too
         parts.append(f"--- THE AUTHORS' STANDING INSTRUCTIONS (follow them in every edit) ---\n{rules}")

@@ -861,6 +861,7 @@ def run_pipeline(job: Job, cfg: dict):
 def _run(job: Job, cfg: dict):
     run = job.run_dir
     llm = LLM(cfg["api_key"], job, cfg.get("reasoning", ""))
+    llm.guide = cfg.get("guide", "")                # the writing guide, in every step that writes
     llm.instructions = cfg.get("instructions", "")  # every step, from the outline to the fact check, follows them
     writer, searcher = cfg["writer_model"], cfg["search_model"]
     cutoff = cfg["cutoff"]

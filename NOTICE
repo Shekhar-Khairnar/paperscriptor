@@ -23,3 +23,7 @@ This project includes material from other projects:
 
 3. Libraries loaded by the web page at run time from cdnjs (not included in this repository):
    CodeMirror 5 (MIT License) and PDF.js (Apache License 2.0).
+
+The built-in writing guide (paperscriptor/guides/zhuang-liu-lab.md) is adapted from the writing guide of
+Zhuang Liu's lab at Princeton University, https://github.com/zlab-princeton-internal/writing-guide, which invites
+others to adopt or adapt it.

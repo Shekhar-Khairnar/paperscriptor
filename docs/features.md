@@ -11,6 +11,12 @@
 - **Point it at a folder** of notes, results and figures: documents are read, images become figures, and captions
   come from any file with "caption" in its name. Or add files one by one: Markdown, PDF, Word, CSV, JSON, LaTeX.
 - Templates: ICLR 2025, CVPR 2025, Nature (Springer Nature), or **your own journal kit** (.zip / folder).
+- **Writing guide**: pick a house style and the model follows it in every step and in the editor's chat: structure,
+  citation use, wording, numbers. Built in: the Zhuang Liu Lab writing guide (adapted from
+  [the lab's guide](https://github.com/zlab-princeton-internal/writing-guide)). Add your own by putting a `.md` file
+  with the rules in the `guides` folder next to `runs`. A guide never outranks your own instructions, the venue's
+  template, or the rule against inventing facts and citations. On the command line: `--guide zhuang-liu-lab`;
+  `paperscriptor guides` lists them.
 - **Instructions for the model**: tell every step how to treat your material before drafting starts, e.g. "the data
   is complete: use only what is there and placeholders for the rest" (one click fills that in). The outline, drafting,
   review, fact check and the editor's chat all follow it; placeholders appear as `[AUTHOR: …]` and go to `TODO.md`.
