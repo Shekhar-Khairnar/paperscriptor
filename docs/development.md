@@ -41,6 +41,7 @@ paperscriptor/
 ├── synctex.py         PDF ↔ source jumps
 ├── ingest.py          PDF / Word / zip import
 ├── config.py          paths and settings
+├── fonts/             Times for Tectonic (TeX Gyre Termes) and its font definition
 ├── static/            index.html · css/app.css · js/ (app.js, visual.js)
 └── templates/         iclr2025 · cvpr2025 · nature
 tests/                 offline tests (fake model, fake LaTeX), fixtures/ (synthetic data)

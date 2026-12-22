@@ -7,6 +7,12 @@
 - New **Authors** box (`--author` on the command line), written in the template's own author commands.
 - Journal kits: `sample-*.tex` files are accepted as the template, and class files in other folders are kept.
 
+### PDF
+
+- Bold, italics and small caps are no longer lost in ICLR and CVPR papers compiled with Tectonic: the app brings the
+  Times fonts (TeX Gyre Termes). Papers compiled before need a new compile.
+- A notice names the fonts LaTeX couldn't find and replaced.
+
 ### Safer edits
 
 - A chat edit is built, repaired and compiled in a copy, then saved all at once. Stopping it, or a repair that
