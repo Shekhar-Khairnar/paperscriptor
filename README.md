@@ -45,7 +45,7 @@ templates also come from PaperOrchestra. This project is not affiliated with Goo
 | 📐 **Follows a writing guide** | Pick a house style and every step keeps to it: structure, citation use, wording, numbers. Built in: a guide adapted from [Zhuang Liu's lab at Princeton](https://github.com/zlab-princeton-internal/writing-guide). Add your own as a `.md` file. |
 | 💬 **Edit by chatting** | "Shorten the abstract", "address reviewer 2", "add citations here": it edits several files at once and shows the diff. |
 | 📄 **A full LaTeX editor** | File tree, code editor, live PDF, double-click the PDF to jump to the source, versions and undo. |
-| 🔒 **Private by design** | Runs on `127.0.0.1`. Use local models through Ollama, and **offline mode** makes sure nothing is sent to another computer. Or use cloud models at about **$0.10** per paper. |
+| 🔒 **Private by design** | Runs on `127.0.0.1`. Use local models through Ollama, and **offline mode** keeps your paper, notes and results on this computer (the page still loads its editor scripts and fonts from public servers). Or use cloud models at about **$0.10** per paper. |
 
 <details>
 <summary><b>Screenshots</b> (home page, editor, evidence check, chat edit)</summary>
@@ -94,7 +94,8 @@ The **Models** card on the home page has two sections:
   **Inkling 2 Mini**, **Qwen 4**, **Muse Glimmer** and **Gemma 4**; one click downloads the one you pick. For another
   model, type its Ollama name or paste a Hugging Face model name or link (a GGUF repo, e.g.
   `unsloth/gemma-4-12b-it-GGUF`) under *Add a model by name*: it is downloaded if needed and used.
-  Add `--offline` (or Settings > Network) to make sure nothing leaves your computer.
+  Add `--offline` (or Settings > Network) to keep your paper on your computer; the page itself
+  still [loads its scripts and fonts](docs/configuration.md#privacy-and-network-modes) from the internet.
 - **Online · OpenRouter**: paste your key into the page (or put it in `.env`, copied from `.env.example`), then add
   any [OpenRouter](https://openrouter.ai/models) model id by name, e.g. `openai/gpt-oss-120b`.
 

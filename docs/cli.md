@@ -35,7 +35,7 @@ the web app is changing the project, a command waits up to a minute, then stops 
 
 ```bash
 paperscriptor ask last "Fix the grammar" --model ollama/gemma4:12b  # local model
-paperscriptor --offline write my_study_folder/ --writer ollama/gemma4:12b --no-literature  # nothing leaves the computer
+paperscriptor --offline write my_study_folder/ --writer ollama/gemma4:12b --no-literature  # your material stays on this computer
 paperscriptor --network hybrid --allow literature write my_study_folder/ --writer ollama/gemma4:12b
 paperscriptor network                                                # what is sent where
 paperscriptor models                                                 # local models you have installed

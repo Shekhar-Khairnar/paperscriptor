@@ -16,8 +16,10 @@
 The pipeline design, the prompts and the ICLR/CVPR templates come from Google Research's
 [PaperOrchestra](https://github.com/google-research/paper-orchestra).
 
-In the editor, the model replies with small search-and-replace edits per file. PaperScriptor applies them, rejects
-changes that would break the document, removes invented citation keys, saves a version and recompiles.
+In the editor, the model replies with small search-and-replace edits per file. PaperScriptor applies them to a copy,
+rejects changes that would break the document, takes out references that are neither verified nor yours, removes
+invented citation keys and compiles the copy. A LaTeX error gets one repair, which goes through the same checks. Then
+everything is written at once, with a journal that rolls it back if it is interrupted, and saved as a version.
 
 ## Project structure
 
@@ -28,12 +30,13 @@ paperscriptor/
 ├── pipeline.py        paper-writing agents
 ├── llm.py             OpenRouter + Ollama client (streaming)
 ├── references.py      Semantic Scholar / OpenAlex checks, BibTeX
+├── citations.py       citation commands and .bib entries: one parser for all steps
 ├── guards.py          number and measure checks, per-change undo
 ├── net.py             network modes (offline, hybrid, cloud)
 ├── evidence/          results snapshots (SQLite per project): parsing, mappings, diffs
 ├── verification/      claims in the LaTeX source checked against the evidence and each other; results refresh
 ├── prompts.py         PaperOrchestra prompts
-├── workspace/         editor: project.py · chat.py · build.py
+├── workspace/         editor: project.py · chat.py · refcheck.py · build.py
 ├── latex.py           compiling, error parsing, LaTeX setup
 ├── synctex.py         PDF ↔ source jumps
 ├── ingest.py          PDF / Word / zip import

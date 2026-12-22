@@ -39,7 +39,7 @@ Ollama):
 The Hugging Face repo must contain GGUF files (its name usually ends in `-GGUF`). *Pick a build from Hugging Face*
 lists every build with its size, to choose one yourself. On the command line: `paperscriptor pull
 unsloth/gemma-4-12b-it-GGUF`, `--writer ollama/gemma4:12b`, and `paperscriptor models` to list what is installed. With a local writer,
-Careful mode double-checks with the same local model, so nothing leaves your computer.
+Careful mode double-checks with the same local model, so your material stays on your computer.
 
 **Online** lists no models until you add some: type an OpenRouter id such as `openai/gpt-oss-120b` under *Add a model
 by name* (it is saved in the browser; click it under the box to remove it). The OpenRouter key is only sent in this
@@ -74,8 +74,8 @@ literature`, or with `PAPERSCRIPTOR_NETWORK` in `.env`. Settings that need an ou
 explanation; nothing falls back to the cloud. `paperscriptor network` shows what is sent where.
 
 Two things the modes can't control: MiKTeX can download missing LaTeX packages by itself (turn this off in MiKTeX
-Console), and the editor page loads its code editor, PDF viewer and math fonts from cdnjs.cloudflare.com (no paper
-data is sent, but without internet they don't load).
+Console), and the editor page loads its code editor, PDF viewer and math fonts from cdnjs.cloudflare.com and its
+text font from Google Fonts (no paper data is sent, but without internet they don't load).
 
 ## Working together on your network
 
@@ -120,7 +120,7 @@ Paper search uses `inkling-2-small` by default. Higher reasoning effort means mo
 
 Built-in limits keep costs predictable: at most **20 paper searches** (the most important first), web search
 **off** by default (turn it on for newer papers, about $0.25 more), and a **$1 spending limit** per paper that
-stops optional steps. All three can be changed in Settings or with `--max-searches`, `--web` and `--budget`.
+stops optional steps: no new search or review starts once it is reached. All three can be changed in Settings or with `--max-searches`, `--web` and `--budget`.
 
 ## Environment variables
 

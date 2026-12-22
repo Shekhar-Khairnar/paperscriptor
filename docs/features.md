@@ -122,7 +122,11 @@ Works with any LaTeX project, including Overleaf downloads.
   Switch to Code any time (Alt+V).
 - **Watch the AI edit**: the document scrolls to the passage being changed, strikes out the old text and types the
   new text. Afterwards every change stays highlighted with **Keep / Reject** until you have reviewed it. The changes
-  the editor pass and fact check made while writing the paper are listed the same way.
+  the editor pass and fact check made while writing the paper are listed the same way. Rejecting a moved file moves it
+  back; a new or moved file you edited since stays.
+- **Chat edits are all or nothing.** An edit is compiled and, if needed, repaired in a copy (`build/draft` in the
+  project's run folder) and written at the end as one version. Stop it and nothing has changed. If you save a file
+  the edit touches while the reply is being written, the edit is not applied and you are told which file it was.
 - Select text for quick requests (Rewrite, Shorten, More formal, Less AI-sounding, Add citation) or to leave a
   **comment**; "Ask AI to resolve" turns a comment into an edit. The edit changes the passage you selected, even
   when the same words appear elsewhere in the file.

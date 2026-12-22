@@ -7,6 +7,29 @@
 - New **Authors** box (`--author` on the command line), written in the template's own author commands.
 - Journal kits: `sample-*.tex` files are accepted as the template, and class files in other folders are kept.
 
+### Safer edits
+
+- A chat edit is built, repaired and compiled in a copy, then saved all at once. Stopping it, or a repair that
+  fails, leaves your files as they were. If you changed a file it touches in the meantime, nothing in the reply is
+  applied and your text stays.
+- The automatic LaTeX repair goes through the same checks as the edit: it can't remove `\documentclass` or
+  `\end{document}`.
+- **Reject** on a moved file moves it back. A new or moved file you edited since is never removed.
+- **Bring back** restores the change you see, or says that the files changed since.
+- Restoring a version after a rename that changed only upper and lower case no longer removes the file.
+- An upload is saved completely or not at all.
+- Saving a file that someone renamed or deleted meanwhile asks first, and keeps your draft. Text over 2 MB is refused
+  instead of being left out of the history.
+- Choosing another main file is a version of its own.
+
+### References and cost
+
+- A reference the chat writes itself is looked up first. It stays only when the paper is found, or when you gave the
+  full reference; invented details of existing entries are put back.
+- biblatex commands (`\autocite`, `\parencite`, `\textcite` and others) and `\nocite{*}` are recognized, so the
+  entries they cite stay in the bibliography.
+- Searches and reviews no longer start once the spending limit is reached.
+
 ## 2.0.0 (2026-12-15)
 
 Version 2 checks the paper against your own results and runs fully on your computer when you want it to.
