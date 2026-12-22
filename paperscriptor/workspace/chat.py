@@ -8,22 +8,26 @@ import re
 import shutil
 import time
 
-from .. import guards, ingest, latex, llm, locking, net, pipeline, references
+from .. import citations, guards, ingest, journal, latex, llm, locking, net, pipeline, references
 from . import venue
 from .project import (
     HISTORY_TURNS,
     MAX_CONTEXT_CHARS,
     MAX_INPUT_CHARS,
+    MAX_TEXT,
     WorkspaceError,
     _abs,
+    _all_or_nothing,
     _busy,
     _busy_guard,
     _commit,
     _diff,
     _ext,
+    _paper,
+    _put_files,
     _read,
+    _size,
     _snapshot,
-    _write,
     drop_empty_folders,
     is_text,
     list_files,
@@ -32,6 +36,7 @@ from .project import (
     save_state,
     summary,
 )
+from .refcheck import BIBITEM_RE, RefCheck
 
 
 # --------------------------------------------------------------------------- #
@@ -130,8 +135,6 @@ About the app (so you can answer questions about it correctly):
 
 BLOCK_RE = re.compile(r"<{5,9}[ \t]*SEARCH[^\n]*\n(.*?)\n?={5,9}[^\n]*\n(.*?)\n?>{5,9}[ \t]*REPLACE[^\n]*", re.S)
 PATH_LINE_RE = re.compile(r"[\w\-./ ]+\.[A-Za-z0-9]{1,8}")
-BIB_ENTRY_RE = re.compile(r"@(\w+)\s*\{\s*([^,\s]+)\s*,(.*?)(?=\n@|\Z)", re.S)
-BIBITEM_RE = re.compile(r"\\bibitem(?:\[[^\]]*\])?\{([^}]+)\}")
 INPUT_RE = re.compile(r"\\(?:input|include|subfile)\s*\{([^}]+)\}")
 FIND_RE = re.compile(r"<{5,9}[ \t]*FIND PAPERS[^\n]*\n(.*?)\n?>{5,9}[ \t]*END[^\n]*", re.S)
 BIBFILE_RE = re.compile(r"\\(?:bibliography|addbibresource)\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}")
@@ -142,11 +145,10 @@ def _bib_entries(files: dict) -> list[tuple[str, str]]:
     entries = []
     for rel, text in files.items():
         if rel.lower().endswith(".bib"):
-            for typ, key, body in BIB_ENTRY_RE.findall(text):
-                if typ.lower() in ("comment", "string", "preamble"):
-                    continue
-                m = re.search(r"\btitle\s*=\s*[{\"](.+?)[}\"]\s*,?\s*$", body, re.M | re.I)
-                entries.append((key.strip(), re.sub(r"[{}]", "", m.group(1)).strip()[:160] if m else ""))
+            for e in citations.entries(text):
+                if e.key:
+                    title = citations.fields(e.body).get("title", "")
+                    entries.append((e.key, re.sub(r"[{}]", "", title).strip()[:160]))
         elif rel.lower().endswith(".tex"):
             entries += [(k.strip(), "") for k in BIBITEM_RE.findall(text)]
     return entries
@@ -156,8 +158,7 @@ def _cited(files: dict) -> set:
     keys = set()
     for rel, text in files.items():
         if rel.lower().endswith(".tex"):
-            for m in pipeline.CITE_RE.finditer(text):
-                keys.update(k.strip() for k in m.group(4).split(",") if k.strip())
+            keys |= citations.keys_in(text)
     return keys
 
 
@@ -462,10 +463,12 @@ def _file_ops_diff(old: dict, new: dict, changed: list, removed: list, moves: di
     return d
 
 
-def plan_file_ops(ops: list, files: dict, all_paths: set, main: str) -> tuple[dict, dict, list, list, dict]:
+def plan_file_ops(ops: list, files: dict, all_paths: set, main: str,
+                  origins: dict | None = None) -> tuple[dict, dict, list, list, dict]:
     """Apply MOVE/COPY/DELETE to the text files in memory. Returns (files, moves {src: dst} for every moved file,
     removed paths, notes, copies {dst: src} of files that aren't text, which are copied on disk). A move or copy onto
-    an existing file, a missing source or deleting the main file is refused."""
+    an existing file, a missing source or deleting the main file is refused. origins {path now: path at the start} is
+    kept up to date for moved text files, when given."""
     files, moves, removed, notes, copies = dict(files), {}, [], [], {}
     present = set(all_paths) | set(files)
     for kind, src, dst in ops:
@@ -488,6 +491,8 @@ def plan_file_ops(ops: list, files: dict, all_paths: set, main: str) -> tuple[di
                              "it in the Files pane.")
                 continue
             files.pop(src); present.discard(src); removed.append(src)
+            if origins is not None:
+                origins.pop(src, None)
             notes.append(f"Deleted {src}.")
             continue
         if src == dst:
@@ -505,6 +510,8 @@ def plan_file_ops(ops: list, files: dict, all_paths: set, main: str) -> tuple[di
             continue
         if src in files:
             files[dst] = files.pop(src)
+            if origins is not None:
+                origins[dst] = origins.pop(src, src)
         if src == main:
             main = dst  # still the main file, under its new name
         moves[src] = dst; present.discard(src); present.add(dst); removed.append(src)
@@ -701,7 +708,7 @@ def _find_papers(run: str, state: dict, files: dict, wanted: list, job) -> dict:
     if not net.allows("literature"):  # nothing is looked up, so nothing can be cited
         references.save_library(run, [], [{"title": t, "year": y, "why": "blocked", "where": "chat"} for t, y in wanted])
         return {"bib": _target_bib(state, files), "bib_text": None, "added": [], "already": [],
-                "missing": [t for t, _ in wanted], "blocked": net.blocked_message("literature", "Looking up papers")}
+                "missing": [t for t, _ in wanted], "keys": {}, "blocked": net.blocked_message("literature", "Looking up papers")}
     cfg = {"cutoff": pipeline.default_cutoff(),
            "s2_api_key": os.environ.get("SEMANTIC_SCHOLAR_API_KEY", ""),
            "openalex_api_key": os.environ.get("OPENALEX_API_KEY", "")}
@@ -710,6 +717,7 @@ def _find_papers(run: str, state: dict, files: dict, wanted: list, job) -> dict:
     keys = {k for k, _ in existing}
     known = {references._norm(t): k for k, t in existing if t}
     added, already, missing, records, unresolved = [], [], [], [], []
+    by_title = {}      # the title asked for -> the key of that paper
     for i, (title, year) in enumerate(wanted, 1):
         job.check()
         job.stage = f"Checking papers on Semantic Scholar and OpenAlex… {i}/{len(wanted)}"
@@ -725,13 +733,14 @@ def _find_papers(run: str, state: dict, files: dict, wanted: list, job) -> dict:
         norm = references._norm(paper["title"])
         if norm in known:
             already.append((known[norm], paper["title"]))
+            by_title[title] = known[norm]
             continue
         key = base = references._make_key(paper.get("authors") or [], paper.get("year"), paper["title"])
         suffix = ord("a")
         while key in keys:
             key, suffix = f"{base}{chr(suffix)}", suffix + 1
         keys.add(key)
-        known[norm] = key
+        known[norm] = by_title[title] = key
         journal = paper.get("journal") or {}
         full = references.record(paper, source, key, title, year)
         records.append(full)
@@ -750,7 +759,7 @@ def _find_papers(run: str, state: dict, files: dict, wanted: list, job) -> dict:
         cur = files.get(bib, "")
         sep = "" if not cur or cur.endswith("\n\n") else ("\n" if cur.endswith("\n") else "\n\n")
         text = cur + sep + references.make_bibtex(added)
-    return {"bib": bib, "bib_text": text, "added": added, "already": already, "missing": missing}
+    return {"bib": bib, "bib_text": text, "added": added, "already": already, "missing": missing, "keys": by_title}
 
 
 def _norm_err(msg: str) -> str:
@@ -850,57 +859,140 @@ def _built_before(run: str, state: dict, old: dict, old_main: str) -> bool:
     return bool(prev.get("pdf")) or not prev.get("errors")
 
 
-def _compile_check(run, job, state, old, new, changed, ask, hist, notes, old_main=None):
-    """Compile after a chat edit. If the edit introduced a LaTeX error, ask the model once to fix it (ask is None
-    when it already had the chance); if the error stays, undo the whole edit, unless the project didn't build before
-    it either: then undoing would only bring the old errors back. Returns (new, changed, compile record or None,
-    reverted)."""
-    from .build import compile_record  # build imports this module
+def _compile_check(run, job, state, old, new, moves, copies, checked, ask, hist, notes, old_main):
+    """Compile what a chat edit would make of the project, in a copy (run/build/draft): the project isn't touched. If
+    the edit introduced a LaTeX error, ask the model once to fix it (ask is None when it already had the chance);
+    checked(draft, before) runs the same checks on its fix as on the edit. If the error stays, the whole edit is
+    given up, unless the project didn't build before it either: then that would only bring the old errors back.
+    Returns (new files, compile record), or None when the edit is given up."""
+    from .build import compile_draft  # build imports this module
     main = state["main"]
     prev = state.get("compile")
     baseline = prev if prev and prev.get("version") == state["version"] and prev.get("main") == main else None
-    job.stage = "Compiling to check the edit…"
-    record = compile_record(run, main)
-    bad = caused_errors(record, baseline, guards.hunks(old, {p: new[p] for p in changed}))
+
+    def build(files, stage):
+        job.check()
+        job.stage = stage
+        record = compile_draft(run, main, files, moves, copies)
+        job.check()
+        changes = guards.hunks(old, {p: t for p, t in files.items() if t != old.get(p)})
+        return record, caused_errors(record, baseline, changes)
+
+    record, bad = build(new, "Compiling to check the edit…")
     if not bad:
-        return new, changed, record, False
+        return new, record
     job.log(f"  The edit caused {len(bad)} LaTeX error(s); asking for a fix.")
     fix = ("Your edits were applied, but they caused these LaTeX errors:\n" + _error_report(new, bad) +
            "\n\nSend edit blocks (file path line, then SEARCH/REPLACE copied exactly from the file as it is now) that "
            "fix only these errors. Change nothing else and do not undo the author's requested change.")
-    try:
-        fixed = new
-        if ask:
+    fixed = new
+    if ask:
+        try:
             reply = ask(fix, hist, stage="Fixing a LaTeX error the edit caused…", temperature=0.1)
-            fixed, _, _ = apply_edits(new, parse_edits(reply, main), set(new))
-    except llm.LLMError:
-        fixed = new
+            fixed = checked(apply_edits(new, parse_edits(reply, main), set(new))[0], new)
+        except llm.LLMError:
+            fixed = new
     if fixed != new:
-        for p in fixed:
-            if fixed[p] != new.get(p):
-                _write(_abs(run, p), fixed[p])
         new = fixed
-        changed = [p for p in new if new[p] != old.get(p)]
-        job.stage = "Compiling again…"
-        record = compile_record(run, main)
-        bad = caused_errors(record, baseline, guards.hunks(old, {p: new[p] for p in changed}))
+        record, bad = build(new, "Compiling again…")
         if not bad:
             notes.append("The edit caused a LaTeX error at first; it was fixed automatically.")
-            return new, changed, record, False
+            return new, record
     first = bad[0]
     where = f" ({first['file']}, line {first['line']})" if first.get("file") and first.get("line") else ""
-    if not _built_before(run, state, old, old_main or main):
+    if not _built_before(run, state, old, old_main):
         notes.append(f"The paper still has LaTeX errors{where}: {first.get('message', '')[:200]}. It didn't build "
                      "before this change either, so the change was kept.")
-        return new, changed, record, False
-    for p in changed:  # still broken: put every file back the way it was
-        if p in old:
-            _write(_abs(run, p), old[p])
-        elif os.path.exists(_abs(run, p)):
-            os.remove(_abs(run, p))
-    notes.append(f"The edit broke the LaTeX build{where}: {first.get('message', '')[:200]}. "
-                 "It was undone, so your files are unchanged. Try asking again in smaller steps.")
-    return dict(old), [], None, True
+        return new, record
+    notes[:] = [f"The edit broke the LaTeX build{where}: {first.get('message', '')[:200]}. "
+                "It was undone, so your files are unchanged. Try asking again in smaller steps."]
+    return None
+
+
+def _complete(tex: str | None) -> bool:
+    return "\\documentclass" in (tex or "") and "\\end{document}" in (tex or "")
+
+
+def _found_notes(found: dict) -> list[str]:
+    """What the author is told about papers that were looked up."""
+    notes = []
+    if found["added"]:
+        notes.append(f"Added {len(found['added'])} verified reference(s) to {found['bib']}: " +
+                     "; ".join(f"{p['title']} ({p['year']})" for p in found["added"]) + ".")
+    if found.get("blocked"):
+        notes.append(found["blocked"] + " No papers were added or cited.")
+    elif found["missing"]:
+        notes.append(f"Couldn't find {len(found['missing'])} suggested paper(s) on Semantic Scholar or "
+                     "OpenAlex, so they weren't cited: " + "; ".join(found["missing"]) + ".")
+    return notes
+
+
+def _check_draft(run, job, state, main, draft, before, old, refs, notes, look_up=True):
+    """The checks every version of an edit goes through before it is compiled or saved, the first one and a fix
+    alike. The main document keeps \\documentclass and \\end{document}; no file outgrows the editor; references are
+    verified papers or come from the author (one the model wrote itself is looked up once); citations have an entry.
+    before: the files to fall back on."""
+    draft = dict(draft)
+    if draft.get(main) != before.get(main) and not _complete(draft.get(main)):
+        draft[main] = before.get(main, old.get(state["main"], ""))  # (its text before, wherever it lives)
+        notes.append(f"A change to {main} would have removed \\documentclass or \\end{{document}}, so it was skipped.")
+    for p in [p for p, text in draft.items() if text != before.get(p) and _size(text) > MAX_TEXT]:
+        notes.append(f"{p} would be larger than {MAX_TEXT / 1e6:g} MB, more than the editor can open, so it was not "
+                     "changed.")
+        if p in before:
+            draft[p] = before[p]
+        else:
+            del draft[p]
+    draft, unverified, kept = refs.clean(draft)
+    if kept:
+        notes.append(f"Kept the details of {', '.join(dict.fromkeys(kept))} as they were: the edit changed them to "
+                     "something that isn't in your material or the paper's record.")
+    titles = {e["title"]: e for e in unverified if e["title"]}
+    if titles and look_up:
+        found = _find_papers(run, {**state, "main": main}, draft, [(t, e["year"]) for t, e in titles.items()][:12], job)
+        names = {titles[t]["key"]: key for t, key in found["keys"].items()}
+        if found["added"]:
+            draft[found["bib"]] = found["bib_text"]
+            refs.trust(references.make_bibtex(found["added"]))
+        for p, text in draft.items():     # cite the paper by the key it has in the bibliography
+            if names and p.lower().endswith(".tex") and text != old.get(p):
+                draft[p] = citations.rename_keys(text, names)
+        unverified = [e for e in unverified if e["key"] not in names]
+        notes += _found_notes({**found, "missing": []})
+    if unverified:
+        notes.append(f"Removed {len(unverified)} reference(s) the edit added without a verified record: " + "; ".join(
+            f"{e['key']} ({e['title']})" if e["title"] else e["key"] for e in unverified) + ". The chat adds only papers "
+            "found on Semantic Scholar or OpenAlex, or references you give it in full.")
+    valid = {k for k, _ in _bib_entries(draft)} | _cited(old)
+    for p, text in draft.items():
+        if p.lower().endswith(".tex") and text != old.get(p):
+            draft[p] = pipeline.fix_citations(text, valid, job)
+    return draft
+
+
+def _clashes(run: str, old: dict, texts, moves: dict, copies: dict, main: str) -> list[str]:
+    """Files a reply reads or writes that aren't as they were when it was asked for. texts: every text file it
+    changes, creates or removes. The caller holds the project's lock."""
+    paper, out = _paper(run), []
+
+    def there(rel):
+        return journal.on_disk(paper, rel) == rel and os.path.isfile(_abs(run, rel))
+
+    leaving = set(moves) | {p for p in texts if p in old}   # their places are free, or theirs to write again
+    for p in texts:
+        actual = journal.on_disk(paper, p)
+        if (_read(_abs(run, p)) if there(p) else None) != old.get(p) or (actual not in (None, p) and actual not in leaving):
+            out.append(p)
+    for src in [*moves, *copies.values()]:
+        if not there(src):
+            out.append(src)
+    for dst in [*moves.values(), *copies]:
+        actual = journal.on_disk(paper, dst)
+        if actual is not None and actual not in leaving:
+            out.append(dst)
+    if main not in texts and not there(main):
+        out.append(main)
+    return sorted(set(out))
 
 
 def _locate(old: dict, sel: dict | None) -> tuple[list | None, str]:
@@ -930,6 +1022,7 @@ def _locate(old: dict, sel: dict | None) -> tuple[list | None, str]:
 
 
 def _chat(run, job, message, selection, open_path, model, api_key, attachments, reasoning="", selection_span=None):
+    journal.recover(run)
     state = load_state(run)
     old = _snapshot(run)
     try:
@@ -997,14 +1090,21 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
 
     reply_msg = {"role": "assistant", "time": time.time()}
     notes = []
-    moves, removed, copies, old_main_path = {}, [], {}, state["main"]  # MOVE/COPY/DELETE lines in the reply
+    moves, removed, copies, origins = {}, [], {}, {}  # MOVE/COPY/DELETE lines in the reply
     announced, main_now, work = False, state["main"], None
+    documents = [_document_text(run, f["path"]) for f in list_files(run)
+                 if posixpath.splitext(f["path"].lower())[1] in DOC_READ_EXTS]
+    materials = "\n\n".join([_read(os.path.join(run, "inputs", "idea.md"), MAX_INPUT_CHARS),
+                             _read(os.path.join(run, "inputs", "experimental_log.md"), MAX_INPUT_CHARS),
+                             message, *att_text])
+    refs = RefCheck(old, message + "\n\n" + selection, "\n\n".join([materials, *documents]))
     retrying_as_text = False
+    commit, record, writes = None, None, {}
     try:
         new, failed, first_reply = dict(old), [], ""
         if llm.supports_tools(model):  # the model works on a copy of the project with tools (see agent.py)
             work = agent.Workspace(run, state, old, span, job, edit_requested=edit_requested,
-                                   named=_mentioned_files(message, old), kit=kit, shown=shown)
+                                   named=_mentioned_files(message, old), kit=kit, shown=shown, refs=refs)
             try:
                 text = agent.run(client, model, history, context.replace(", not shown)", ", not shown: use read_file)")
                                  .replace("excerpts only)", "excerpts only: use read_file)") + "\n\n" + request, work)
@@ -1030,13 +1130,8 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
             if found["added"]:
                 new[found["bib"]] = found["bib_text"]
                 shown = shown | {found["bib"]}
-                notes.append(f"Added {len(found['added'])} verified reference(s) to {found['bib']}: " +
-                             "; ".join(f"{p['title']} ({p['year']})" for p in found["added"]) + ".")
-            if found.get("blocked"):
-                notes.append(found["blocked"] + " No papers were added or cited.")
-            elif found["missing"]:
-                notes.append(f"Couldn't find {len(found['missing'])} suggested paper(s) on Semantic Scholar or "
-                             "OpenAlex, so they weren't cited: " + "; ".join(found["missing"]) + ".")
+                refs.trust(references.make_bibtex(found["added"]))
+            notes += _found_notes(found)
             lines = [f"{p['citation_key']}: {p['title']} ({p['year']}). {', '.join(p['authors'][:3])}"
                      f"{' et al.' if len(p['authors']) > 3 else ''}. Abstract: {p['abstract']}" for p in found["added"]]
             lines += [f"{k}: {t} (already in the bibliography)" for k, t in found["already"]]
@@ -1055,7 +1150,7 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
             text = ask(follow, last_hist)
         if by_tools:
             new, moves, removed, copies = work.result()
-            main_now, announced = work.main, work.talked_only
+            main_now, announced, origins = work.main, work.talked_only, work.origins
             notes += work.notes
         else:
             # The reply announces a change ("I'll create main.tex at the root…") but sends nothing that makes one:
@@ -1075,7 +1170,8 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
                     first_reply = first_reply or said
             # MOVE/COPY/DELETE lines first, so edit blocks can name a file by its new path
             all_paths = {f["path"] for f in list_files(run)}
-            new, moves, removed, op_notes, copies = plan_file_ops(parse_file_ops(text), new, all_paths, state["main"])
+            new, moves, removed, op_notes, copies = plan_file_ops(parse_file_ops(text), new, all_paths, state["main"],
+                                                                 origins)
             notes += op_notes
             main_now = moves.get(state["main"], state["main"])
             shown.update(dst for src, dst in moves.items() if src in shown)
@@ -1126,121 +1222,104 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
         if failed:
             notes.append(f"{len(failed)} edit(s) couldn't be placed and were skipped.")
         main = main_now
-        if new.get(main) != old.get(main) and ("\\documentclass" not in (new.get(main) or "")
-                                               or "\\end{document}" not in (new.get(main) or "")):
-            new[main] = old.get(main, old.get(state["main"], ""))  # (its text before this reply, wherever it lives)
-            notes.append(f"A change to {main} would have removed \\documentclass or \\end{{document}}, so it was skipped.")
+
+        def checked(draft, before):
+            return _check_draft(run, job, state, main, draft, before, old, refs, notes, look_up=before is old)
+
+        new = checked(new, old)
         support = {}
         if kit and new.get(main) != old.get(main):
             support = venue.support_files(kit, new.get(main, ""), set(old) | set(new))
             new.update(support)
-        changed = [p for p in new if new[p] != old.get(p)]
         removed = [p for p in removed if p not in new]
-        record, reverted = None, False
-        if changed or removed or copies:
-            valid = {k for k, _ in _bib_entries(new)} | _cited(old)
-            for p in changed:
-                if p.lower().endswith(".tex"):
-                    new[p] = pipeline.fix_citations(new[p], valid, job)
-            with locking.project_lock(run):
-                _place_files(run, {a: b for a, b in moves.items() if a not in old}, copies)
-                for p in removed:
-                    if p in old and os.path.isfile(_abs(run, p)):
-                        os.remove(_abs(run, p))
-                # the author may have saved a file while the reply was being written: keep their text
-                moved = [p for p in changed if (_read(_abs(run, p)) if os.path.isfile(_abs(run, p)) else None)
-                         != old.get(p)]
-                if moved:
-                    notes.append(f"You changed {', '.join(moved)} while the reply was being written, so the edit "
-                                 f"to {'it' if len(moved) == 1 else 'them'} was not applied. Ask again to edit the "
-                                 "current text.")
-                    for p in moved:
-                        if p in old:
-                            new[p] = old[p]
-                        else:
-                            new.pop(p, None)
-                    changed = [p for p in changed if p not in moved]
-                for p in changed:
-                    _write(_abs(run, p), new[p])
-                drop_empty_folders(run, removed)
-            if latex.engine():
-                hist3 = last_hist + [{"role": "user", "content": last_prompt}, {"role": "assistant", "content": text}]
-                new, changed, record, reverted = _compile_check(run, job, {**state, "main": main_now}, old, new, changed,
-                                                                None if by_tools else ask, hist3, notes, state["main"])
-                if reverted and (removed or copies):  # the edit was undone: so are its moves, copies and deletions
-                    for dst in copies:
-                        if os.path.isfile(_abs(run, dst)):
-                            os.remove(_abs(run, dst))
-                    _place_files(run, {b: a for a, b in moves.items() if a not in old}, {})
-                    for p in removed:
-                        if p in old:
-                            _write(_abs(run, p), old[p])
-                    notes.append("The file moves, copies and deletions in this reply were undone too.")
-                if reverted:
-                    drop_empty_folders(run, [*copies, *moves.values(), *(p for p in work.files if p not in old)] if by_tools
-                                       else [*copies, *moves.values()])
-                    moves, removed, copies, main_now = {}, [], {}, state["main"]
-        commit = None
-        if by_tools and not reverted and work.done_line():
+        moves = {a: b for a, b in moves.items() if a not in old}   # from here on: files that aren't text
+        writes = {p: t for p, t in new.items() if t != old.get(p)}
+        given_up = False
+        if (writes or removed or copies) and latex.engine():
+            hist3 = last_hist + [{"role": "user", "content": last_prompt}, {"role": "assistant", "content": text}]
+            built = _compile_check(run, job, {**state, "main": main}, old, new, moves, copies, checked,
+                                   None if by_tools else ask, hist3, notes, state["main"])
+            given_up = built is None
+            if built:
+                new, record = built
+                writes = {p: t for p, t in new.items() if t != old.get(p)}
+        if given_up:
+            writes, removed, copies, moves, main_now = {}, [], {}, {}, state["main"]
+        if writes or removed or copies or main_now != state["main"]:
+            commit = message
+            reply_msg["diff"] = _file_ops_diff(old, new, list(writes), removed, moves, copies)
+        if by_tools and not given_up and work.done_line():
             notes.insert(0, work.done_line())
-        if main_now != state["main"] and not changed:  # only another main file was chosen
-            commit = message
-            reply_msg["diff"] = _file_ops_diff(old, new, changed, removed, moves, copies)
-        if (removed or copies) and not changed:  # only moves, copies of figures or deletions: still a version
-            commit = message
-            reply_msg["diff"] = _file_ops_diff(old, new, changed, removed, moves, copies)
-        if changed:
-            changes = guards.hunks(old, {p: new[p] for p in changed})
-            materials = "\n\n".join([_read(os.path.join(run, "inputs", "idea.md"), MAX_INPUT_CHARS),
-                                     _read(os.path.join(run, "inputs", "experimental_log.md"), MAX_INPUT_CHARS),
-                                     message, *att_text])
+        if writes:
+            moved = {dst: src for dst, src in origins.items() if src in old and src not in new and dst not in old}
+            was = {**old, **{dst: old[src] for dst, src in moved.items()}}
+            changes = guards.hunks(old, writes)
+            for c in changes:
+                if c["file"] in moved:    # reviewed, and undone, as one move
+                    c.update(created=False, moved_from=moved[c["file"]], old=was[c["file"]])
             number_note = _number_note(changes, materials + "\n\n" + "\n\n".join(old.values()), materials)
             if number_note:
                 notes.append(number_note)
-            evidence_note = _evidence_note(run, changes, old, new, changed)
+            evidence_note = _evidence_note(run, changes, was, new, list(writes))
             if evidence_note:
                 notes.append(evidence_note)
-            reply_msg["diff"] = _file_ops_diff(old, new, changed, removed, moves, copies)
             reply_msg["changes"] = changes
-            commit = message
-        if formatting and commit is None:
+        if formatting and commit is None and not given_up:
             reply = "No formatting edits were applied." + (f"\n\nModel reply: {reply}" if reply else "")
         elif formatting and venue.target(message) and commit is not None:
             warning = venue.check_format(kit, new.get(main, ""))
             if warning:
                 notes.append(warning)
-        if support and not reverted:
-            added = sorted(set(support).intersection(changed))
-            if added:
-                notes.append("Added template files " + ", ".join(added) + ".")
-        reply_msg["text"] = "\n\n".join(x for x in [reply or ("Done." if changed or removed or copies else
+        added = sorted(set(support).intersection(writes))
+        if added:
+            notes.append("Added template files " + ", ".join(added) + ".")
+        reply_msg["text"] = "\n\n".join(x for x in [reply or ("Done." if writes or removed or copies else
                                                              "" if notes else "(The model sent an empty reply.)")] + notes)
+        job.check()   # the last moment to stop: nothing has been written so far
     except llm.Cancelled:
-        reply_msg.update(text="Stopped. No changes were made.", error=True)
-        commit, record, reverted = None, None, False
+        reply_msg = {"role": "assistant", "time": reply_msg["time"], "text": "Stopped. No changes were made.", "error": True}
+        commit, record = None, None
     except llm.LLMError as e:
-        reply_msg.update(text=str(e), error=True)
-        commit, record, reverted = None, None, False
+        reply_msg = {"role": "assistant", "time": reply_msg["time"], "text": str(e), "error": True}
+        commit, record = None, None
     reply_msg["cost"] = round(job.cost, 5)
     reply_msg["tokens"] = dict(job.tokens)
+    journal.recover(run)
     with locking.project_lock(run):
+        old_main = state["main"]
         state = load_state(run)   # saved again from disk: changes made while the reply was written are kept
-        if commit is not None and main_now != old_main_path and os.path.isfile(_abs(run, main_now)):
-            state["main"] = main_now  # the main file was moved, or another one was chosen
-            state["compile"] = None
         if commit is not None:
-            reply_msg["prev_version"] = state["version"]
-            reply_msg["version"] = _commit(run, state, commit)
-        if record:  # the PDF already shows this version; the page doesn't need to compile again
-            state["compile"] = {**record, "version": state["version"]}
-            if record.get("pdf"):
-                state["pdf_version"] = state["version"]
-        elif reverted:  # the last PDF was built from the undone edit
-            state["compile"] = None
+            clash = _clashes(run, old, [*writes, *(p for p in removed if p in old)], moves, copies, main_now)
+            if clash:     # all or nothing: the edit was checked and compiled as a whole
+                said = reply_msg.pop("text")
+                reply_msg.pop("diff", None)
+                reply_msg.pop("changes", None)
+                reply_msg["text"] = (f"{', '.join(clash)} changed while the reply was being written, so nothing in it was "
+                                     "applied and your version was kept. Ask again to edit the current text."
+                                     f"\n\nThe reply that was not applied: {said}")
+                commit = None
         state["cost"] = state.get("cost", 0.0) + job.cost
         totals = state.setdefault("tokens", {"input": 0, "output": 0, "reasoning": 0})
         for k, v in job.tokens.items():
             totals[k] = totals.get(k, 0) + v
         state["messages"] += [user_msg, reply_msg]
-        save_state(run, state)
+        if commit is None:
+            save_state(run, state)
+            return summary(run)
+        gone = [p for p in removed if p in old]
+        with _all_or_nothing(run, "a chat edit", [*writes, *gone, *moves, *moves.values(), *copies]):
+            _place_files(run, moves, copies)
+            _put_files(run, writes, gone)
+            drop_empty_folders(run, moves)
+            if main_now != old_main:  # the main file was moved, or another one was chosen
+                state["main"], state["compile"] = main_now, None
+            reply_msg["prev_version"] = state["version"]
+            reply_msg["version"] = _commit(run, state, commit)
+            if record and record["main"] == state["main"]:
+                from .build import publish_draft   # build imports this module
+                if publish_draft(run, record):  # the PDF shows this version: the page doesn't compile it again
+                    state["compile"] = {**record, "version": state["version"]}
+                    if record["pdf"]:
+                        state["pdf_version"] = state["version"]
+            save_state(run, state)
     return summary(run)

@@ -138,7 +138,8 @@ before = read()
 replies += [edit("End text.", "End \\badmacro."), "I can't fix it."]
 d = c.post(f"/api/projects/{pid}/chat", json={"message": "change the end"}).json()
 m = d["messages"][-1]
-assert "was undone" in m["text"] and read() == before and not m.get("version") and d["compile"] is None, m
+assert "was undone" in m["text"] and read() == before and not m.get("version"), m
+assert d["compile"]["version"] == d["version"]          # tried in a copy: the PDF and its record are still right
 # c) two changes, one with an invented number; undo just one of them
 replies += [edit("Intro text, revised.", "Intro text, sharper.") + "\n\nmain.tex\n<<<<<<< SEARCH\nOur method reaches 91.6\\%.\n"
             "=======\nOur method reaches 91.6\\%, and 97.2\\% with tuning.\n>>>>>>> REPLACE"]
@@ -232,7 +233,7 @@ c.post(f"/api/projects/{p2}/file", json={"path": "sec/results.tex", "text": text
 cmp = c.get(f"/api/projects/{p2}/compare", params={"a": v1}).json()["changes"]
 assert [(x["file"], x["old"], x["new"]) for x in cmp] == [("sec/results.tex", "Six seven eight.", "Six seven eight nine."),
                                                           ("sec/results.tex", "Nine ten.", "Ten.")], cmp
-d = c.post(f"/api/projects/{p2}/restore-part", json={"version": v1, "change": 2}).json()
+d = c.post(f"/api/projects/{p2}/restore-part", json={"version": v1, "key": cmp[1]["key"], "line": cmp[1]["line"]}).json()
 assert "Nine ten." in f() and "Six seven eight nine." in f() and "Brought back one part" in d["messages"][-1]["text"]
 
 d = c.post(f"/api/projects/{p2}/comments", json={"path": "main.tex", "line": 4, "anchor": "One two", "text": "Too short?"}).json()

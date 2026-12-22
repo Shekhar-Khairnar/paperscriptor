@@ -270,7 +270,7 @@ v_a = workspace.load_state(run)["version"]
 prop = refresh.stage(run, "results.csv", NEW)
 refresh.apply(run, prop["id"])
 change = workspace.compare_versions(run, v_a)["changes"][0]
-workspace.restore_part(run, v_a, change["id"])
+workspace.restore_part(run, v_a, change["key"], change["line"])
 assert active(run) == prop["new_snapshot"]
 # after reopening, the editor can still offer Undo while it is safe (and not once the files changed)
 pid, run = project()

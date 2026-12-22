@@ -384,6 +384,7 @@
         const lines = cm.getValue().split("\n");
         const placed = [];
         for (const c of changes) {
+          if (c.moved_from) { placed.push({ c, first: 0, added: 0 }); continue; }  // one note at the top of the file
           const added = c.added ?? (c.new ? c.new.split("\n").length : 0);
           const newLines = added ? c.new.split("\n") : [];
           const block = [...(c.before || []), ...newLines, ...(c.after || [])];
@@ -407,13 +408,14 @@
           const box = el("div", "v-rev");
           box.setAttribute("role", "group");
           box.setAttribute("aria-label", `Suggested change at line ${first + 1}`);
-          const removed = c.removed ?? (c.old ? c.old.split("\n").length : 0);
+          const removed = c.moved_from ? 0 : c.removed ?? (c.old ? c.old.split("\n").length : 0);
+          if (c.moved_from) box.appendChild(el("div", "v-rev-why", `Moved here from ${c.moved_from}${c.old !== c.new ? ", with edits" : ""}`));
           if (removed && c.old) box.appendChild(el("div", "v-rev-old", readable(c.old.length > 900 ? c.old.slice(0, 900) + "…" : c.old)));
           if (c.why) box.appendChild(el("div", "v-rev-why", c.why));
           if (c.numbers?.length) box.appendChild(el("div", "v-rev-warn", `Check: ${c.numbers.join(", ")} (not in your notes or results)`));
           if (c.mismatches?.length) box.appendChild(el("div", "v-rev-warn", `Doesn't match your notes or results: ${c.mismatches.join("; ")}`));
           const btns = el("div", "v-rev-btns");
-          const keep = el("button", "btn-sm", added ? "Keep" : "Keep deletion"); keep.type = "button";
+          const keep = el("button", "btn-sm", added || c.moved_from ? "Keep" : "Keep deletion"); keep.type = "button";
           const rej = el("button", "btn-sm", "Reject"); rej.type = "button";
           keep.addEventListener("click", () => handlers.accept(c));
           rej.addEventListener("click", () => handlers.reject(c));

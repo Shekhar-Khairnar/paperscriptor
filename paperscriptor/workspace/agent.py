@@ -10,7 +10,7 @@ import json
 import posixpath
 import re
 
-from .. import guards, latex, llm
+from .. import guards, latex, llm, references
 from . import venue
 from .chat import (
     ANNOUNCE_RE,
@@ -19,6 +19,7 @@ from .chat import (
     _document_text,
     _error_report,
     _find_papers,
+    _found_notes,
     _parse_find,
     apply_edits,
     caused_errors,
@@ -26,6 +27,7 @@ from .chat import (
     plan_file_ops,
 )
 from .project import WorkspaceError, is_text, list_files, safe_rel
+from .refcheck import RefCheck
 
 MAX_STEPS = 30            # model turns per round; another round follows only if this one changed something
 MAX_TOTAL_STEPS = 120     # hard limit per request, however much it changes
@@ -117,7 +119,7 @@ class Workspace:
     """The project as the model sees it: a copy in memory, changed only by tool calls."""
 
     def __init__(self, run: str, state: dict, old: dict, span: list | None, job, *,
-                 edit_requested=False, named=(), kit="", shown=None):
+                 edit_requested=False, named=(), kit="", shown=None, refs: RefCheck | None = None):
         self.run, self.state, self.job, self.span = run, state, job, span
         self.edit_requested, self.kit = edit_requested, kit
         self.named = named
@@ -125,6 +127,8 @@ class Workspace:
         self.old, self.files, self.main = old, dict(old), state["main"]
         # files that aren't (editable) text: path now -> path in the project on disk
         self.others = {f["path"]: f["path"] for f in list_files(run) if f["path"] not in old}
+        self.refs = refs or RefCheck(old)
+        self.origins: dict[str, str] = {}   # moved text files: path now -> path in the project
         self.notes: list[str] = []       # for the author, e.g. which references were added
         self.ops: list[str] = []         # file operations that happened, in order
         self.steps: list[str] = []       # shown while the model works
@@ -295,7 +299,20 @@ class Workspace:
         self._step(f"Editing {rel}…", f"Edited {rel}")
         self.job.tool_edit = {"index": len(self.steps), "path": rel, "search": old[:20000],
                               "replace": new[:20000], "complete": True}
-        return f"Edited {rel}."
+        return f"Edited {rel}." + self._verified(rel)
+
+    def _verified(self, rel: str) -> str:
+        """Take references nobody verified out of a file the model just wrote, and tell it how to add real ones."""
+        files, removed, kept = self.refs.clean({rel: self.files[rel]})
+        self.files[rel] = files[rel]
+        said = ""
+        if removed:
+            said += (" Removed from it, because they are not verified papers: " + ", ".join(e["key"] for e in removed)
+                     + ". Don't write bibliography entries yourself: call find_papers with the exact titles, which "
+                       "adds the papers that exist, and cite the keys it returns.")
+        if kept:
+            said += (f" The details of {', '.join(kept)} were put back: change them only to what the author gave you.")
+        return said
 
     def _closest(self, rel: str, old: str) -> str:
         key = next((l.strip() for l in old.splitlines() if l.strip()), "")
@@ -323,7 +340,7 @@ class Workspace:
         self.files[rel] = text if not text or text.endswith("\n") else text + "\n"
         self._touch(rel)
         self._step(f"Writing {rel}…", f"Wrote {rel}")
-        return f"{'Replaced the content of' if before is not None else 'Created'} {rel} ({len(text):,} characters)."
+        return f"{'Replaced the content of' if before is not None else 'Created'} {rel} ({len(text):,} characters)." + self._verified(rel)
 
     def t_append_to_file(self, args) -> str:
         rel = self._text_path(args)
@@ -335,10 +352,10 @@ class Workspace:
         self.files[rel] = before + sep + (text if text.endswith("\n") else text + "\n")
         self._touch(rel)
         self._step(f"Writing {rel}…", f"Added to {rel}")
-        return f"Added {len(text):,} characters to {rel}; it now has {len(self.files[rel]):,}."
+        return f"Added {len(text):,} characters to {rel}; it now has {len(self.files[rel]):,}." + self._verified(rel)
 
     def _file_op(self, kind: str, src: str, dst: str = "") -> str:
-        files, moves, _, notes, _ = plan_file_ops([(kind, src, dst)], self.files, set(self.others), self.main)
+        files, moves, _, notes, _ = plan_file_ops([(kind, src, dst)], self.files, set(self.others), self.main, self.origins)
         said = notes[0] if notes else f"{src} and {dst} are the same path, so nothing was changed."
         if not said.startswith(("Moved", "Copied", "Deleted")):
             return "Error: " + said
@@ -388,16 +405,13 @@ class Workspace:
         out = []
         if found["added"]:
             self.files[found["bib"]] = found["bib_text"]
-            self.notes.append(f"Added {len(found['added'])} verified reference(s) to {found['bib']}: " +
-                              "; ".join(f"{p['title']} ({p['year']})" for p in found["added"]) + ".")
+            self.refs.trust(references.make_bibtex(found["added"]))
             out += [f"{p['citation_key']}: {p['title']} ({p['year']}). Abstract: {p['abstract']}" for p in found["added"]]
         out += [f"{k}: {t} (already in the bibliography)" for k, t in found["already"]]
+        self.notes += _found_notes(found)
         if found.get("blocked"):
-            self.notes.append(found["blocked"] + " No papers were added or cited.")
             return "Error: " + found["blocked"]
         if found["missing"]:
-            self.notes.append(f"Couldn't find {len(found['missing'])} suggested paper(s) on Semantic Scholar or "
-                              "OpenAlex, so they weren't cited: " + "; ".join(found["missing"]) + ".")
             out.append("Not found, do not cite: " + "; ".join(found["missing"]))
         return (f"Available keys (the entries are in {found['bib']} already):\n" if found["added"] or found["already"]
                 else "") + "\n".join(out)

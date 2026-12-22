@@ -1021,7 +1021,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
     const r = await fetch(`/api/projects/${ed.id}${path}`, opts);
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "Something went wrong.");
+    if (!r.ok) throw Object.assign(new Error(typeof d.detail === "string" ? d.detail : "Something went wrong."), { status: r.status });
     return d;
   }
   async function apiGet(path) {
@@ -2264,6 +2264,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     body.textContent = "Comparing…";
     let d;
     try { d = await apiGet(`/compare?a=${a}&b=${b}`); } catch (err) { body.textContent = err.message; return; }
+    if (a !== Number($("cmpFrom").value) || b !== Number($("cmpTo").value)) return;   // other versions were chosen meanwhile
     body.innerHTML = "";
     $("cmpHint").textContent = d.changes.length
       ? `${d.changes.length} changed part${d.changes.length > 1 ? "s" : ""}. Red was removed, green was added.` + (b === 0 ? ` "Bring back" restores that part from v${a} and keeps everything else.` : "")
@@ -2284,10 +2285,10 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
         btn.addEventListener("click", async () => {
           if (ed.dirty && !(await saveFile(false))) return;
           try {
-            ed.data = await api("/restore-part", { version: a, change: c.id });
+            ed.data = await api("/restore-part", { version: a, key: c.key, line: c.line });
             renderEditor(); await refreshOpen(); showCompare();
             if (ed.data.latex.engine) compile();
-          } catch (err) { alert(err.message); }
+          } catch (err) { alert(err.message); if (err.status === 409) showCompare(); }  // the files changed since: compare again
         });
         foot.appendChild(btn);
       }
@@ -3041,8 +3042,11 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       const r = await fetch(`/api/projects/${ed.id}/file`, { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ path, text, base: ed.openText, by: me.name, force }) });
       const d = await r.json().catch(() => ({}));
-      if (r.status === 409 && !force && /changed by someone else/.test(d.detail || "")) {
-        if (!confirm(`${d.detail}\n\nOK: save your version over theirs (theirs stays in the version history).\nCancel: keep editing without saving.`)) return false;
+      const gone = /no longer exists/.test(d.detail || "");   // renamed, moved or deleted since it was opened
+      if (r.status === 409 && !force && (gone || /changed by someone else/.test(d.detail || ""))) {
+        const ok = gone ? `create ${path} again with your text (you then have both files, if it was renamed)`
+          : "save your version over theirs (theirs stays in the version history)";
+        if (!confirm(`${d.detail}\n\nOK: ${ok}.\nCancel: keep editing without saving.`)) return false;
         return await saveFile(compileAfter, true);
       }
       if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "Something went wrong.");
@@ -3292,7 +3296,8 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       const row = document.createElement("div"); row.className = "change" + (c.undone ? " undone" : "");
       const head = document.createElement("div"); head.className = "change-head";
       const where = document.createElement("a"); where.href = "#";
-      where.textContent = c.created ? `${c.file} (new file)` : `${c.file}, line ${c.line}`;
+      where.textContent = c.moved_from ? `${c.moved_from} moved to ${c.file}${c.old !== c.new ? ", with edits" : ""}`
+        : c.created ? `${c.file} (new file)` : `${c.file}, line ${c.line}`;
       where.addEventListener("click", (e) => { e.preventDefault(); if (fileInfo(c.file)) openFile(c.file, { line: c.line }); });
       head.appendChild(where);
       if (c.undone || c.accepted) {
@@ -3309,8 +3314,8 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       }
       row.appendChild(head);
       if (c.why) { const w = document.createElement("div"); w.className = "change-why"; w.textContent = c.why; row.appendChild(w); }
-      if (c.old && !c.created) { const o = document.createElement("div"); o.className = "change-old"; o.textContent = c.old.slice(0, 600); row.appendChild(o); }
-      if (c.new) { const n = document.createElement("div"); n.className = "change-new"; n.textContent = c.new.slice(0, 600); row.appendChild(n); }
+      if (c.old && !c.created && !c.moved_from) { const o = document.createElement("div"); o.className = "change-old"; o.textContent = c.old.slice(0, 600); row.appendChild(o); }
+      if (c.new && !c.moved_from) { const n = document.createElement("div"); n.className = "change-new"; n.textContent = c.new.slice(0, 600); row.appendChild(n); }
       if (c.numbers?.length) {
         const w = document.createElement("div"); w.className = "change-warn";
         w.textContent = `Check: ${c.numbers.join(", ")} (not in your notes or results)`;

@@ -1,7 +1,9 @@
 """Projects on disk: paths, the file list, state, versions, listing, and changes made by hand."""
 
+import contextlib
 import difflib
 import functools
+import hashlib
 import json
 import os
 import posixpath
@@ -44,6 +46,19 @@ def _locked(fn):
         with locking.project_lock(run):
             return fn(run, *args, **kwargs)
     return wrapper
+
+
+@contextlib.contextmanager
+def _all_or_nothing(run: str, what: str, paths, results: dict | None = None):
+    """A change to several project files (paths) and the history, inside the project's lock: an error or a crash part
+    way puts everything back as it was."""
+    journal.begin(run, what, [], results, blobs=["paper/" + rel for rel in paths])
+    try:
+        yield
+        journal.done(run)
+    except BaseException:
+        journal.rollback(run)
+        raise
 
 
 # --------------------------------------------------------------------------- #
@@ -100,6 +115,37 @@ def _write(path: str, text: str):
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     os.replace(tmp, path)
+
+
+def _write_bytes(path: str, data: bytes):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise
+
+
+def _size(text: str) -> int:
+    """Bytes the text takes in its file."""
+    return len(text.encode("utf-8", "surrogatepass"))
+
+
+def _put_files(run: str, texts: dict[str, str], removed=()) -> None:
+    """Write and remove text files. Removing goes first and names get the spelling asked for, so a file that only
+    changes between upper and lower case is never removed after it was written."""
+    paper = _paper(run)
+    for rel in removed:
+        if journal.on_disk(paper, rel) == rel:
+            os.remove(_abs(run, rel))
+    drop_empty_folders(run, removed)
+    for rel, text in texts.items():
+        journal.match_case(paper, rel)
+        _write(_abs(run, rel), text)
 
 
 def _all_files(run: str) -> list[str]:
@@ -527,7 +573,7 @@ def doc_info(run: str) -> dict:
 # Outline, word counts, version comparison and comments
 # --------------------------------------------------------------------------- #
 _HEAD_RE = re.compile(r"\\(section|subsection|subsubsection)(\*?)\s*(?:\[[^\]]*\])?\s*\{")
-_SKIP_CMD_RE = re.compile(r"\\(?:cite[a-zA-Z]*|[cC]ref|ref|eqref|autoref|label|input|include|includegraphics|bibliography\w*"
+_SKIP_CMD_RE = re.compile(r"\\(?:[a-zA-Z]*[cC]ite[a-zA-Z]*|[cC]ref|ref|eqref|autoref|label|input|include|includegraphics|bibliography\w*"
                           r"|usepackage|documentclass|begin|end)\*?(?:\[[^\]]*\])*(?:\{[^{}]*\})?")
 
 
@@ -606,25 +652,47 @@ def outline(run: str) -> dict:
     return {"items": items, "words": total[0], "template": name, "limit": config.PAGE_LIMITS.get(name)}
 
 
+def _change_key(change: dict) -> str:
+    """Identifies what a changed block says, wherever it is in the file: its path, texts and surrounding lines."""
+    kind = "created" if change.get("created") else "deleted" if change.get("deleted") else "changed"
+    parts = [kind, change["file"], change["old"], change["new"], change["before"], change["after"]]
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:20]
+
+
 def compare_versions(run: str, a: int, b: int = 0) -> dict:
-    """What changed from version a to version b (0 = the files as they are now): changed blocks per file."""
+    """What changed from version a to version b (0 = the files as they are now): changed blocks per file. Each has
+    a "key", which restore_part() needs to put back that very change."""
     old, _ = _read_version(run, a)
     new = _snapshot(run) if not b else _read_version(run, b)[0]
     changes = guards.hunks(old, new)
     for path in sorted(set(old) - set(new)):
         changes.append({"id": len(changes) + 1, "file": path, "line": 1, "old": old[path], "new": "", "before": [],
                         "after": [], "deleted": True, "removed": old[path].count("\n") + 1, "added": 0})
+    for change in changes:
+        change["key"] = _change_key(change)
     return {"a": a, "b": b, "changes": changes}
 
 
 @_locked
-def restore_part(run: str, version: int, change_id: int) -> dict:
-    """Put one changed block back the way it was in an earlier version, leaving everything else as it is now."""
+def restore_part(run: str, version: int, key: str, line: int = 0) -> dict:
+    """Put one changed block back the way it was in an earlier version, leaving everything else as it is now. key and
+    line: the change as compare_versions() showed it. When the files have changed so that it isn't there any more, or
+    the same change is in several places and none is at that line, nothing is restored (409)."""
     state = load_state(run)
-    change = next((c for c in compare_versions(run, version)["changes"] if c["id"] == change_id), None)
-    if not change:
+    found = [c for c in compare_versions(run, version)["changes"] if c["key"] == key]
+    if len(found) > 1:
+        found = [c for c in found if c["line"] == line]
+    if len(found) != 1:
         raise WorkspaceError("That part has changed since. Compare the versions again.", 409)
+    change = found[0]
     rel = safe_rel(change["file"])
+    if change.get("deleted") or change.get("created"):
+        then = _read_version(run, version)[0]
+        now = journal.on_disk(_paper(run), rel)
+        renamed = [p for p in then if p != rel and journal.on_disk(_paper(run), p) == rel]
+        if (now and now != rel) or renamed:
+            raise WorkspaceError(f"Only upper and lower case differ between {rel} and {now if now != rel else renamed[0]}"
+                                 ", which are the same file on this computer. Rename the file in the Files pane.", 409)
     if change.get("deleted"):
         _write(_abs(run, rel), change["old"])
     elif change.get("created"):
@@ -713,12 +781,19 @@ def _check_main(state: dict, rel: str, text: str):
 @_locked
 def save_file(run: str, rel: str, text: str, base: str | None = None, by: str = "", force: bool = False) -> dict:
     """Save the editor's text. base: the text the editor started from. If the file changed on disk since (another
-    person, the chat), both are merged; changes to the same lines are refused (409) unless force."""
+    person, the chat), both are merged; changes to the same lines are refused (409) unless force. A file that was
+    there when the editor started (base) and is gone now is refused too: saving would bring it back beside its new
+    name. force creates it on purpose."""
     state = load_state(run)
     rel = safe_rel(rel)
     if not is_text(rel):
         raise WorkspaceError(f"'{rel}' can't be edited as text.")
     text = text.replace("\r\n", "\n")
+    actual = journal.on_disk(_paper(run), rel)
+    if base is not None and actual != rel and not force:
+        raise WorkspaceError(f"{rel} no longer exists: it was renamed, moved or deleted while you edited it"
+                             + (f" (it is {actual} now)" if actual else "") + ". Your text was not saved.", 409)
+    rel = actual or rel    # the same file under another upper/lower case spelling
     path = _abs(run, rel)
     current = _read(path) if os.path.exists(path) else None
     if base is not None and current is not None and not force:
@@ -727,6 +802,9 @@ def save_file(run: str, rel: str, text: str, base: str | None = None, by: str = 
             raise WorkspaceError(f"{rel} was changed by someone else while you edited it, on the same lines as your "
                                  "changes.", 409)
         text = merged
+    if _size(text) > MAX_TEXT:   # it would be left out of the versions and couldn't be opened again
+        raise WorkspaceError(f"{rel} would be {_size(text) / 1e6:.1f} MB. The editor saves text files up to "
+                             f"{MAX_TEXT / 1e6:g} MB, so it was not saved. Split it into smaller files.", 413)
     _check_main(state, rel, text)
     if current != text:
         _write(path, text)
@@ -821,24 +899,41 @@ def copy_file(run: str, rel: str, new_rel: str) -> dict:
 
 @_locked
 def upload(run: str, uploads: list[tuple[str, bytes]], folder: str = "") -> dict:
+    """Add files, replacing those with the same path: all of them or, when one can't be written, none."""
     state = load_state(run)
     if not uploads:
         raise WorkspaceError("Choose at least one file.")
     if sum(len(d) for _, d in uploads) > MAX_UPLOAD:
         raise WorkspaceError("The upload is larger than 50 MB.")
     folder = safe_rel(folder) if folder.strip("/ ") else ""
-    names = []
-    for name, data in uploads:
+    paper, files, replaced = _paper(run), {}, []
+    for name, data in uploads:    # check every name before anything is written
         rel = safe_rel(posixpath.join(folder, name.replace("\\", "/"))) if folder else safe_rel(name)
-        path = _abs(run, rel)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as f:
-            f.write(data)
-        names.append(rel)
-    n = _commit(run, state, f"Uploaded {len(names)} file(s)")
-    shown = ", ".join(names[:4]) + (f" and {len(names) - 4} more" if len(names) > 4 else "")
-    _event(state, f"Uploaded {shown} (version {n}).", n)
-    save_state(run, state)
+        actual = journal.on_disk(paper, rel)
+        if actual and os.path.isdir(_abs(run, actual)):
+            raise WorkspaceError(f"'{rel}' is a folder in this project, so nothing was uploaded.")
+        rel = actual or rel       # a file that is there keeps its upper/lower case spelling
+        if rel.casefold() in {p.casefold() for p in files}:
+            raise WorkspaceError(f"Two of the files would be saved as '{rel}', so nothing was uploaded.")
+        if actual and not is_text(rel):
+            replaced.append(rel)
+        files[rel] = data
+    parents = {p[:i] for p in files for i, ch in enumerate(p) if ch == "/"}
+    for parent in sorted(parents):
+        if os.path.isfile(_abs(run, parent)) or parent.casefold() in {p.casefold() for p in files}:
+            raise WorkspaceError(f"'{parent}' is a file, so nothing can be put in it. Nothing was uploaded.")
+    names = list(files)
+    try:
+        with _all_or_nothing(run, "an upload", names):
+            for rel, data in files.items():
+                _write_bytes(_abs(run, rel), data)
+            n = _commit(run, state, f"Uploaded {len(names)} file(s)")
+            shown = ", ".join(names[:4]) + (f" and {len(names) - 4} more" if len(names) > 4 else "")
+            lost = f" Undo can't bring back the old {', '.join(replaced[:4])}." if replaced else ""
+            _event(state, f"Uploaded {shown} (version {n}).{lost}", n)
+            save_state(run, state)
+    except OSError as e:
+        raise WorkspaceError(f"Couldn't write the files ({e.strerror or e}), so nothing was uploaded.", 409)
     return summary(run)
 
 
@@ -848,11 +943,23 @@ def set_main(run: str, rel: str) -> dict:
     rel = safe_rel(rel)
     if not rel.lower().endswith(".tex") or not os.path.isfile(_abs(run, rel)):
         raise WorkspaceError("Choose a .tex file.")
+    rel = journal.on_disk(_paper(run), rel) or rel
     if rel != state["main"]:
-        state["main"], state["compile"] = rel, None
-        _event(state, f"Main file is now {rel}.")
+        _use_main(run, state, rel)
+        n = _commit(run, state, f"Main file: {rel}")
+        _event(state, f"Main file is now {rel} (version {n}).", n)
         save_state(run, state)
     return summary(run)
+
+
+def _use_main(run: str, state: dict, rel: str) -> None:
+    """Make another file the main file. What is known about the PDF was about the file before it."""
+    old, new = _pdf_for(run, state["main"]), _pdf_for(run, rel)
+    state["main"], state["compile"], state["pdf_version"] = rel, None, None
+    if old == new:   # a/main.tex and b/main.tex both build main.pdf: the one there shows the other paper
+        for ext in (".pdf", ".aux", ".synctex.gz"):
+            with contextlib.suppress(OSError):
+                os.remove(os.path.splitext(new)[0] + ext)
 
 
 @_locked
@@ -889,18 +996,18 @@ def restore(run: str, n: int, text_only: bool = False) -> dict:
         added_later = sorted(names[sid] for sid in current_results if sid not in target)
     current = _snapshot(run)
     touched = sorted(set(files) | (set(current) if complete else set()))
-    journal.begin(run, f"restoring version {n}", ["paper/" + rel for rel in touched],
-                  {sid: current_results[sid] for sid in changes})
-    try:
-        for rel, text in files.items():
-            _write(_abs(run, rel), text)
-        if entry.get("main") in files:  # the main file of that version (a chat may have moved it since)
-            state["main"] = entry["main"]
-        if complete:
-            for rel in current:
-                if rel not in files and rel != state["main"]:
-                    os.remove(_abs(run, rel))
-                    drop_empty_folders(run, [rel])
+    with _all_or_nothing(run, f"restoring version {n}", touched, {sid: current_results[sid] for sid in changes}):
+        for rel in files:   # main.tex and Main.tex can be one file: give it the version's spelling first
+            journal.match_case(_paper(run), rel)
+        if entry.get("main") in files and entry["main"] != state["main"]:
+            _use_main(run, state, entry["main"])  # that version's main file (it may have been moved or changed since)
+        gone = [rel for rel in _snapshot(run) if rel not in files and rel != state["main"]] if complete else []
+        _put_files(run, files, gone)
+        there = set(_all_files(run))
+        wrong = [rel for rel, text in files.items() if rel not in there or _read(_abs(run, rel)) != text]
+        if wrong or there.intersection(gone):
+            raise WorkspaceError(f"Version {n} couldn't be put back completely ({', '.join(wrong + gone)[:200]}), so "
+                                 "nothing was restored. Close other programs that have the files open and try again.", 409)
         for sid, snap in changes.items():
             store.activate(sid, snap, notify=False)
         if state["main"] not in files and complete:
@@ -915,10 +1022,6 @@ def restore(run: str, n: int, text_only: bool = False) -> dict:
         what = " and its results" if changes else ""
         _event(state, f"Went back to version {n}{what} (saved as version {m}).{note}", m)
         save_state(run, state)
-        journal.done(run)
-    except BaseException:
-        journal.rollback(run)
-        raise
     if store:
         from ..verification import report as vreport   # the findings must describe the restored text and results
         vreport.verify_project(run)
@@ -931,7 +1034,8 @@ def restore(run: str, n: int, text_only: bool = False) -> dict:
 
 @_locked
 def undo_change(run: str, version: int, change_id: int) -> dict:
-    """Undo one change of an AI edit (one block of lines), leaving the edit's other changes and later work alone."""
+    """Undo one change of an AI edit (one block of lines, a new file or a moved file), leaving the edit's other
+    changes and later work alone. A new or moved file that was edited since stays as it is (409)."""
     state = load_state(run)
     msg = next((m for m in state["messages"] if m.get("role") == "assistant" and m.get("version") == version), None)
     change = next((c for c in (msg or {}).get("changes") or [] if c.get("id") == change_id), None)
@@ -941,26 +1045,55 @@ def undo_change(run: str, version: int, change_id: int) -> dict:
         raise WorkspaceError("That change was already undone.", 409)
     rel = safe_rel(change["file"])
     path = _abs(run, rel)
-    if change.get("created"):
+    if journal.on_disk(_paper(run), rel) != rel or not os.path.isfile(path):
+        raise WorkspaceError(f"'{rel}' no longer exists.", 404)
+    source, source_text = _moved_from(run, msg or {}, change)
+    if (source or change.get("created")) and _read(path) != change["new"]:
+        raise WorkspaceError(f"{rel} has been edited since, so {'moving it back' if source else 'removing it'} would "
+                             "lose that work. Use the version history, or delete it in the Files pane.", 409)
+    what = f"Undid a change in {rel}"
+    said = f"Undid one change in {rel}, line {change['line']}"
+    if source:
+        there = journal.on_disk(_paper(run), source)
+        if there and there != rel:
+            raise WorkspaceError(f"{source} exists again, so {rel} can't be moved back to it.", 409)
+        texts, gone = {source: source_text}, [rel]
+        what = said = f"Moved {rel} back to {source}"
+    elif change.get("created"):
         if rel == state["main"]:
             raise WorkspaceError("This file is now the main file, so it can't be removed.")
-        if not os.path.isfile(path):
-            raise WorkspaceError(f"'{rel}' no longer exists.", 404)
-        os.remove(path)
+        texts, gone = {}, [rel]
     else:
-        if not os.path.isfile(path):
-            raise WorkspaceError(f"'{rel}' no longer exists.", 404)
         text = guards.revert(_read(path), change)
         if text is None:
             raise WorkspaceError("That part of the file has been edited since, so this change can't be undone on its "
                                  "own. Use the version history instead.", 409)
         _check_main(state, rel, text)
-        _write(path, text)
-    change["undone"] = True
-    n = _commit(run, state, f"Undid a change in {rel}")
-    _event(state, f"Undid one change in {rel}, line {change['line']} (version {n}).", n)
-    save_state(run, state)
+        texts, gone = {rel: text}, []
+    with _all_or_nothing(run, "undoing a change", [*texts, *gone]):
+        _put_files(run, texts, gone)
+        if source and state["main"] == rel:
+            state["main"], state["compile"] = source, None
+        change["undone"] = True
+        n = _commit(run, state, what)
+        _event(state, f"{said} (version {n}).", n)
+        save_state(run, state)
     return summary(run)
+
+
+def _moved_from(run: str, msg: dict, change: dict) -> tuple[str, str]:
+    """(where the chat moved this file from, its text there), or ("", "") when the change isn't a move. Replies saved
+    before moves were recorded list the file as new; the versions around the reply still tell."""
+    if change.get("moved_from"):
+        return safe_rel(change["moved_from"]), change["old"]
+    if not change.get("created") or not msg.get("prev_version"):
+        return "", ""
+    try:
+        before, after = _read_version(run, msg["prev_version"])[0], _read_version(run, msg["version"])[0]
+    except WorkspaceError:
+        return "", ""
+    same = [p for p, text in before.items() if p not in after and text == change["new"] and text.strip()]
+    return (same[0], before[same[0]]) if len(same) == 1 else ("", "")
 
 
 @_locked

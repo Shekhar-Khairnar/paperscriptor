@@ -1,11 +1,16 @@
 """A recovery journal for changes that write several things at once: paper files, the active results, the
-version history and a refresh's status. Used by results refreshes (apply, undo) and by restoring a version.
+version history and a refresh's status. Used by results refreshes (apply, undo), restoring a version, chat edits,
+uploads and undoing one change.
 
 The rule is simple: until done() removes the journal, the change hasn't happened. begin() saves everything the
 change may write, as it was (a file that didn't exist is saved as None). If the process stops before done(), even
 right after its last write, recover() puts every one of those back, makes the saved results active again and
 removes version files the history doesn't list, so the files, results, history and status agree. Recovering twice
-gives the same state, and an interrupted recovery can run again.
+gives the same state, and an interrupted recovery can run again. Files that aren't text (figures, PDFs) are kept as
+copies in workspace/journal_files.
+
+Names are compared as the disk spells them: on Windows and macOS main.tex and Main.tex are one file, and a name in
+another case than the one on disk counts as a file that doesn't exist.
 
 begin() and done() are called while holding the project's lock, and recover() takes it, so a journal another
 thread or process is still working on is never mistaken for an interrupted one. A journal that can't be read or
@@ -17,6 +22,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import time
 from typing import Any
 
@@ -24,6 +30,7 @@ from . import locking
 
 NAME = os.path.join("workspace", "journal.json")
 STATE = "workspace/state.json"
+BLOBS = os.path.join("workspace", "journal_files")
 
 
 def path(run: str) -> str:
@@ -39,6 +46,32 @@ def _full(run: str, rel: str) -> str:
     if rel.startswith("/") or ".." in rel.split("/") or ":" in rel:
         raise ValueError(f"bad journal path {rel!r}")
     return os.path.join(run, *rel.split("/"))
+
+
+def on_disk(root: str, rel: str) -> str | None:
+    """How the disk spells rel (a path under root), or None when there is no such file or folder. The answer differs
+    from rel only in upper and lower case, and only on systems where both spellings are the same file."""
+    if not os.path.exists(os.path.join(root, *rel.split("/"))):
+        return None
+    out: list[str] = []
+    for part in rel.split("/"):
+        names = os.listdir(os.path.join(root, *out))
+        if part not in names:   # not listed in any case: the system matches names in yet another way, so trust it
+            part = next((n for n in names if n.casefold() == part.casefold()), part)
+        out.append(part)
+    return "/".join(out)
+
+
+def match_case(root: str, rel: str) -> None:
+    """Rename a file or folder that exists under another upper/lower case spelling of rel to rel."""
+    actual = on_disk(root, rel)
+    if actual is None or actual == rel:
+        return
+    want, have = rel.split("/"), actual.split("/")
+    for i, name in enumerate(want):
+        if have[i] != name:
+            folder = os.path.join(root, *want[:i])
+            os.rename(os.path.join(folder, have[i]), os.path.join(folder, name))
 
 
 def _read(full: str) -> str | None:
@@ -69,14 +102,33 @@ def _max_version(state_text: str | None) -> int:
         return 0
 
 
-def begin(run: str, what: str, files: list[str], results: dict[str, str] | None = None) -> None:
-    """Save what a change may overwrite. files: paths relative to the project folder ("paper/main.tex",
-    "evidence/refresh/r_x.json"); the version history (workspace/state.json) is always saved. results: {source id:
-    snapshot id} to make active again on recovery."""
-    rels = sorted(set(files) | {STATE})
-    saved = {rel: _read(_full(run, rel)) for rel in rels}
-    data = {"what": what, "time": time.time(), "files": saved, "results": results or {},
-            "max_version": _max_version(saved[STATE])}
+def begin(run: str, what: str, files: list[str], results: dict[str, str] | None = None,
+          blobs: list[str] | None = None) -> None:
+    """Save what a change may overwrite. files: text files, as paths relative to the project folder
+    ("paper/main.tex", "evidence/refresh/r_x.json"); the version history (workspace/state.json) is always saved.
+    results: {source id: snapshot id} to make active again on recovery. blobs: files of any kind, saved as copies."""
+    def with_real(rels) -> set[str]:   # a file on disk under another spelling is saved under its own name too
+        return set(rels) | {real for real in (on_disk(run, rel) for rel in rels) if real}
+
+    rels = sorted(with_real(files) | {STATE})
+    saved = {rel: _read(_full(run, rel)) if on_disk(run, rel) == rel else None for rel in rels}
+    folder = os.path.join(run, BLOBS)
+    shutil.rmtree(folder, ignore_errors=True)     # left by a change that ended while its journal was removed
+    copies: dict[str, str | None] = {}
+    for i, rel in enumerate(sorted(with_real(blobs or []))):
+        copies[rel] = None
+        if on_disk(run, rel) == rel and os.path.isfile(_full(run, rel)):
+            os.makedirs(folder, exist_ok=True)
+            copies[rel] = f"{i:04d}"
+            shutil.copy2(_full(run, rel), os.path.join(folder, f"{i:04d}"))
+    new_folders = set()
+    for rel in [*rels, *copies]:
+        parent = rel.rpartition("/")[0]
+        while parent and not os.path.isdir(_full(run, parent)):
+            new_folders.add(parent)
+            parent = parent.rpartition("/")[0]
+    data = {"what": what, "time": time.time(), "files": saved, "results": results or {}, "blobs": copies,
+            "new_folders": sorted(new_folders, key=len, reverse=True), "max_version": _max_version(saved[STATE])}
     _put(path(run), json.dumps(data))
 
 
@@ -86,11 +138,30 @@ def done(run: str) -> None:
         os.remove(path(run))
     except FileNotFoundError:
         pass
+    shutil.rmtree(os.path.join(run, BLOBS), ignore_errors=True)
 
 
 def _rollback(run: str, data: dict[str, Any]) -> None:
+    blobs = data.get("blobs") or {}
+    # what didn't exist goes first: it may be a saved file under another upper/lower case spelling
+    for rel in [r for r, text in data["files"].items() if text is None] + [r for r, copy in blobs.items() if not copy]:
+        _put(_full(run, rel), None)
+    for folder in data.get("new_folders") or []:
+        try:
+            os.rmdir(_full(run, folder))          # only an empty folder
+        except OSError:
+            pass
     for rel, text in data["files"].items():
-        _put(_full(run, rel), text)
+        if text is not None:
+            match_case(run, rel)
+            _put(_full(run, rel), text)
+    for rel, copy in blobs.items():
+        if copy:
+            match_case(run, rel)
+            full = _full(run, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            shutil.copy2(os.path.join(run, BLOBS, copy), full + ".journal-tmp")
+            os.replace(full + ".journal-tmp", full)
     vdir = os.path.join(run, "workspace", "versions")
     if os.path.isdir(vdir):
         for name in os.listdir(vdir):

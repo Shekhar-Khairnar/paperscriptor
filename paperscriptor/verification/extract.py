@@ -18,13 +18,15 @@ MAX_FILES = 200
 # commands whose arguments are never prose (the command and its arguments are blanked)
 _NON_PROSE = ("label", "ref", "eqref", "autoref", "cref", "Cref", "pageref", "nameref", "cite", "citep", "citet",
               "citealp", "citealt", "citeauthor", "citeyear", "citenum", "parencite", "textcite", "autocite",
-              "nocite", "input", "include", "subfile", "includegraphics", "includepdf", "bibliography",
+              "nocite", "footcite", "footcitetext", "smartcite", "supercite", "fullcite", "footfullcite", "citetitle",
+              "citeyearpar", "Parencite", "Textcite", "Autocite", "input", "include", "subfile", "includegraphics", "includepdf", "bibliography",
               "bibliographystyle", "addbibresource", "usepackage", "RequirePackage", "documentclass", "url",
               "graphicspath", "setlength", "addtolength", "setcounter", "addtocounter", "hspace", "vspace",
               "fontsize", "linespread", "newcommand", "renewcommand", "providecommand", "DeclareMathOperator",
               "newenvironment", "renewenvironment", "def", "let", "newcounter", "hypersetup", "geometry",
               "begin", "end", "rule", "resizebox", "scalebox", "multicolumn", "multirow", "cmidrule", "cline",
               "arraystretch", "renewrobustcmd")
+_CITES_RE = re.compile(r"\\(?!nocite)[A-Za-z]*[cC]ite[A-Za-z]*")   # the sentence cites a paper
 _VERBATIM_ENVS = ("verbatim", "verbatim*", "lstlisting", "minted", "comment", "Verbatim", "alltt")
 _TABULAR_ENVS = ("tabular", "tabular*", "tabularx", "tabulary", "longtable", "array")
 _CMD_RE = re.compile(r"\\(" + "|".join(sorted(map(re.escape, _NON_PROSE), key=len, reverse=True)) + r")(?![A-Za-z])\*?")
@@ -389,7 +391,7 @@ def _scan_file(scan: Scan, path: str, text: str) -> None:
     prose = "".join(" " if taken[i] and blank[i] != "\n" else blank[i] for i in range(len(text)))
     for s, e in _sentences(prose, 0, len(prose)):
         unit = Unit(path, "sentence", s, e, prose[s:e], text[s:e], _line_of(text, s))
-        unit.cited = bool(re.search(r"\\(?:cite|citep|citet|citealp|parencite|textcite|autocite)\w*", text[s:e]))
+        unit.cited = bool(_CITES_RE.search(text[s:e]))
         unit.numbers = _numbers(prose[s:e], text[s:e], s)
         if unit.numbers or re.search(r"[A-Za-z]", unit.text):
             scan.units.append(unit)
@@ -410,7 +412,7 @@ def _captions(text, blank, path, a, b, scan, skip=None) -> tuple[list, list]:
             unit = Unit(path, "caption", s, e, blank[s:e], text[s:e], _line_of(text, s))
             unit.numbers = _numbers(blank[s:e], text[s:e], s)
             unit.layers = [("caption", full)]
-            unit.cited = bool(re.search(r"\\cite\w*", text[s:e]))
+            unit.cited = bool(_CITES_RE.search(text[s:e]))
             scan.units.append(unit)
             out.append(unit)
     return out, ranges

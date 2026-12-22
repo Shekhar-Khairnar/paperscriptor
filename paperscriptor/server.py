@@ -785,12 +785,13 @@ def project_compare(pid: str, a: int, b: int = 0):
 
 class RestorePartBody(BaseModel):
     version: int
-    change: int
+    key: str        # the change as the comparison showed it: refused (409) when it isn't there any more
+    line: int = 0
 
 
 @app.post("/api/projects/{pid}/restore-part")
 def project_restore_part(pid: str, body: RestorePartBody):
-    return _ws(workspace.restore_part, _run(pid), body.version, body.change)
+    return _ws(workspace.restore_part, _run(pid), body.version, body.key, body.line)
 
 
 # ----- evidence: results files kept as immutable snapshots (paperscriptor/evidence) -----

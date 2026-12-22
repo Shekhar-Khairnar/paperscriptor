@@ -1,5 +1,6 @@
 """Compiling: missing-figure placeholders, LaTeX errors, PDF<->source jumps (SyncTeX) and the .zip export."""
 
+import gzip
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ import zipfile
 
 from .. import latex, locking
 from .project import (
+    MAX_TEXT,
     WorkspaceError,
     _abs,
     _all_files,
@@ -19,6 +21,7 @@ from .project import (
     _pdf_for,
     _read,
     _snapshot,
+    is_text,
     load_state,
     safe_rel,
     save_state,
@@ -237,7 +240,65 @@ def compile_files(run: str, main: str, texts: dict[str, str], others: dict[str, 
     res = _compile_in(copy, main, missing, _make_placeholders(root, missing, os.path.join(root, "placeholders")))
     return {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
             "engine": res["engine"], "seconds": res["seconds"], "pdf": bool(res["pdf"]), "main": main,
-            "status": res.get("status") or ("ok" if res["pdf"] else "no_pdf")}
+            "missing": missing, "status": res.get("status") or ("ok" if res["pdf"] else "no_pdf")}
+
+
+DRAFT_DIR = "draft"
+
+
+def compile_draft(run: str, main: str, texts: dict[str, str], moves: dict[str, str], copies: dict[str, str]) -> dict:
+    """Compile what a chat reply would make of the project, without touching the project: texts are all its text
+    files, moves {from: to} and copies {to: from} apply to its other files. Returns a compile record like
+    compile_record(); publish_draft() puts its PDF in the project once the reply is saved."""
+    files = _all_files(run)
+    all_set, own_pdf = set(files), os.path.basename(_pdf_for(run, main))
+    others = {}
+    for rel in files:     # a PDF beside a .tex file of the same name can be a figure: only the paper's own is output
+        figure = rel.lower().endswith(".pdf") and rel != own_pdf
+        if rel not in texts and (figure or not _hidden(rel, all_set)) and not _versioned(run, rel):
+            others[moves.get(rel, rel)] = rel
+    others.update(copies)
+    record = compile_files(run, main, texts, others, name=DRAFT_DIR)
+    return {**record, "time": time.time(), "inputs": inputs_hash(texts, main, latex.engine())}
+
+
+def _versioned(run: str, rel: str) -> bool:
+    """A text file the editor works on (a larger one is only passed along)."""
+    return is_text(rel) and os.path.getsize(_abs(run, rel)) <= MAX_TEXT
+
+
+def publish_draft(run: str, record: dict) -> bool:
+    """Show the PDF of the last compile_draft() as the project's, with its labels and jumps to the source. The caller
+    holds the lock and has written the draft. False when the project isn't what was compiled (something else changed
+    meanwhile) or the PDF can't be replaced: the project then has to be compiled again."""
+    main = record["main"]
+    if record["inputs"] != inputs_hash(_snapshot(run), main, latex.engine()):
+        return False
+    if not record["pdf"]:
+        return True
+    draft = os.path.join(run, "build", DRAFT_DIR)
+    built, target = os.path.splitext(_pdf_for(draft, main))[0], os.path.splitext(_pdf_for(run, main))[0]
+    try:
+        if os.path.exists(built + ".synctex.gz"):    # it names the source files by their full paths
+            there = os.path.abspath(_paper(draft)).replace("\\", "/")
+            here = os.path.abspath(_paper(run)).replace("\\", "/")
+            with gzip.open(built + ".synctex.gz", "rt", encoding="utf-8", errors="surrogateescape", newline="") as f:
+                lines = f.read().split("\n")
+            for i, line in enumerate(lines):
+                if line.startswith("Input:"):
+                    tag, _, name = line[6:].partition(":")
+                    name = name.replace("\\", "/")
+                    if name.lower().startswith(there.lower() + "/"):
+                        lines[i] = f"Input:{tag}:{here}{name[len(there):]}"
+            with gzip.open(target + ".synctex.gz", "wt", encoding="utf-8", errors="surrogateescape", newline="") as f:
+                f.write("\n".join(lines))
+        if os.path.exists(built + ".aux"):
+            shutil.copyfile(built + ".aux", target + ".aux")
+        shutil.copyfile(built + ".pdf", target + ".pdf")
+        shutil.copyfile(built + ".pdf", os.path.join(run, "paper.pdf"))
+    except OSError:
+        return False
+    return True
 
 
 def _error_key(e: dict) -> tuple:

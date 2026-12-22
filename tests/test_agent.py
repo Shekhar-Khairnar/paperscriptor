@@ -168,7 +168,7 @@ def fake_compile(paper_dir, main="main.tex", timeout=600, search_dirs=()):
     src = open(os.path.join(paper_dir, main), encoding="utf-8").read()
     builds.append(paper_dir)
     errs = [{"file": main, "line": 3, "message": "Undefined control sequence."}] if "\\oops" in src else []
-    pdf = os.path.join(paper_dir, "out.pdf")
+    pdf = os.path.join(paper_dir, os.path.splitext(os.path.basename(main))[0] + ".pdf")
     if "\\nopdf" in src:
         return {"ok": False, "pdf": None, "engine": "fake", "errors": errs or [{"file": main, "line": 2, "message": "Missing begin."}],
                 "seconds": 0, "message": "no pdf", "status": "no_pdf"}

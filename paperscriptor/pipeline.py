@@ -19,11 +19,11 @@ import time
 import traceback
 import zipfile
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 
 import json_repair
 
-from . import frontmatter, guards, prompts, references
+from . import citations, frontmatter, guards, prompts, references
 from .llm import Cancelled, ImagesUnsupported, Job, LLM, LLMError, token_summary
 from .references import _make_key, _norm, make_bibtex
 
@@ -135,22 +135,9 @@ def close_commented_braces(tex: str) -> str:
     return "\n".join(lines)
 
 
-CITE_RE = re.compile(r"\\(cite[a-zA-Z]*\*?)(\[[^\]]*\])?(\[[^\]]*\])?\{([^}]*)\}")
-
-
 def fix_citations(tex: str, valid_keys: set, job: Job) -> str:
     """Drop \\cite keys that are not in references.bib so LaTeX compiles cleanly."""
-    dropped = set()
-
-    def repl(m):
-        keys = [k.strip() for k in m.group(4).split(",") if k.strip()]
-        keep = [k for k in keys if k in valid_keys]
-        dropped.update(k for k in keys if k not in valid_keys)
-        if not keep:
-            return ""
-        return f"\\{m.group(1)}{m.group(2) or ''}{m.group(3) or ''}{{{','.join(keep)}}}"
-
-    out = CITE_RE.sub(repl, tex)
+    out, dropped = citations.drop_unknown(tex, valid_keys)
     if dropped:
         job.log(f"  Removed {len(dropped)} citation key(s) that are not in the bibliography.")
     return out
@@ -202,6 +189,39 @@ def over_budget(job: Job, cfg: dict, share: float = 1.0) -> bool:
     """True once the run has spent `share` of its spending limit (0 or missing = no limit)."""
     budget = float(cfg.get("budget") or 0)
     return budget > 0 and job.cost >= budget * share
+
+
+SEARCHES_AT_ONCE = 6
+
+
+def _search(llm, job: Job, cfg: dict, searcher: str, tasks: list, outline: dict, cutoff: str) -> list:
+    """Run the literature searches, a few at a time: [(candidate, its search)]. The spending limit is checked before
+    each new search starts, so once 60% of it is spent only the searches already running are still paid for."""
+    found, waiting, running, done = [], list(tasks), {}, 0
+    with ThreadPoolExecutor(max_workers=SEARCHES_AT_ONCE) as ex:
+        while waiting or running:
+            if waiting and over_budget(job, cfg, 0.6):
+                job.log(f"  {'Stopping the search early' if done or running else 'Search skipped'}: ${job.cost:.2f} spent, "
+                        f"at least 60% of the ${float(cfg['budget']):.2f} spending limit. Writing continues with the "
+                        "papers found so far.")
+                waiting = []
+            while waiting and len(running) < SEARCHES_AT_ONCE:
+                task = waiting.pop(0)
+                running[ex.submit(discover_candidates, llm, searcher, task, outline, cutoff, cfg["use_web"])] = task
+            if not running:
+                break
+            for fut in wait(running, return_when=FIRST_COMPLETED).done:
+                task = running.pop(fut)
+                done += 1
+                try:
+                    found += [(c, task) for c in fut.result()]
+                except Cancelled:
+                    raise
+                except Exception as e:
+                    job.log(f"  Search failed for '{task['focus'][:60]}': {e}")
+                if done % 5 == 0 or done == len(tasks):
+                    job.log(f"  Searched {done}/{len(tasks)}, {len(found)} candidates so far (cost ${job.cost:.2f}).")
+    return found
 
 
 def collect_search_tasks(outline: dict) -> list:
@@ -481,7 +501,7 @@ def _apply_fixes(part: str, issues: list, sources: str = "", materials: str | No
             kept = {v for v, _ in guards.numbers_in(fix)}
             if len(fix) < 0.6 * len(old) or any(v not in kept for v, _ in guards.numbers_in(old)):
                 continue
-        cites = re.findall(r"\\cite[a-zA-Z]*\*?(?:\[[^\]]*\])*\{[^}]*\}", old)
+        cites = [old[c.start:c.end] for c in citations.find(old)]
         missing = [c for c in cites if c not in fix]
         if fix and missing and kind != "citation":  # never lose a citation while rewording (unless that is the fix)
             end = len(fix.rstrip(" .")) if fix.rstrip().endswith(".") else len(fix)
@@ -792,17 +812,19 @@ they are collected separately. If there are no problems, return empty lists."""
 
 
 def prune_bib(bib: str, tex: str) -> tuple[str, int]:
-    """Keep only bibliography entries that the paper cites. Returns (new_bib, removed_count)."""
-    cited = {k.strip() for m in CITE_RE.finditer(tex) for k in m.group(4).split(",") if k.strip()}
-    entries = [e for e in re.split(r"(?m)^(?=@\w+\s*\{)", bib) if e.strip()]
-    keep, removed = [], 0
-    for e in entries:
-        m = re.match(r"@\w+\s*\{\s*([^,\s]+)", e)
-        if m and m.group(1) not in cited:
-            removed += 1
-        else:
-            keep.append(e.strip() + "\n")
-    return "\n".join(keep), removed
+    """Keep only bibliography entries that the paper cites (or may cite). Returns (new_bib, removed_count)."""
+    return citations.prune(bib, tex)
+
+
+def _other_tex(paper_dir: str) -> list[str]:
+    """The template's other .tex files: they may cite papers too."""
+    out = []
+    for root, _, files in os.walk(paper_dir):
+        for name in files:
+            if name.lower().endswith(".tex") and os.path.join(root, name) != os.path.join(paper_dir, "main.tex"):
+                with open(os.path.join(root, name), encoding="utf-8", errors="replace") as f:
+                    out.append(f.read())
+    return out
 
 
 PLACEHOLDER_RE = re.compile(r"(?m)^\s*([A-Z][A-Za-z /-]{2,40}) here\.\s*$")
@@ -928,26 +950,7 @@ def _run(job: Job, cfg: dict):
         trimmed = f" (the {len(tasks)} most important of {len(planned)} planned, to keep cost down)" if len(tasks) < len(planned) else ""
         job.log(f"Step 2/6 · Literature agent: {len(tasks)} searches{trimmed} ({searcher}"
                 f"{', web search on, about $0.012 each' if cfg['use_web'] else ''})")
-        found, stopped = [], False
-        with ThreadPoolExecutor(max_workers=6) as ex:
-            futs = {ex.submit(discover_candidates, llm, searcher, t, outline, cutoff, cfg["use_web"]): t for t in tasks}
-            for i, fut in enumerate(as_completed(futs), 1):
-                t = futs[fut]
-                try:
-                    for c in fut.result():
-                        found.append((c, t))
-                except Cancelled:
-                    raise
-                except Exception as e:
-                    job.log(f"  Search failed for '{t['focus'][:60]}': {e}")
-                if i % 5 == 0 or i == len(tasks):
-                    job.log(f"  Searched {i}/{len(tasks)}, {len(found)} candidates so far (cost ${job.cost:.2f}).")
-                if not stopped and over_budget(job, cfg, 0.6):
-                    stopped = True
-                    for f in futs:
-                        f.cancel()
-                    job.log(f"  Stopping the search early: ${job.cost:.2f} spent, 60% of the ${float(cfg['budget']):.2f} "
-                            "spending limit. Writing continues with the papers found so far.")
+        found = _search(llm, job, cfg, searcher, tasks, outline, cutoff)
 
         # De-duplicate candidates before verifying them
         seen, unique = set(), []
@@ -1118,7 +1121,10 @@ Here are the input materials for the paper.
     job.step = "refining"
     rounds = int(cfg.get("refine_rounds") or 0)
     reviews = []
-    if rounds > 0:
+    if rounds > 0 and over_budget(job, cfg):
+        job.log(f"Step 4/6 · Review and refine skipped: ${job.cost:.2f} reached the ${float(cfg['budget']):.2f} "
+                "spending limit.")
+    elif rounds > 0:
         job.log(f"Step 4/6 · Review and refine ({rounds} round(s), {writer})")
         review = review_paper(llm, writer, current_tex)
         if review is None:
@@ -1172,6 +1178,10 @@ INSTRUCTION:
                 new_tex = locked(fix_citations(new_tex, set(citation_map), job), f"revision {i}")
                 worklog = extract_json(text.split("```latex")[0]) or {}
                 _write(os.path.join(run, "drafts", f"3_refined_v{i}.tex"), new_tex)
+                if over_budget(job, cfg):   # the revision itself used up the limit: it can't be compared any more
+                    job.log(f"  Round {i}: ${job.cost:.2f} reached the ${float(cfg['budget']):.2f} spending limit before "
+                            "the revision could be reviewed; keeping previous version.")
+                    break
                 new_review = review_paper(llm, writer, new_tex)
                 if new_review is None:
                     job.log(f"  Round {i}: reviewer failed; keeping previous version.")
@@ -1234,7 +1244,7 @@ INSTRUCTION:
     bib_path = os.path.join(paper_dir, "references.bib")
     if os.path.exists(bib_path):
         with open(bib_path, encoding="utf-8") as f:
-            pruned, removed = prune_bib(f.read(), current_tex)
+            pruned, removed = prune_bib(f.read(), "\n".join([current_tex, *_other_tex(paper_dir)]))
         if removed:
             _write(bib_path, pruned)
             job.log(f"  Bibliography trimmed to the {pruned.count('@')} papers the text cites ({removed} uncited removed).")
