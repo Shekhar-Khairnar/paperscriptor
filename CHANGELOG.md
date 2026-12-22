@@ -9,8 +9,9 @@
 
 ### PDF
 
-- Bold, italics and small caps are no longer lost in ICLR and CVPR papers compiled with Tectonic: the app brings the
-  Times fonts (TeX Gyre Termes). Papers compiled before need a new compile.
+- Papers compiled with Tectonic keep the fonts of their template, with bold, italics and small caps: the app brings
+  Times, Helvetica, Courier, Palatino, Charter, Utopia, the PT fonts, Inconsolata and others. Papers compiled before
+  need a new compile.
 - A notice names the fonts LaTeX couldn't find and replaced.
 
 ### Safer edits

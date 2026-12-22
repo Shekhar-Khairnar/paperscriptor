@@ -41,7 +41,7 @@ paperscriptor/
 ├── synctex.py         PDF ↔ source jumps
 ├── ingest.py          PDF / Word / zip import
 ├── config.py          paths and settings
-├── fonts/             Times for Tectonic (TeX Gyre Termes) and its font definition
+├── fonts/             template fonts for Tectonic, their definitions (tu*.fd) and licences
 ├── static/            index.html · css/app.css · js/ (app.js, visual.js)
 └── templates/         iclr2025 · cvpr2025 · nature
 tests/                 offline tests (fake model, fake LaTeX), fixtures/ (synthetic data)
@@ -54,6 +54,7 @@ pip install -e ".[dev]"
 python tests/run_all.py                    # offline: fake model, fake LaTeX, no API spend
 python tests/smoke_package.py --install    # builds the wheel and starts it from a new environment
 python tests/smoke_latex.py                # compiles a tiny document with your LaTeX engine
+python tests/smoke_latex.py --tectonic     # the same with Tectonic, plus every font in paperscriptor/fonts
 ```
 
 GitHub Actions runs the tests on Linux, Windows and macOS with Python 3.10 and 3.13, plus pyflakes, and Ruff and

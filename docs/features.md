@@ -142,7 +142,10 @@ Works with any LaTeX project, including Overleaf downloads.
 - CodeMirror editor, PDF.js preview that keeps your place, PDF ↔ source jumps (SyncTeX).
 - Compiles past errors like Overleaf, with clickable error lines. Missing figures become placeholders. When a build
   produces no PDF, the editor says so and names the version of the PDF still on screen.
-- Tectonic gets Times from the app (TeX Gyre Termes), so ICLR and CVPR papers keep their bold, italics and small caps.
+- Tectonic gets the fonts that common templates ask for from the app, so papers look as they do with MiKTeX or TeX Live:
+  Times, Helvetica, Courier, Palatino, New Century Schoolbook, Bookman, Avant Garde and Zapf Chancery (TeX Gyre),
+  Charter, Utopia, PT Sans, PT Sans Narrow, PT Serif, PT Mono and Inconsolata. The typewriter font of `txfonts` and
+  `pxfonts` becomes Latin Modern Mono. Rarer ones (Bera, KP, CM Bright, DejaVu, Gentium) are still replaced.
   When LaTeX still replaces a missing font, the editor, the command line and the run log say which one.
 - Every version of the whole project is saved with the results it used: restoring a version brings back both.
   A change cut short by a crash or power loss is rolled back the next time the project opens. Export a `.zip`
