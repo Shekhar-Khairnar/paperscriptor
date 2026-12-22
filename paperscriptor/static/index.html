@@ -256,6 +256,15 @@
           <label for="template_rules" style="margin-top:12px">Formatting rules <span style="font-weight:400;color:var(--muted)">(optional)</span></label>
           <textarea id="template_rules" style="min-height:90px" placeholder="e.g. 8 pages max excluding references, double-blind, abstract under 200 words"></textarea>
         </div>
+        <div class="field">
+          <label for="authors">Authors <span style="font-weight:400;color:var(--muted)">(optional)</span></label>
+          <textarea id="authors" name="authors" style="min-height:70px" aria-describedby="authors-hint" spellcheck="false"
+            placeholder="Ada Lovelace; Department of Computing, University of London, United Kingdom; ada@example.org"></textarea>
+          <p class="hint" id="authors-hint">One author per line: name; affiliation; email. They go into the template's own
+            author commands, so names, affiliations and emails sit where the venue's style puts them. Leave empty for a
+            double-blind submission: the template's placeholder stays. The title layout, fonts and the rest of the
+            front matter always come from the template, whatever the model writes.</p>
+        </div>
         <label class="check">
           <input type="checkbox" id="use_literature" checked>
           <span><b>Find and cite real papers</b><small>Suggested papers are checked against Semantic Scholar (OpenAlex as backup), and only papers that exist are cited. This adds a few minutes.</small></span>

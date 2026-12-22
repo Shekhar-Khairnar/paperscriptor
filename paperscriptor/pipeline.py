@@ -23,7 +23,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import json_repair
 
-from . import guards, prompts, references
+from . import frontmatter, guards, prompts, references
 from .llm import Cancelled, ImagesUnsupported, Job, LLM, LLMError, token_summary
 from .references import _make_key, _norm, make_bibtex
 
@@ -809,8 +809,8 @@ PLACEHOLDER_RE = re.compile(r"(?m)^\s*([A-Z][A-Za-z /-]{2,40}) here\.\s*$")
 AUTHOR_NOTE_RE = re.compile(r"\[AUTHOR:\s*([^\]]+)\]")
 
 
-def author_todo_md(tex: str, report: dict) -> str:
-    """A checklist of what only the authors can finish, for paper/TODO.md."""
+def author_todo_md(tex: str, report: dict, fmt: dict | None = None) -> str:
+    """A checklist of what only the authors can finish, for paper/TODO.md. fmt: the format check's result."""
     lines = tex.splitlines()
     fill = []
     for i, line in enumerate(lines, 1):
@@ -823,8 +823,13 @@ def author_todo_md(tex: str, report: dict) -> str:
            "finish them. The chat reads this file and will remind you of what is still open.", ""]
     if fill:
         out += ["## Fill in", ""] + fill + [""]
+    if fmt and fmt.get("open"):
+        out += ["## Template format", ""] + [f"- [ ] {t}" for t in fmt["open"]] + [""]
     if report.get("author_todo"):
         out += ["## Provide or check", ""] + [f"- [ ] {t}" for t in report["author_todo"][:20]] + [""]
+    if fmt and fmt.get("repaired"):
+        out += ["## Template format the drafts changed (put back automatically)", ""]
+        out += [f"- {t}" for t in fmt["repaired"][:15]] + [""]
     changed = [i for i in report.get("issues", []) if i.get("applied")]
     if changed:
         out += ["## Statements the fact check changed (please review)", ""]
@@ -876,6 +881,20 @@ def _run(job: Job, cfg: dict):
         guidelines = f.read()
     os.remove(os.path.join(paper_dir, "template.tex"))
     os.remove(os.path.join(paper_dir, "guidelines.md"))
+    # The template's front matter (class, packages, title block, authors) is kept by code after every step, and the
+    # rules lose their hand-typesetting instructions: the class and style files set fonts, sizes and the title layout.
+    lock = frontmatter.Lock(template_tex, cfg.get("authors") or [])
+    template_tex = lock.template
+    guidelines = frontmatter.layout_free(guidelines)
+    for note in [lock.filled] + lock.problems:
+        if note:
+            job.log(f"  {note}")
+
+    def locked(tex: str, step: str) -> str:
+        tex, fixed = lock.apply(tex)
+        if fixed:
+            job.log(f"  Template format ({step}): " + "; ".join(fixed) + ".")
+        return tex
 
     # ---------------- Step 1: Outline ----------------
     job.step = "outline"
@@ -1019,7 +1038,7 @@ def _run(job: Job, cfg: dict):
             "Generate the LaTeX for Introduction and Related Work sections.\n\n" + json.dumps(payload),
             label="Intro/Related Work",
         )
-        current_tex = fix_citations(current_tex, set(citation_map), job)
+        current_tex = locked(fix_citations(current_tex, set(citation_map), job), "Introduction")
         _write(os.path.join(run, "drafts", "1_intro_related_work.tex"), current_tex)
     else:
         job.log("Step 2/6 · Literature search skipped (turned off).")
@@ -1091,7 +1110,7 @@ Here are the input materials for the paper.
 {FIDELITY_RULES}"""
     current_tex = _latex_call(llm, job, writer, prompts.section_writing_agent_prompt, user,
                               images=image_paths, label="Section writing")
-    current_tex = fix_citations(current_tex, set(citation_map), job)
+    current_tex = locked(fix_citations(current_tex, set(citation_map), job), "full draft")
     _write(os.path.join(run, "drafts", "2_full_draft.tex"), current_tex)
     job.log("  Full draft written.")
 
@@ -1150,7 +1169,7 @@ INSTRUCTION:
                 if not new_tex:
                     job.log(f"  Round {i}: revision was not a complete LaTeX document; keeping previous version.")
                     continue
-                new_tex = fix_citations(new_tex, set(citation_map), job)
+                new_tex = locked(fix_citations(new_tex, set(citation_map), job), f"revision {i}")
                 worklog = extract_json(text.split("```latex")[0]) or {}
                 _write(os.path.join(run, "drafts", f"3_refined_v{i}.tex"), new_tex)
                 new_review = review_paper(llm, writer, new_tex)
@@ -1184,7 +1203,7 @@ INSTRUCTION:
         current_tex, edits = edit_paper(llm, job, writer, current_tex, log_md, figures, bib, idea, careful)
         current_tex = fix_citations(current_tex, set(citation_map), job)
         current_tex, report = check_claims(llm, job, writer, current_tex, idea, log_md, figures, careful)
-        current_tex = fix_citations(current_tex, set(citation_map), job)
+        current_tex = locked(fix_citations(current_tex, set(citation_map), job), "fact check")
         kinds = {}
         for i in report["issues"]:
             if i.get("applied"):
@@ -1203,6 +1222,11 @@ INSTRUCTION:
     # ---------------- Step 6: Package ----------------
     job.step = "packaging"
     job.log("Step 6/6 · Packaging the LaTeX project")
+    current_tex = locked(current_tex, "final")
+    fmt = {"repaired": lock.notes, "open": lock.check(current_tex)}
+    _write(os.path.join(run, "format_check.json"), json.dumps(fmt, indent=2))
+    job.log(f"  Format check: the template's front matter is in place ({len(lock.notes)} repair(s) over the run); "
+            f"{len(fmt['open'])} item(s) for you in TODO.md.")
     current_tex, added = add_missing_packages(current_tex)
     if added:
         job.log(f"  Added the packages the text uses: {', '.join(added)}.")
@@ -1214,7 +1238,7 @@ INSTRUCTION:
         if removed:
             _write(bib_path, pruned)
             job.log(f"  Bibliography trimmed to the {pruned.count('@')} papers the text cites ({removed} uncited removed).")
-    todo = add_contradictions(author_todo_md(current_tex, report), results_check(run, job))
+    todo = add_contradictions(author_todo_md(current_tex, report, fmt), results_check(run, job))
     _write(os.path.join(paper_dir, "TODO.md"), todo)
     job.files["main.tex"] = os.path.join(paper_dir, "main.tex")
     job.files["references.bib"] = os.path.join(paper_dir, "references.bib")

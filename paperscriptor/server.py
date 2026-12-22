@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import writing_guides
-from . import config, ingest, journal, latex, llm, locking, net, pipeline, sharing, voice, workspace
+from . import config, frontmatter, ingest, journal, latex, llm, locking, net, pipeline, sharing, voice, workspace
 from .workspace import presence
 from .config import DEFAULT_SEARCH, DEFAULT_WRITER, TEMPLATE_LABELS
 from . import evidence
@@ -327,6 +327,10 @@ def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT
         )
     except ingest.InputError as e:
         raise RunError(str(e))
+    # "Name; Affiliation; email" per line, for the template's own author commands (none: the template's placeholder)
+    authors = frontmatter.parse_authors(str(mat.get("authors") or ""))
+    if len(authors) > 100:
+        raise RunError("Add at most 100 authors.")
     # The authors' standing instructions ("the data is complete: fill in only what is there, placeholders for the rest")
     instructions = str(mat.get("instructions") or "").strip()
     try:  # the writing guide chosen for the paper: its rules go into every prompt
@@ -352,13 +356,16 @@ def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT
     template_label = template
     if custom:
         try:
-            main_name = ingest.build_custom_template(list(template_uploads), template_rules,
+            main_name, other_mains = ingest.build_custom_template(list(template_uploads), template_rules,
                                                      os.path.join(run_dir, "template_src"))
         except ingest.InputError as e:
             shutil.rmtree(run_dir, ignore_errors=True)
             raise RunError(str(e))
         template_dir = os.path.join(run_dir, "template_src")
         template_label = f"your template (main file: {main_name})"
+        if other_mains:
+            template_label += (f"; other .tex files in it: {', '.join(other_mains)}. To use one of them, upload it "
+                               "with the class files but without the others")
     fig_dir = os.path.join(run_dir, "paper", "figures")
     os.makedirs(fig_dir, exist_ok=True)
 
@@ -398,6 +405,7 @@ def prepare_run(*, api_key="", writer_model=DEFAULT_WRITER, search_model=DEFAULT
         "idea": idea,
         "experimental_log": experimental_log,
         "instructions": instructions,
+        "authors": authors,
         "guide": guide,
         "guide_id": guide_id if guide else "",
         "cutoff": cutoff or pipeline.default_cutoff(),

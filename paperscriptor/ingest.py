@@ -138,8 +138,11 @@ CUSTOM_TEMPLATE_RULES = r"""
 * Keep the main text to a typical conference/journal length (about 8-10 pages) unless the rules above say otherwise.
 * Cite with \cite{} unless the template loads natbib (then \citep/\citet are fine) or biblatex.
 * The bibliography file is `references.bib`. Keep `\bibliography{references}` (or `\addbibresource{references.bib}` with biblatex).
-* Do not include author names or affiliations unless the rules above ask for them.
+* Leave the template's author block exactly as it is: PaperScriptor fills in the authors (or keeps the
+  template's placeholder for a double-blind submission).
 """
+SUPPORT_EXTS = (".cls", ".sty", ".bst", ".bbx", ".cbx", ".clo", ".def", ".cfg", ".fd", ".lbx", ".dbx")
+DOC_NAMES = re.compile(r"howto|how-to|guide|instruction|manual|readme|userdoc|documentation|changes|faq", re.I)
 
 
 def _safe_rel(path: str) -> str | None:
@@ -186,6 +189,12 @@ def _strip_prefix(files: dict[str, bytes], prefix: str) -> dict[str, bytes]:
 
 
 def _pick_main(files: dict[str, bytes]) -> str:
+    return _main_candidates(files)[0]
+
+
+def _main_candidates(files: dict[str, bytes]) -> list[str]:
+    """The .tex files that can be the main file, best first. A kit's real template is often called sample-*.tex or
+    *_example.tex, so those only lose ties; documentation (how-to, guide, instructions) is ranked last."""
     cands = []
     for rel, data in files.items():
         if rel.lower().endswith(".tex"):
@@ -196,11 +205,13 @@ def _pick_main(files: dict[str, bytes]) -> str:
                 score += {"template.tex": 40, "main.tex": 30, "paper.tex": 20}.get(base, 0)
                 score += 10 if "\\begin{document}" in text else 0
                 score += 5 if "/" not in rel else 0
-                score -= 30 if re.search(r"sample|example|demo|guide|instruction", base) else 0
-                cands.append((score, rel))
+                score += 3 if "\\maketitle" in text else 0
+                score -= 30 if DOC_NAMES.search(base) else 0
+                score -= 3 if re.search(r"sample|example|demo", base) else 0
+                cands.append((-score, rel.count("/"), rel))
     if not cands:
         raise InputError("No .tex file with \\documentclass was found in the template you uploaded.")
-    return max(cands)[1]
+    return [rel for _s, _d, rel in sorted(cands)]
 
 
 def _fix_bibliography(tex: str) -> str:
@@ -211,9 +222,9 @@ def _fix_bibliography(tex: str) -> str:
     return tex
 
 
-def build_custom_template(uploads: list[tuple[str, bytes]], rules: str, dest: str) -> str:
+def build_custom_template(uploads: list[tuple[str, bytes]], rules: str, dest: str) -> tuple[str, list[str]]:
     """Write a pipeline-ready template folder (template.tex + guidelines.md + support files).
-    Returns the original name of the main .tex file."""
+    Returns the original name of the main .tex file and the other .tex files that could have been it."""
     files = _collect(uploads)
     if not files:
         raise InputError("Add your LaTeX template files (a .zip, a folder, or the .tex/.cls/.sty files).")
@@ -223,10 +234,17 @@ def build_custom_template(uploads: list[tuple[str, bytes]], rules: str, dest: st
     if len(tops) == 1 and all("/" in k for k in files):
         files = _strip_prefix(files, tops.pop() + "/")
 
-    main = _pick_main(files)
+    cands = _main_candidates(files)
+    main = cands[0]
     if "/" in main:  # re-root at the main file's folder so relative paths keep working
-        files = _strip_prefix(files, posixpath.dirname(main) + "/")
+        inside = _strip_prefix(files, posixpath.dirname(main) + "/")
+        for rel, data in files.items():  # class and style files elsewhere in the kit still have to be found
+            base = posixpath.basename(rel)
+            if rel.lower().endswith(SUPPORT_EXTS) and base not in inside:
+                inside[base] = data
+        files = inside
         main = posixpath.basename(main)
+    others = cands[1:6]
 
     guidelines = files.pop("guidelines.md", b"").decode("utf-8", errors="replace")
     main_tex = _fix_bibliography(_decode(files.pop(main)))
@@ -252,7 +270,7 @@ def build_custom_template(uploads: list[tuple[str, bytes]], rules: str, dest: st
         text += "No venue-specific rules were given. Follow the template's own formatting.\n\n"
     with open(os.path.join(dest, "guidelines.md"), "w", encoding="utf-8") as f:
         f.write(text + CUSTOM_TEMPLATE_RULES)
-    return main
+    return main, others
 
 
 def unpack_project(uploads: list[tuple[str, bytes]], dest: str) -> str:

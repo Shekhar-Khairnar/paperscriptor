@@ -6,6 +6,7 @@ With no command, it starts the web app.
 Examples
   paperscriptor write my_study_folder/ --template nature
   paperscriptor write --idea notes.md --log results.csv --template nature
+  paperscriptor write my_study_folder/ --template ieee_kit.zip --author "Ada Lovelace; Univ. of London; ada@lon.ac.uk"
   paperscriptor import my-overleaf-project.zip
   paperscriptor list
   paperscriptor ask last "Shorten the abstract to 150 words"
@@ -193,7 +194,8 @@ def cmd_write(args):
             max_searches=args.max_searches, budget=args.budget, reasoning=args.reasoning, careful=args.careful,
             s2_api_key=os.environ.get("SEMANTIC_SCHOLAR_API_KEY", ""), openalex_api_key=os.environ.get("OPENALEX_API_KEY", ""),
             materials={"idea": "\n\n".join(idea_parts), "experimental_log": "\n\n".join(log_parts), "documents": docs,
-                       "source_files": raw, "origin": "cli", "instructions": args.instructions or "", "guide": args.guide or ""},
+                       "source_files": raw, "origin": "cli", "instructions": args.instructions or "", "guide": args.guide or "",
+                       "authors": "\n".join(args.author or [])},
             figures=figures, template_uploads=uploads)
     except server.RunError as e:
         raise CliError(str(e))
@@ -747,6 +749,9 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--template", default="iclr2025",
                    help="iclr2025, cvpr2025, nature, or a path to your own template (.zip, folder or .tex)")
     w.add_argument("--rules", help="formatting rules for your own template, e.g. '8 pages max'")
+    w.add_argument("--author", action="append", metavar="'NAME; AFFILIATION; EMAIL'",
+                   help="an author, in the template's own author commands; repeatable, in order. Leave out for a "
+                        "double-blind submission (the template's placeholder stays)")
     w.add_argument("--guide", help="writing guide to follow, e.g. zhuang-liu-lab (see `paperscriptor guides`)")
     w.add_argument("--instructions", help="how every step should treat your material, e.g. 'the data is complete: "
                                           "use only what is there and placeholders for the rest'")

@@ -100,7 +100,8 @@ assert r.status_code in (400, 422)
 r = c.post("/api/jobs", data={"api_key": "sk-test", "template": "iclr2025",
                              "cutoff": "2024-11", "use_literature": "true", "use_web": "true", "refine_rounds": "2",
                              "captions": json.dumps(["Accuracy plot"])},
-           files=[("materials", ("m.json", json.dumps({"idea": "My idea", "experimental_log": "acc 91.2", "documents": []}), "application/json")), ("figures", ("fig one.png", png(), "image/png"))])
+           files=[("materials", ("m.json", json.dumps({"idea": "My idea", "experimental_log": "acc 91.2", "documents": [],
+                             "authors": "Ada Lovelace; Univ. of London; ada@lon.example"}), "application/json")), ("figures", ("fig one.png", png(), "image/png"))])
 assert r.status_code == 200, r.text
 jid = r.json()["id"]
 for _ in range(200):
@@ -117,6 +118,11 @@ assert calls.get("check") == 1 and calls.get("editor") == 1, calls
 assert r"Checked~\cite{He2016DeepResidual}" in main, main                # fix applied, citation kept
 assert "Vaswani2017AttentionAll" not in bib and bib.count("@") == 1, bib  # uncited paper trimmed
 assert "TODO.md" in names
+# the mock drafts drop the template's front matter: code puts it back, with the authors
+assert r"\input{math_commands.tex}" in main and r"\title{T}" in main and main.count(r"\maketitle") == 1, main
+assert "Ada Lovelace" in main and r"\texttt{ada@lon.example}" in main and "Ambitious" not in main, main
+fmt = json.load(open(os.path.join(s["run_dir"], "format_check.json"), encoding="utf-8"))
+assert any("author block" in x for x in fmt["repaired"]) and any("iclrfinalcopy" in x for x in fmt["open"]), fmt
 lib = json.load(open(os.path.join(s["run_dir"], "references.json"), encoding="utf-8"))   # M6: the reference library
 he = lib["papers"]["He2016DeepResidual"]
 assert he["abstract"] == "Residual nets & stuff_50%." and he["venue"] == "CVPR" and he["source"] == "Semantic Scholar"
