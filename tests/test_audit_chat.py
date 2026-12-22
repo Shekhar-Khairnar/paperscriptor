@@ -316,6 +316,58 @@ def test_inline_bibitems():
     assert "\\bibitem{mine}" in text and "\\end{thebibliography}" in text and "ghost" in m["text"], m["text"]
 
 
+def test_bib_entry_for_an_inline_reference():
+    """An entry for a key the paper lists as a \\bibitem has to be that reference."""
+    items = ("\\begin{thebibliography}{9}\n\\bibitem{smith} J. Smith. Growing decision trees slowly. Machine Notes, 2019.\n"
+             "\\bibitem{doe} J. Doe. A paper the author listed. 2015.\n\\end{thebibliography}\n")
+    start = {"main.tex": DOC.replace("\\bibliography{refs}\n", items)}
+    good = "@article{smith,\n  title={Growing Decision Trees Slowly},\n  author={Smith, J.},\n  year={2019}\n}\n"
+    pid, run = project(start, engine=False)
+    ask(pid, edit("new.bib", "", good), message="move the reference list to new.bib")
+    assert read(run, "new.bib") == good
+    for title, author, year in (("Invented Quantum Results", "Nobody, Q.", 2024), ("A Paper the Author Listed", "Doe, J.", 2015),
+                                ("Growing Decision Trees Slowly", "Nobody, Q.", 2019),
+                                ("A Real Paper About Sparse Attention", "Hopper, Grace", 2020)):
+        pid, run = project(start, engine=False)
+        wrong = f"@article{{smith,\n  title={{{title}}},\n  author={{{author}}},\n  year={{{year}}}\n}}\n"
+        m = ask(pid, edit("new.bib", "", wrong) + edit("main.tex", "Text.", "Text \\cite{smith}."),
+                message="move the reference list to new.bib")
+        assert title not in "".join(t for p, t in texts(run).items() if p != "main.tex") and "smith" in m["text"], (title, m)
+        assert "\\cite{smith}" in read(run, "main.tex") and not LOOKED_UP, title   # never another paper under this key
+    pid, run = project(start, engine=False)
+    fixed = good.replace("2019", "2020")
+    ask(pid, edit("new.bib", "", fixed), message="move the reference list to new.bib; Smith's year is 2020")
+    assert read(run, "new.bib") == fixed                                  # the author said so
+
+
+# ---------------------------------------------------------------- a file another program holds for a moment
+def test_a_short_lock_on_a_file_is_waited_for():
+    real_replace, real_remove = os.replace, os.remove
+    for blocked in ("state.json", "z.tex", "journal.json", "removing journal.json"):
+        pid, run = project(engine=False)
+        hits = []
+
+        def busy(path, what):
+            if what == blocked and len(hits) < 2:
+                hits.append(path)
+                raise PermissionError(13, "Access is denied", path)
+
+        def replace(a, b, *rest, **kw):
+            busy(b, os.path.basename(b))
+            return real_replace(a, b, *rest, **kw)
+
+        def remove(p, *rest, **kw):
+            busy(p, "removing " + os.path.basename(p))
+            return real_remove(p, *rest, **kw)
+        os.replace, os.remove = replace, remove
+        try:
+            m = ask(pid, "Done.\n\n" + edit("z.tex", "Old z.", "New z."))
+        finally:
+            os.replace, os.remove = real_replace, real_remove
+        assert len(hits) == 2, (blocked, hits)
+        assert m["text"].startswith("Done.") and read(run, "z.tex") == "New z.\n" and version_matches_disk(run), (blocked, m)
+
+
 def test_tools_check_references_too():
     pid, run = project(engine=False)
     st = workspace.load_state(run)

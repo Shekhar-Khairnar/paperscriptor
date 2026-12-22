@@ -114,7 +114,7 @@ def _write(path: str, text: str):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
-    os.replace(tmp, path)
+    journal.patiently(os.replace, tmp, path)
 
 
 def _write_bytes(path: str, data: bytes):
@@ -123,7 +123,7 @@ def _write_bytes(path: str, data: bytes):
     try:
         with open(tmp, "wb") as f:
             f.write(data)
-        os.replace(tmp, path)
+        journal.patiently(os.replace, tmp, path)
     except OSError:
         with contextlib.suppress(OSError):
             os.remove(tmp)
@@ -141,7 +141,7 @@ def _put_files(run: str, texts: dict[str, str], removed=()) -> None:
     paper = _paper(run)
     for rel in removed:
         if journal.on_disk(paper, rel) == rel:
-            os.remove(_abs(run, rel))
+            journal.patiently(os.remove, _abs(run, rel))
     drop_empty_folders(run, removed)
     for rel, text in texts.items():
         journal.match_case(paper, rel)

@@ -41,6 +41,15 @@ SAFE_CMDS = {
     "definecolor", "colorlet", "graphicspath", "sisetup", "hypersetup", "captionsetup", "newcolumntype",
     "DeclareMathAlphabet", "newcounter", "newlength", "crefname", "Crefname", "newacronym", "makeatletter",
     "makeatother", "SetKwInput", "SetKw", "algnewcommand", "algrenewcommand", "newif", "setlength", "addtolength",
+    "DeclareRobustCommand", "NewDocumentCommand", "RenewDocumentCommand", "ProvideDocumentCommand",
+    "DeclareDocumentCommand", "NewDocumentEnvironment", "DeclarePairedDelimiter", "DeclarePairedDelimiterX",
+    "mathtoolsset", "tikzset", "lstset", "lstdefinestyle", "tcbset", "tcbuselibrary", "newtcolorbox", "newsavebox",
+}
+# their first argument is a command, and it may stand without braces: \newcommand\name{...}, \setlength\tabcolsep{4pt}
+NAMES_A_COMMAND = {
+    "newcommand", "renewcommand", "providecommand", "DeclareMathOperator", "DeclareRobustCommand", "NewDocumentCommand",
+    "RenewDocumentCommand", "ProvideDocumentCommand", "DeclareDocumentCommand", "DeclarePairedDelimiter",
+    "DeclarePairedDelimiterX", "setlength", "addtolength", "newlength", "newif", "newsavebox",
 }
 # what a draft may not redefine: the page, the fonts and the title block
 LAYOUT_TARGETS = {
@@ -149,7 +158,7 @@ def tokens(s: str) -> list[dict]:
                 mm = re.match(r"\s*\\[A-Za-z@]+\s*=?\s*\\[A-Za-z@]+", s[j:])
                 if mm:
                     j += mm.end()
-            elif name in ("newcommand", "renewcommand", "providecommand", "DeclareMathOperator"):
+            elif name in NAMES_A_COMMAND:
                 mm = re.match(r"\*?\s*\\[A-Za-z@]+", s[j:])  # \newcommand\name{...} without braces
                 if mm:
                     j += mm.end()
@@ -191,8 +200,19 @@ def _opt_arg(text: str) -> str | None:
     return None
 
 
+def _doc_start(s: str) -> int:
+    """Where \\begin{document} is, not counting one in a comment, or -1."""
+    return _uncommented(s).find("\\begin{document}")
+
+
+def _uncommented(s: str) -> str:
+    """The text with its comments blanked out, every other character at its own place."""
+    return re.sub(r"\\.|%[^\n]*", lambda m: m.group(0) if m.group(0)[0] == "\\" else " " * len(m.group(0)), s)
+
+
 def _body_start(s: str) -> int:
     """Where the body begins: the first section-level command (or \\input) after \\begin{document}."""
+    s = _uncommented(s)
     b = s.find("\\begin{document}")
     if b < 0:
         return -1
@@ -201,16 +221,17 @@ def _body_start(s: str) -> int:
 
 
 def _has_body(s: str) -> bool:
+    s = _uncommented(s)
     b = s.find("\\begin{document}")
     return b >= 0 and bool(re.compile(r"\\(section|chapter|part)\*?\s*[\[{]|\\(input|include)\s*\{").search(s, b))
 
 
 def _defined_name(t: dict) -> str | None:
-    m = re.match(r"\\(?:setlength|addtolength)\s*\{?\s*\\([A-Za-z@]+)", t["text"])
-    if m:
-        return m.group(1)
-    m = re.match(r"\\(?:newcommand|renewcommand|providecommand|DeclareMathOperator)\*?\s*\{?\s*\\([A-Za-z@]+)", t["text"]) \
-        or re.match(r"\\def\s*\\([A-Za-z@]+)", t["text"]) or re.match(r"\\let\s*\\([A-Za-z@]+)", t["text"])
+    """What a command defines or sets: a command, a length, a theorem or an environment (LaTeX keeps them all in one
+    list of names)."""
+    m = re.match(r"\\(?:" + "|".join(NAMES_A_COMMAND) + r"|def|let)\*?\s*\{?\s*\\([A-Za-z@]+)", t["text"]) \
+        or re.match(r"\\(?:newtheorem|(?:re)?newenvironment|NewDocumentEnvironment|newtcolorbox)\*?\s*(?:\[[^\]]*\]\s*)?"
+                    r"\{\s*([^{}\s]+)\s*\}", t["text"])
     return m.group(1) if m else None
 
 
@@ -357,7 +378,8 @@ def parse_authors(text: str) -> list[dict]:
 
 
 def _esc(text: str) -> str:
-    return re.sub(r"([&%#_$])", r"\\\1", text or "")
+    """Special characters made safe. One the author already escaped (\\&), and accents, stay as they are."""
+    return re.sub(r"\\.|[&%#_$]", lambda m: m.group(0) if m.group(0)[0] == "\\" else "\\" + m.group(0), text or "")
 
 
 def author_style(block: str) -> str:
@@ -611,8 +633,9 @@ class Lock:
 
         # what the draft adds: keep its own macros and the packages the text needs, drop layout changes
         t_defined = {_defined_name(t) for t in t_toks if t["kind"] == "cmd"} - {None}
-        pre_extra, head_extra, dropped = [], [], []
-        m_doc = m_front.find("\\begin{document}")
+        t_names = {t["name"] for t in t_toks}
+        pre_extra, head_extra, dropped, unknown = [], [], [], []
+        m_doc = _doc_start(m_front)
         # prose or figures the draft put between its title block and the first section stay, whole
         structural = [t["end"] for t in m_toks if t["start"] > m_doc and _structural(t)]
         lead_start = max(structural, default=m_doc + len("\\begin{document}"))
@@ -661,11 +684,16 @@ class Lock:
             if t["kind"] == "cmd" and name in ("linespread", "pagestyle", "thispagestyle", "fontsize", "selectfont",
                                                 "geometry"):
                 dropped.append(_norm(t["text"])[:60])
+            elif in_pre and name not in t_names and re.fullmatch(r"[A-Za-z]{2,}\*?", name):
+                unknown.append(f"\\begin{{{name}}}" if t["kind"] == "env" else "\\" + name)
         if dropped:
             fixed.append("removed layout changes the template doesn't make (" + "; ".join(dropped[:6]) + ")")
+        if unknown:
+            fixed.append("left out of the preamble (" + "; ".join(list(dict.fromkeys(unknown))[:6]) + "): add it to main.tex "
+                         "if the text needs it")
 
         if pre_extra:
-            k = new_front.find("\\begin{document}")
+            k = _doc_start(new_front)
             new_front = new_front[:k] + "\n".join(pre_extra) + "\n" + new_front[k:]
         if head_extra:
             new_front = new_front.rstrip("\n") + "\n\n" + "\n\n".join(head_extra) + "\n\n"

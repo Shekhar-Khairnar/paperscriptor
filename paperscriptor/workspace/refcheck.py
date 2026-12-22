@@ -48,7 +48,8 @@ class RefCheck:
 
     def __init__(self, old: dict, given: str = "", sources: str = ""):
         self.old = old
-        self.given = set(words(given))
+        self.said = " ".join(words(given))
+        self.given = set(self.said.split())
         self.material = " " + " ".join(words("\n\n".join([given, sources, *old.values()]))) + " "
         self.known: dict[str, list[dict]] = {}      # key -> the fields of each entry that is trusted
         self.text: dict[str, str] = {}              # key -> an existing entry as it was written
@@ -67,23 +68,30 @@ class RefCheck:
                 self.known.setdefault(e.key, []).append(citations.fields(e.body))
                 self.text.setdefault(e.key, bib[e.start:e.end])
 
-    def _supplied(self, title: str, surnames: set[str], year: str) -> bool:
+    def _supplied(self, title: str, surnames: set[str], year: str, material: str = "") -> bool:
         """The author gave this reference: its title with one of its authors and its year next to it."""
+        material = material or self.material
         wanted = " ".join(words(title))
         if len(wanted) < 4:
             return False
-        at = self.material.find(f" {wanted} ")
+        at = material.find(f" {wanted} ")
         while at >= 0:
-            near = set(self.material[max(0, at - WINDOW):at + len(wanted) + WINDOW].split())
+            near = set(material[max(0, at - WINDOW):at + len(wanted) + WINDOW].split())
             if (not year or year in near) and (not surnames or surnames & near) and (year or surnames):
                 return True
-            at = self.material.find(f" {wanted} ", at + 1)
+            at = material.find(f" {wanted} ", at + 1)
         return False
 
-    def _entry_ok(self, values: dict) -> bool:
+    def _entry_ok(self, values: dict, key: str = "") -> bool:
+        """The author gave this entry. When the paper lists its key as a \\bibitem, it has to be that reference."""
+        if key in self.items:
+            return any(self._entry_ok_in(values, f" {item} {self.said} ") for item in self.items[key])
+        return self._entry_ok_in(values, self.material)
+
+    def _entry_ok_in(self, values: dict, material: str) -> bool:
         year = re.search(r"\d{4}", values.get("year") or values.get("date") or "")
         return self._supplied(values.get("title", ""), _surnames(values.get("author") or values.get("editor") or ""),
-                              year.group(0) if year else "")
+                              year.group(0) if year else "", material)
 
     def _changed(self, key: str, values: dict) -> list[str]:
         """The checked fields of a known entry that say something nobody gave."""
@@ -114,10 +122,12 @@ class RefCheck:
                             kept.append(e.key)
                             return self.text[e.key]
                         return source
-                    if e.key in self.items or self._entry_ok(values):
+                    if self._entry_ok(values, e.key):
                         return source
                     year = re.search(r"\d{4}", values.get("year") or values.get("date") or "")
-                    removed.append({"key": e.key, "title": re.sub(r"[{}]", "", values.get("title", "")), "path": rel,
+                    # no title for a key that is a \bibitem: looked up, the paper found would take over its citations
+                    title = "" if e.key in self.items else re.sub(r"[{}]", "", values.get("title", ""))
+                    removed.append({"key": e.key, "title": title, "path": rel,
                                     "year": int(year.group(0)) if year else None})
                     return None
                 files[rel] = citations.drop_entries(text, wanted)

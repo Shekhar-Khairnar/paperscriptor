@@ -24,6 +24,7 @@ import os
 import re
 import shutil
 import time
+from collections.abc import Callable
 from typing import Any
 
 from . import locking
@@ -74,6 +75,17 @@ def match_case(root: str, rel: str) -> None:
             os.rename(os.path.join(folder, have[i]), os.path.join(folder, name))
 
 
+def patiently(action: Callable[..., None], *paths: str) -> None:
+    """os.replace or os.remove. On Windows a virus scanner or a sync program can hold a file for a moment: wait for it,
+    a second in all."""
+    for pause in (0.05, 0.1, 0.2, 0.3, 0.35):
+        try:
+            return action(*paths)
+        except PermissionError:
+            time.sleep(pause)
+    action(*paths)
+
+
 def _read(full: str) -> str | None:
     if not os.path.exists(full):
         return None
@@ -84,7 +96,7 @@ def _read(full: str) -> str | None:
 def _put(full: str, text: str | None) -> None:
     if text is None:
         if os.path.exists(full):
-            os.remove(full)
+            patiently(os.remove, full)
         return
     os.makedirs(os.path.dirname(full), exist_ok=True)
     tmp = full + ".journal-tmp"
@@ -92,7 +104,7 @@ def _put(full: str, text: str | None) -> None:
         f.write(text)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, full)
+    patiently(os.replace, tmp, full)
 
 
 def _max_version(state_text: str | None) -> int:
@@ -135,7 +147,7 @@ def begin(run: str, what: str, files: list[str], results: dict[str, str] | None 
 def done(run: str) -> None:
     """The change is complete: the commit point."""
     try:
-        os.remove(path(run))
+        patiently(os.remove, path(run))
     except FileNotFoundError:
         pass
     shutil.rmtree(os.path.join(run, BLOBS), ignore_errors=True)
@@ -161,7 +173,7 @@ def _rollback(run: str, data: dict[str, Any]) -> None:
             full = _full(run, rel)
             os.makedirs(os.path.dirname(full), exist_ok=True)
             shutil.copy2(os.path.join(run, BLOBS, copy), full + ".journal-tmp")
-            os.replace(full + ".journal-tmp", full)
+            patiently(os.replace, full + ".journal-tmp", full)
     vdir = os.path.join(run, "workspace", "versions")
     if os.path.isdir(vdir):
         for name in os.listdir(vdir):

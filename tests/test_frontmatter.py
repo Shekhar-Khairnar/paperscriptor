@@ -206,4 +206,84 @@ assert os.path.exists(os.path.join(dest, "venue.sty"))
 # 7. The result reaches TODO.md
 todo = pipeline.author_todo_md("x", {}, {"open": ["Keywords are samples."], "repaired": ["put back \\maketitle"]})
 assert "- [ ] Keywords are samples." in todo and "- put back \\maketitle" in todo
+
+# 8. What the draft defines for its own text: kept, or named when it is left out
+OWN = r"""\documentclass{article}
+\usepackage{amsthm}
+\newtheorem{theorem}{Theorem}[section]
+\newenvironment{keyfact}{\begin{quote}}{\end{quote}}
+\begin{document}
+\title{My title}
+\author{Anonymous}
+\maketitle
+\section{Introduction}
+x
+\end{document}"""
+
+
+def drafted(tpl, *preamble):
+    return tpl.replace("\\begin{document}", "\n".join(preamble) + "\n\\begin{document}", 1).replace("My title", "Real title")
+
+
+def test_own_commands_stay():
+    lines = [r"\DeclarePairedDelimiter{\abs}{\lvert}{\rvert}", r"\DeclarePairedDelimiter\norm{\lVert}{\rVert}",
+             r"\NewDocumentCommand{\R}{}{\mathbb{R}}", r"\NewDocumentCommand\grad{m}{\nabla #1}",
+             r"\DeclareRobustCommand{\model}{NetX}", r"\DeclareRobustCommand\modelb[1]{NetY #1}",
+             r"\tikzset{box/.style={draw}}", r"\lstset{basicstyle=\ttfamily}", r"\setlength\tabcolsep{4pt}",
+             r"\newlength\gap", r"\newif\ifdraft"]
+    for name in ("iclr2025", "cvpr2025", "nature"):
+        tpl = template(name)
+        lock = fm.Lock(tpl)
+        out, fixed = lock.apply(drafted(tpl, *lines))
+        for line in lines:
+            assert line in front(out), (name, line)
+        assert not fixed and lock.apply(out) == (out, []), (name, fixed)
+    out, _ = fm.Lock(OWN).apply(drafted(OWN, r"\DeclareRobustCommand{\section}{\bfseries}", r"\setlength\textwidth{7in}"))
+    assert "bfseries" not in out and "textwidth" not in out     # the layout is still the template's
+
+
+def test_left_out_commands_are_named():
+    out, fixed = fm.Lock(OWN).apply(drafted(OWN, r"\strangecommand{\foo}{bar}"))
+    assert "strangecommand" not in out and any(r"\strangecommand" in f and "main.tex" in f for f in fixed), fixed
+    assert fm.Lock(OWN).apply(drafted(OWN))[1] == []
+
+
+def test_nothing_is_defined_twice():
+    out, fixed = fm.Lock(OWN).apply(drafted(OWN, r"\newtheorem{theorem}{Theorem}", r"\newtheorem{lemma}[theorem]{Lemma}",
+                                            r"\newenvironment{keyfact}{\begin{quote}\itshape}{\end{quote}}"))
+    assert out.count(r"\newtheorem{theorem}") == out.count(r"\newenvironment{keyfact}") == 1, out
+    assert r"\newtheorem{theorem}{Theorem}[section]" in out and r"\newtheorem{lemma}[theorem]{Lemma}" in out
+    assert any("theorem" in f and "keyfact" in f for f in fixed), fixed
+
+
+def test_comments_are_not_the_body():
+    note = "% Use \\section{...} for headings, \\begin{document} comes first\n"
+    kit = "% before \\begin{document}\n" + OWN.replace("\\title{My", note + "\\title{My")
+    for draft in (kit.replace("My title", "Real title"), OWN.replace("My title", "Real title")):
+        out, _ = fm.Lock(kit, AUTHORS[:1]).apply(draft)
+        body = out[out.index("\n\\begin{document}"):]
+        assert out.count("\\maketitle") == out.count("\\title{Real title}") == 1 and "Ada Lovelace" in body, out
+        assert "\n\\section{...}" not in out and note in out, out
+        assert body.index("\\title") < body.index("\\maketitle") < body.index("\\section{Introduction}")
+    out, _ = fm.Lock(kit).apply(drafted(OWN, r"\newcommand{\mine}{x}"))
+    assert out.index(r"\newcommand{\mine}") > out.index("\\documentclass"), out
+
+
+def test_escaped_characters_stay_escaped():
+    for typed, want in ((r"Math \& Physics, R&D", r"Math \& Physics, R\&D"), (r"50\% _x", r"50\% \_x"),
+                        (r"G\"odel \\& Co", r"G\"odel \\\& Co")):
+        assert fm._esc(typed) == want, fm._esc(typed)
+    block = fm.render_authors(fm.parse_authors(r"Ada; Math \& Physics; ada_l@x.org"), "generic") or ""
+    assert r"Math \& Physics" in block and r"\\&" not in block, block
+
+
+failed = []
+for name, test in list(globals().items()):
+    if name.startswith("test_"):
+        try:
+            test()
+        except Exception as e:   # noqa: BLE001 (every test runs, so one failure doesn't hide the next)
+            failed.append(name)
+            print(f"FAIL {name}: {type(e).__name__}: {str(e)[:400]}")
+assert not failed, failed
 print("ALL FRONT MATTER TESTS PASSED")

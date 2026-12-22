@@ -13,13 +13,13 @@ import os
 import re
 from dataclasses import dataclass, field
 
+from .. import citations
+
 MAX_FILES = 200
 
-# commands whose arguments are never prose (the command and its arguments are blanked)
-_NON_PROSE = ("label", "ref", "eqref", "autoref", "cref", "Cref", "pageref", "nameref", "cite", "citep", "citet",
-              "citealp", "citealt", "citeauthor", "citeyear", "citenum", "parencite", "textcite", "autocite",
-              "nocite", "footcite", "footcitetext", "smartcite", "supercite", "fullcite", "footfullcite", "citetitle",
-              "citeyearpar", "Parencite", "Textcite", "Autocite", "input", "include", "subfile", "includegraphics", "includepdf", "bibliography",
+# commands whose arguments are never prose (the command and its arguments are blanked, like citations)
+_NON_PROSE = ("label", "ref", "eqref", "autoref", "cref", "Cref", "pageref", "nameref",
+              "input", "include", "subfile", "includegraphics", "includepdf", "bibliography",
               "bibliographystyle", "addbibresource", "usepackage", "RequirePackage", "documentclass", "url",
               "graphicspath", "setlength", "addtolength", "setcounter", "addtocounter", "hspace", "vspace",
               "fontsize", "linespread", "newcommand", "renewcommand", "providecommand", "DeclareMathOperator",
@@ -180,6 +180,9 @@ def blank_latex(text: str) -> tuple[str, list]:
             skipped.append((m.start(), f"{env} block"))
     for m in re.finditer(r"\\verb\*?(.).*?\1", work):
         _blank(chars, m.start(), m.end())
+    work = "".join(chars)
+    for c in citations.find(work):
+        _blank(chars, c.start, c.end)
     work = "".join(chars)
     # commands whose arguments are not prose
     for m in _CMD_RE.finditer(work):

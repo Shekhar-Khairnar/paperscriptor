@@ -168,4 +168,11 @@ rep = vreport.verify_project(run)
 assert rep["summary"]["contradicted"] >= 5 and rep["summary"]["consistency"] == 0, \
     [(c["kind"], c["anchor"]["text"]) for c in rep["claims"] if c["type"] == "consistency"]
 
+# ---------------------------------------------------------------- 5. page numbers in citations are not results
+for cite in (r"\cite[41]{a}", r"\parencite[41]{a}", r"\parencites[41]{a}[52]{b}", r"\autocites[41]{a}{b}", r"\volcite{41}{a}",
+             r"\Textcite[see][p.~41]{a2020}", r"\citep*[e.g.][41]{a}", r"\nocite{a41}"):
+    scan = scan_text(f"The error is 12.5 {cite} for all.")
+    assert [n.text for u in scan.units for n in u.numbers] == ["12.5"] and not scan.macros, (cite, scan)
+    assert all(u.cited for u in scan.units) == ("nocite" not in cite), cite
+
 print("ALL CONSISTENCY TESTS PASSED")
