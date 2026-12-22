@@ -11,6 +11,7 @@ import threading
 import time
 
 from .. import config, evidence, guards, ingest, journal, latex, llm, locking
+from .merge import merge3, text_hash
 
 
 PID_RE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{8}$")
@@ -689,7 +690,8 @@ def read_file(run: str, rel: str) -> dict:
         raise WorkspaceError(f"'{rel}' doesn't exist.", 404)
     if not is_text(rel) or os.path.getsize(path) > MAX_TEXT:
         raise WorkspaceError(f"'{rel}' can't be opened as text.", 415)
-    return {"path": rel, "text": _read(path)}
+    text = _read(path)
+    return {"path": rel, "text": text, "hash": text_hash(text)}
 
 
 def raw_path(run: str, rel: str) -> str:
@@ -709,19 +711,39 @@ def _check_main(state: dict, rel: str, text: str):
 
 
 @_locked
-def save_file(run: str, rel: str, text: str) -> dict:
+def save_file(run: str, rel: str, text: str, base: str | None = None, by: str = "", force: bool = False) -> dict:
+    """Save the editor's text. base: the text the editor started from. If the file changed on disk since (another
+    person, the chat), both are merged; changes to the same lines are refused (409) unless force."""
     state = load_state(run)
     rel = safe_rel(rel)
     if not is_text(rel):
         raise WorkspaceError(f"'{rel}' can't be edited as text.")
     text = text.replace("\r\n", "\n")
-    _check_main(state, rel, text)
     path = _abs(run, rel)
-    if not os.path.exists(path) or _read(path) != text:
+    current = _read(path) if os.path.exists(path) else None
+    if base is not None and current is not None and not force:
+        merged = merge3(base.replace("\r\n", "\n"), text, current)
+        if merged is None:
+            raise WorkspaceError(f"{rel} was changed by someone else while you edited it, on the same lines as your "
+                                 "changes.", 409)
+        text = merged
+    _check_main(state, rel, text)
+    if current != text:
         _write(path, text)
         n = _commit(run, state, f"Edited {rel}")
-        _event(state, f"You edited {rel} (version {n}).", n)
+        _event(state, f"{by or 'You'} edited {rel} (version {n}).", n)
         save_state(run, state)
+    return {**summary(run), "saved": {"path": rel, "text": text, "hash": text_hash(text)}}
+
+
+@_locked
+def clear_chat(run: str) -> dict:
+    """Remove the conversation. Files and versions stay; restoring a version still works."""
+    if os.path.basename(run) in _busy:
+        raise WorkspaceError("The chat is working on a request. Stop it first, then clear the chat.", 409)
+    state = load_state(run)
+    state["messages"] = []
+    save_state(run, state)
     return summary(run)
 
 

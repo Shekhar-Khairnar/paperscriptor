@@ -19,7 +19,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import writing_guides
-from . import config, ingest, journal, latex, llm, locking, net, pipeline, voice, workspace
+from . import config, ingest, journal, latex, llm, locking, net, pipeline, sharing, voice, workspace
+from .workspace import presence
 from .config import DEFAULT_SEARCH, DEFAULT_WRITER, TEMPLATE_LABELS
 from . import evidence
 from .evidence import capture
@@ -44,6 +45,7 @@ def _code_stamp() -> str:
 LOADED_CODE = _code_stamp()
 app = FastAPI(title="PaperScriptor")
 app.mount("/static", StaticFiles(directory=config.STATIC_DIR), name="static")
+sharing.install(app)   # a password page when other computers can reach the app
 JOBS: dict[str, llm.Job] = {}
 
 
@@ -80,6 +82,7 @@ def get_config():
         "restart_needed": _code_stamp() != LOADED_CODE,
         "ollama_url": config.OLLAMA_URL,
         "network": net.status(),
+        "sharing": config.sharing(),
     }
 
 
@@ -576,6 +579,16 @@ class RenameBody(BaseModel):
 class FileBody(BaseModel):
     path: str
     text: str = ""
+    base: str | None = None    # the text the editor started from: someone else's changes since are merged
+    by: str = ""               # who saves, as shown to others
+    force: bool = False        # save over changes to the same lines
+
+
+class PulseBody(BaseModel):
+    client: str = ""
+    name: str = ""
+    file: str = ""
+    editing: bool = False
 
 
 class PathBody(BaseModel):
@@ -647,7 +660,16 @@ def project_raw(pid: str, path: str, download: bool = False):
 
 @app.post("/api/projects/{pid}/file")
 def project_save(pid: str, body: FileBody):
-    return _ws(workspace.save_file, _run(pid), body.path, body.text)
+    run = _run(pid)
+    out = _ws(workspace.save_file, run, body.path, body.text, body.base, body.by.strip()[:40], body.force)
+    presence.saved(run, out["saved"]["path"], body.by.strip()[:40], out["saved"]["hash"])
+    return out
+
+
+@app.post("/api/projects/{pid}/pulse")
+def project_pulse(pid: str, body: PulseBody):
+    """Every few seconds from each open editor: who else is here, and whether the project or the open file changed."""
+    return presence.pulse(_run(pid), body.client, body.name, body.file, body.editing)
 
 
 @app.post("/api/projects/{pid}/new")
@@ -688,6 +710,11 @@ def project_chat(pid: str, body: ChatBody):
     return _ws(workspace.chat, _run(pid), body.message, body.selection, body.open_path,
                body.model.strip() or DEFAULT_WRITER, key, [a.model_dump() for a in body.attachments],
                body.reasoning, body.selection_span.model_dump() if body.selection_span else None)
+
+
+@app.post("/api/projects/{pid}/chat/clear")
+def project_chat_clear(pid: str):
+    return _ws(workspace.clear_chat, _run(pid))
 
 
 @app.get("/api/projects/{pid}/chat/status")
@@ -1219,8 +1246,16 @@ def latex_setup():
 
 def serve(port: int | None = None, open_browser: bool = True):
     port = port or config.PORT
-    url = f"http://{config.HOST}:{port}"
+    if config.sharing() and not config.SHARE_PASSWORD:
+        raise SystemExit(f"\n  HOST={config.HOST} lets other computers open PaperScriptor, so it needs a password.\n"
+                         "  Add SHARE_PASSWORD=<a password> to .env (and give it to the people you share with),\n"
+                         "  or remove HOST from .env to use the app on this computer only.\n")
+    url = f"http://127.0.0.1:{port}" if config.sharing() else f"http://{config.HOST}:{port}"
     print(f"\n  PaperScriptor is running at {url}\n  Outputs are saved in {config.RUNS_DIR}\n")
+    if config.sharing():
+        others = [f"http://{a}:{port}" for a in sharing.lan_addresses()] or [f"http://<this computer's IP>:{port}"]
+        print("  Shared on the network. Others open " + " or ".join(others) + "\n  and sign in with SHARE_PASSWORD."
+              " Windows may ask once to allow it through the firewall: allow it on private networks.\n")
     if open_browser:
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
     uvicorn.run(app, host=config.HOST, port=port, log_level="warning")

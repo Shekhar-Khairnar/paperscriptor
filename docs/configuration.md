@@ -77,6 +77,30 @@ Two things the modes can't control: MiKTeX can download missing LaTeX packages b
 Console), and the editor page loads its code editor, PDF viewer and math fonts from cdnjs.cloudflare.com (no paper
 data is sent, but without internet they don't load).
 
+## Working together on your network
+
+To let a colleague on the same network (office or home Wi-Fi) work on your papers, add to `.env`:
+
+```ini
+HOST=0.0.0.0
+SHARE_PASSWORD=choose-a-password
+```
+
+Restart the app. It prints the address to give them, such as `http://192.168.1.20:8000`; they sign in once with
+the password. Windows asks once whether to allow the app through the firewall: allow it on private networks. The
+app won't start with `HOST` set and no password, since it has no accounts and could otherwise be used by anyone on
+the network, including your OpenRouter key. To reach it from outside your network, use a private network tool such
+as Tailscale rather than opening the port to the internet.
+
+While you both have a paper open:
+
+- The Files panel shows who else is there and which file each person has open. Each person enters a name once.
+- Changes saved by the other person, or made by the chat, appear in your editor within a few seconds. If you have
+  unsaved edits, they are merged when you save: edits to different lines are combined. If you both changed the same
+  lines, the app asks whether to save your version; theirs stays in the version history.
+- Edits show up after each save, not as you type, so it works best when you work on different sections.
+- **Clear** in the chat removes the conversation for everyone. Files and versions stay.
+
 ## Voice requests
 
 Press the microphone in the chat and say what to change. Speech is turned into text by a local Whisper model
@@ -114,6 +138,8 @@ Set in `.env` (copy `.env.example`):
 | `OLLAMA_NUM_PREDICT` | Longest reply of a local model in tokens, thinking included. Defaults to 8192 per chat turn and 16384 while writing a paper. |
 | `WHISPER_MODEL` | Voice requests: a faster-whisper model folder or name (default: found next to the app, else `large-v3`) |
 | `PORT` | Web app port (default 8000) |
+| `HOST` | Where the app listens: `127.0.0.1` (default, this computer only) or `0.0.0.0` to share it on your network ([details](#working-together-on-your-network)) |
+| `SHARE_PASSWORD` | Required when `HOST` shares the app: the password others sign in with |
 | `PAPERSCRIPTOR_HOME` | Where `runs/`, `tools/` and `.env` live (default: the repo folder) |
 
 The editor has its own effort setting. **Default effort** requests no thinking from Inkling 2 Mini

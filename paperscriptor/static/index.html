@@ -393,6 +393,7 @@
         </div>
         <input type="file" id="uploadInput" multiple hidden>
       </div>
+      <p class="people" id="people" aria-live="polite" hidden></p>
       <ul class="tree" id="tree" aria-label="Project files"></ul>
       <div class="outline" id="outline" hidden>
         <p class="outline-meter" id="outlineMeter" aria-live="polite"></p>
@@ -430,6 +431,7 @@
       <div class="pane-head">
         <div class="seg mid-only" role="tablist" aria-label="Show"><button type="button" role="tab" data-view="source">Source</button><button type="button" role="tab" data-view="pdf">PDF</button></div>
         <span class="ph-title" id="srcTitle"></span>
+        <span class="src-note" id="srcNote" role="status" hidden></span>
         <div class="seg" id="dataModes" role="tablist" aria-label="Data view" hidden>
           <button type="button" role="tab" id="dataPreview">Preview</button>
           <button type="button" role="tab" id="dataSource">Source</button>
@@ -484,7 +486,8 @@
       <div class="pv-body"><div class="pane" id="panePdf" title="Double-click the PDF to jump to that line in the source"></div></div>
     </section>
     <section class="chat" aria-label="Chat">
-      <div class="pane-head"><span class="ph-title">Chat</span><span class="muted-sm" id="edCost" title="OpenRouter cost of this chat so far">$0.00</span></div>
+      <div class="pane-head"><span class="ph-title">Chat</span><span class="muted-sm" id="edCost" title="OpenRouter cost of this chat so far">$0.00</span>
+        <button type="button" class="btn-sm" id="clearChatBtn" title="Remove this paper's conversation. Files and versions stay.">Clear</button></div>
       <div class="msgs" id="msgs" role="log" aria-live="polite" aria-label="Conversation"></div>
       <form class="composer" id="composer">
         <div class="composer-box">

@@ -10,7 +10,7 @@ from .build import build_zip, compile_run, missing_figures, sync_forward, sync_i
 from .preview import preview_file
 from .chat import (EDITOR_SYSTEM_PROMPT, apply_edits, chat, chat_status, parse_edits, stop,
                    _parse_find, _reply_text, _same_title)
-from .project import (PID_RE, WorkspaceError, accept_changes, add_comment, compare_versions, copy_file, delete_file, doc_info,
+from .project import (PID_RE, WorkspaceError, accept_changes, add_comment, clear_chat, compare_versions, copy_file, delete_file, doc_info,
                       outline, restore_part, update_comment, delete_project, is_text, list_files, list_projects,
                       load_state, new_file, new_folder, pdf_path, raw_path, read_file, rename_file, restore, run_dir, safe_rel,
                       save_file, save_state, set_main, summary, title_of, undo_change, upload, _busy)
@@ -20,7 +20,7 @@ __all__ = [
     "build_zip", "compile_run", "missing_figures", "sync_forward", "sync_inverse", "_make_placeholders",
     "EDITOR_SYSTEM_PROMPT", "apply_edits", "chat", "chat_status", "parse_edits", "stop",
     "_parse_find", "_reply_text", "_same_title",
-    "PID_RE", "WorkspaceError", "accept_changes", "add_comment", "compare_versions", "copy_file", "delete_file", "doc_info",
+    "PID_RE", "WorkspaceError", "accept_changes", "add_comment", "clear_chat", "compare_versions", "copy_file", "delete_file", "doc_info",
     "outline", "restore_part", "update_comment", "delete_project", "is_text", "list_files", "list_projects",
     "load_state", "new_file", "new_folder", "pdf_path", "raw_path", "read_file", "rename_file", "restore", "run_dir", "safe_rel",
     "save_file", "save_state", "set_main", "summary", "title_of", "undo_change", "upload", "_busy",

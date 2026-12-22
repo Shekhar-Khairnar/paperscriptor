@@ -20,10 +20,14 @@
 
   let figures = []; // {file, caption, url}
   let jobId = null, logCount = 0, pollTimer = null, startedAt = 0, elapsedTimer = null;
+  // Shared on the network (HOST in .env): each open tab says who it is, so others see who's in which file
+  let sharingOn = false;
+  const me = { client: Math.random().toString(36).slice(2) + Date.now().toString(36), name: store.get("my_name") || "" };
 
   // ---------- init ----------
   async function init() {
     const cfg = await fetch("/api/config").then(r => r.json());
+    sharingOn = !!cfg.sharing;
     $("template").innerHTML = cfg.templates.map(t => `<option value="${t.id}">${t.label}</option>`).join("")
       + `<option value="__custom__">My own LaTeX template…</option>`;
     if (!store.get("writer_v2")) {  // the default writer changed; keep a model the user picked themselves
@@ -2552,6 +2556,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       }
       ed.data = d;
       renderEditor();
+      startPulse();
       await openFile(fileInfo(ed.open) ? ed.open : d.main, { quiet: true });
       loadDocInfo();
       const stale = !d.compile || d.compile.version !== d.version || d.compile.main !== d.main || !d.pdf;
@@ -2563,6 +2568,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   }
   function closeEditor() {
     if ($("editor").hidden) return;
+    clearInterval(pulseTimer);
     document.body.classList.remove("editor-mode");
     $("home").hidden = false; $("editor").hidden = true; $("backBtn").hidden = true;
     $("edTitle").hidden = true; $("brandName").hidden = false; $("edTools").hidden = true;
@@ -2900,6 +2906,11 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     $("downloadBtn").hidden = !info;
     if (info) $("downloadBtn").href = `/api/projects/${ed.id}/raw?path=${encodeURIComponent(p)}&download=1`;
     $("syncBtn").hidden = !(info && info.kind === "tex" && d.pdf);
+    const here = (ed.people || []).filter(x => p && x.file === p).map(x => x.name);
+    const note = p && ed.remote && ed.dirty ? `${ed.remote} changed this file. Save to merge their changes with yours.`
+      : here.length ? `${here.join(", ")} ${here.length > 1 ? "are" : "is"} also in this file` : "";
+    $("srcNote").textContent = note; $("srcNote").hidden = !note;
+    $("srcNote").classList.toggle("warn", !!(ed.remote && ed.dirty));
   }
 
   async function openFile(path, { quiet = false, line = null } = {}) {
@@ -2918,7 +2929,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       try {
         const d = await apiGet(`/file?path=${encodeURIComponent(path)}`);
         if (ed.id !== id || ed.open !== path || token !== viewRequest) return;
-        ed.openText = d.text; editor.mode(path); editor.set(d.text, false); evMarks();
+        ed.openText = d.text; ed.openHash = d.hash || ""; ed.remote = ""; editor.mode(path); editor.set(d.text, false); evMarks();
       } catch (err) { if (token === viewRequest) $("viewer").textContent = err.message; return; }
     }
     applyMode(); renderReview();
@@ -2935,6 +2946,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       const path = ed.open;
       const d = await apiGet(`/file?path=${encodeURIComponent(path)}`);
       if (ed.open !== path) return;
+      if (!ed.dirty) { ed.openHash = d.hash || ""; ed.remote = ""; }
       if (d.text !== ed.openText && !ed.dirty) {
         ed.openText = d.text; editor.set(d.text, true); evMarks();
         if (ed.dataPreview) await displayFile(true);
@@ -3018,18 +3030,82 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   $("selClear").addEventListener("click", () => setSelection(""));
   $("saveBtn").addEventListener("click", () => saveFile(true));
 
-  async function saveFile(compileAfter) {
+  // Saving sends the text this editor started from: if someone else (or the chat) changed the file since, the
+  // server merges both. Changes to the same lines come back as a conflict, and the author decides.
+  async function saveFile(compileAfter, force = false) {
     if (!ed.dirty) return true;
     const path = ed.open, text = editor.get();
-    $("saveBtn").disabled = true;
+    $("saveBtn").disabled = true; ed.saving = true;
     try {
-      ed.data = await api("/file", { path, text });
-      if (ed.open === path) { ed.openText = text; ed.dirty = editor.get() !== text; }
+      const r = await fetch(`/api/projects/${ed.id}/file`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path, text, base: ed.openText, by: me.name, force }) });
+      const d = await r.json().catch(() => ({}));
+      if (r.status === 409 && !force && /changed by someone else/.test(d.detail || "")) {
+        if (!confirm(`${d.detail}\n\nOK: save your version over theirs (theirs stays in the version history).\nCancel: keep editing without saving.`)) return false;
+        return await saveFile(compileAfter, true);
+      }
+      if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "Something went wrong.");
+      ed.data = d;
+      const s = d.saved || { text, hash: "" };
+      if (ed.open === path) {
+        if (s.text !== text && editor.get() === text) editor.set(s.text, true);   // merged with someone else's changes
+        ed.openText = s.text; ed.openHash = s.hash; ed.remote = "";
+        ed.dirty = editor.get() !== s.text;
+      }
       renderEditor();
       if (compileAfter && ed.data.latex.engine) compile();
       return true;
-    } catch (err) { alert(err.message); return false; }
-    finally { $("saveBtn").disabled = false; }
+    } catch (err) { alert(netMessage(err)); return false; }
+    finally { $("saveBtn").disabled = false; ed.saving = false; }
+  }
+
+  // ----- sharing: who else is here, and changes made by others (or by the chat in another tab) -----
+  let pulseTimer = 0, pulsing = false;
+  async function pulse() {
+    if (!ed.id || !ed.data || document.hidden || pulsing) return;
+    pulsing = true;
+    const id = ed.id, path = ed.open && fileInfo(ed.open)?.editable ? ed.open : "";
+    try {
+      const d = await api("/pulse", { client: me.client, name: me.name, file: path, editing: !!ed.dirty });
+      if (ed.id !== id) return;
+      ed.people = d.people || []; renderPeople();
+      if (ed.busy || ed.saving || ed.compiling) return;
+      if (ed.stamp && d.stamp !== ed.stamp) {
+        ed.data = await apiGet("");
+        if (ed.id !== id) return;
+        renderEditor();
+      }
+      ed.stamp = d.stamp;
+      const f = d.file;
+      if (f && f.path === ed.open && ed.openHash && f.hash !== ed.openHash) {
+        if (!ed.dirty) await refreshOpen();
+        else if (ed.remote !== (f.by || "Someone")) { ed.remote = f.by || "Someone"; renderSourceHead(); }
+      }
+    } catch {} finally { pulsing = false; }
+  }
+  function startPulse() {
+    clearInterval(pulseTimer); ed.stamp = ""; ed.people = [];
+    pulseTimer = setInterval(pulse, sharingOn ? 2000 : 4000);
+    if (sharingOn && !me.name) askName();
+    pulse();
+  }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) pulse(); });
+  function askName() {
+    const n = (prompt("Your name, shown to the others working on this paper:", me.name) || "").trim().slice(0, 40);
+    if (n) { me.name = n; store.set("my_name", n); }
+    renderPeople();
+  }
+  function renderPeople() {
+    const box = $("people"), others = ed.people || [];
+    box.hidden = !sharingOn && !others.length;
+    if (box.hidden) return;
+    box.innerHTML = "";
+    const you = document.createElement("button");
+    you.type = "button"; you.className = "linkish"; you.title = "Change your name";
+    you.textContent = `You: ${me.name || "no name"}`; you.addEventListener("click", askName);
+    box.append(you);
+    if (others.length) box.append(" · Also here: " + others.map(p => `${p.name}${p.file ? ` (${p.file}${p.editing ? ", editing" : ""})` : ""}`).join(", "));
+    renderSourceHead();
   }
 
   $("setMainBtn").addEventListener("click", () => setMain(ed.open));
@@ -3113,6 +3189,12 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   }
 
   // ----- messages -----
+  $("clearChatBtn").addEventListener("click", async () => {
+    if (ed.busy) { alert("The chat is working on a request. Stop it first, then clear the chat."); return; }
+    if (!ed.data?.messages.length) return;
+    if (!confirm("Clear this paper's chat for everyone?\n\nFiles and versions stay, and any version can still be restored. The Keep and Undo buttons on old chat edits go away.")) return;
+    try { ed.data = await api("/chat/clear"); renderEditor(); } catch (err) { alert(netMessage(err)); }
+  });
   function renderMessages() {
     const box = $("msgs"); box.innerHTML = "";
     const msgs = ed.data.messages;

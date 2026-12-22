@@ -38,7 +38,16 @@ load_env_file(os.path.join(HOME, ".env"))
 
 RUNS_DIR = os.path.join(HOME, "runs")
 TOOLS_DIR = os.path.join(HOME, "tools")
-HOST, PORT = "127.0.0.1", int(os.environ.get("PORT", "8000"))
+PORT = int(os.environ.get("PORT", "8000"))
+# Where the app listens. 127.0.0.1 (the default): this computer only. 0.0.0.0: also other computers on the network,
+# which then need SHARE_PASSWORD (the app has no accounts; without a password anyone there could use it).
+HOST = (os.environ.get("HOST") or "127.0.0.1").strip()
+SHARE_PASSWORD = os.environ.get("SHARE_PASSWORD", "")
+
+
+def sharing() -> bool:
+    """Whether other computers can reach the app."""
+    return HOST not in ("127.0.0.1", "localhost", "::1")
 
 # Local models: write "ollama/<model>" (e.g. ollama/qwen3:14b) in any model field. No API key is needed for them.
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")  # 127.0.0.1: "localhost" can stall on Windows
