@@ -16,6 +16,8 @@ from . import config, net
 
 TOOLS_DIR = os.path.join(config.TOOLS_DIR, "tectonic")
 TECTONIC_EXE = os.path.join(TOOLS_DIR, "tectonic.exe" if os.name == "nt" else "tectonic")
+# Times for Tectonic (tuptm.fd and the TeX Gyre Termes fonts it names); pdflatex has its own
+FONTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 
 # Official release from github.com/tectonic-typesetting/tectonic, pinned with its published SHA-256.
 TECTONIC_VERSION = "0.17.0"
@@ -191,7 +193,7 @@ def compile_project(paper_dir: str, main: str = "main.tex", timeout: int = 600, 
                 cmds = [pl, bib, pl, pl]
             else:
                 exe = shutil.which("tectonic") or TECTONIC_EXE
-                extra = [a for d in search_dirs for a in ("-Z", f"search-path={d}")]
+                extra = [a for d in (*search_dirs, FONTS_DIR) for a in ("-Z", f"search-path={d}")]
                 if not net.allows("downloads"):  # use only LaTeX packages Tectonic downloaded before
                     extra.append("--only-cached")
                 cmds = [[exe, "--keep-logs", "--synctex", "-Z", "continue-on-errors", *extra, "--outdir", ".", main]]

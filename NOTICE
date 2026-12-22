@@ -21,7 +21,13 @@ This project includes material from other projects:
      distributed under the LaTeX Project Public License 1.3c (https://www.latex-project.org/lppl.txt).
    - paperscriptor/templates/nature/template.tex and guidelines.md were written for this project.
 
-3. Libraries loaded by the web page at run time from cdnjs (not included in this repository):
+3. TeX Gyre Termes 2.004 by Boguslaw Jackowski and Janusz M. Nowacki (on behalf of TeX Users Groups)
+   (http://www.gust.org.pl/projects/e-foundry/tex-gyre/termes)
+   - paperscriptor/fonts/texgyretermes-*.otf are unmodified copies of the four OpenType fonts, distributed under
+     the GUST Font License (paperscriptor/fonts/GUST-FONT-LICENSE.txt). The complete work is at the address above.
+   - paperscriptor/fonts/tuptm.fd was written for this project.
+
+4. Libraries loaded by the web page at run time from cdnjs (not included in this repository):
    CodeMirror 5 (MIT License) and PDF.js (Apache License 2.0).
 
 The built-in writing guide (paperscriptor/guides/zhuang-liu-lab.md) is adapted from the writing guide of

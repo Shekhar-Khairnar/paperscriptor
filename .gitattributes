@@ -2,3 +2,5 @@
 *.bat text eol=crlf
 *.png binary
 *.pdf binary
+*.otf binary
+paperscriptor/fonts/*.txt -whitespace

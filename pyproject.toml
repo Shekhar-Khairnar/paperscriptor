@@ -46,7 +46,7 @@ paperscriptor = "paperscriptor.cli:main"
 include = ["paperscriptor", "paperscriptor.*"]
 
 [tool.setuptools.package-data]
-paperscriptor = ["static/*.html", "static/css/*", "static/js/*", "templates/*/*", "guides/*.md"]
+paperscriptor = ["static/*.html", "static/css/*", "static/js/*", "templates/*/*", "guides/*.md", "fonts/*"]
 
 # Ruff and mypy check the new modules first; older modules join them as they are touched (see .github/workflows/ci.yml)
 [tool.ruff]

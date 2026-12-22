@@ -34,7 +34,7 @@ def main() -> int:
     for root, dirs, files in os.walk(os.path.join(ROOT, "paperscriptor")):
         dirs[:] = [d for d in dirs if d != "__pycache__"]
         for f in files:
-            if f.endswith((".py", ".html", ".css", ".js", ".tex", ".sty", ".cls", ".bst", ".md", ".bib")):
+            if f.endswith((".py", ".html", ".css", ".js", ".tex", ".sty", ".cls", ".bst", ".md", ".bib", ".fd", ".otf")):
                 expected.add(os.path.relpath(os.path.join(root, f), ROOT).replace("\\", "/"))
     missing = sorted(expected - names)
     if missing:
