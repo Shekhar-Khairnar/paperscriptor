@@ -1,0 +1,21 @@
+% PaperScriptor: TeX Gyre Cursor under the name of its own package, with its scale option.
+\ProvidesFile{tuqcr.fd}[2026/12/22 qcr for Unicode engines]
+\providecommand*\qcr@scale{}
+\ifx\qcr@scale\@empty\let\qcr@@scale\@empty\else\edef\qcr@@scale{s*[\qcr@scale]}\fi
+\DeclareFontFamily{TU}{qcr}{\hyphenchar\font\m@ne}
+\DeclareFontShape{TU}{qcr}{m}{n}{<->\qcr@@scale\UnicodeFontFile{texgyrecursor-regular.otf}{}}{}
+\DeclareFontShape{TU}{qcr}{m}{it}{<->\qcr@@scale\UnicodeFontFile{texgyrecursor-italic.otf}{}}{}
+\DeclareFontShape{TU}{qcr}{m}{sl}{<->ssub*qcr/m/it}{}
+\DeclareFontShape{TU}{qcr}{m}{sc}{<->\qcr@@scale\UnicodeFontFile{texgyrecursor-regular.otf}{+smcp;}}{}
+\DeclareFontShape{TU}{qcr}{m}{scit}{<->\qcr@@scale\UnicodeFontFile{texgyrecursor-italic.otf}{+smcp;}}{}
+\DeclareFontShape{TU}{qcr}{b}{n}{<->\qcr@@scale\UnicodeFontFile{texgyrecursor-bold.otf}{}}{}
+\DeclareFontShape{TU}{qcr}{b}{it}{<->\qcr@@scale\UnicodeFontFile{texgyrecursor-bolditalic.otf}{}}{}
+\DeclareFontShape{TU}{qcr}{b}{sl}{<->ssub*qcr/b/it}{}
+\DeclareFontShape{TU}{qcr}{b}{sc}{<->\qcr@@scale\UnicodeFontFile{texgyrecursor-bold.otf}{+smcp;}}{}
+\DeclareFontShape{TU}{qcr}{b}{scit}{<->\qcr@@scale\UnicodeFontFile{texgyrecursor-bolditalic.otf}{+smcp;}}{}
+\DeclareFontShape{TU}{qcr}{bx}{n}{<->ssub*qcr/b/n}{}
+\DeclareFontShape{TU}{qcr}{bx}{it}{<->ssub*qcr/b/it}{}
+\DeclareFontShape{TU}{qcr}{bx}{sl}{<->ssub*qcr/b/sl}{}
+\DeclareFontShape{TU}{qcr}{bx}{sc}{<->ssub*qcr/b/sc}{}
+\DeclareFontShape{TU}{qcr}{bx}{scit}{<->ssub*qcr/b/scit}{}
+\endinput

@@ -1,0 +1,19 @@
+% PaperScriptor: TeX Gyre Bonum under the name of its own package.
+\ProvidesFile{tuqbk.fd}[2026/12/22 qbk for Unicode engines]
+\DeclareFontFamily{TU}{qbk}{}
+\DeclareFontShape{TU}{qbk}{m}{n}{<->ssub*pbk/m/n}{}
+\DeclareFontShape{TU}{qbk}{m}{it}{<->ssub*pbk/m/it}{}
+\DeclareFontShape{TU}{qbk}{m}{sl}{<->ssub*pbk/m/sl}{}
+\DeclareFontShape{TU}{qbk}{m}{sc}{<->ssub*pbk/m/sc}{}
+\DeclareFontShape{TU}{qbk}{m}{scit}{<->ssub*pbk/m/scit}{}
+\DeclareFontShape{TU}{qbk}{b}{n}{<->ssub*pbk/b/n}{}
+\DeclareFontShape{TU}{qbk}{b}{it}{<->ssub*pbk/b/it}{}
+\DeclareFontShape{TU}{qbk}{b}{sl}{<->ssub*pbk/b/sl}{}
+\DeclareFontShape{TU}{qbk}{b}{sc}{<->ssub*pbk/b/sc}{}
+\DeclareFontShape{TU}{qbk}{b}{scit}{<->ssub*pbk/b/scit}{}
+\DeclareFontShape{TU}{qbk}{bx}{n}{<->ssub*pbk/bx/n}{}
+\DeclareFontShape{TU}{qbk}{bx}{it}{<->ssub*pbk/bx/it}{}
+\DeclareFontShape{TU}{qbk}{bx}{sl}{<->ssub*pbk/bx/sl}{}
+\DeclareFontShape{TU}{qbk}{bx}{sc}{<->ssub*pbk/bx/sc}{}
+\DeclareFontShape{TU}{qbk}{bx}{scit}{<->ssub*pbk/bx/scit}{}
+\endinput

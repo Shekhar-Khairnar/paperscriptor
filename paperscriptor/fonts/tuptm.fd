@@ -1,17 +1,19 @@
-% PaperScriptor: Times (ptm) for Tectonic. The times package asks for ptm, which has no Unicode version, so LaTeX
-% would silently use Latin Modern without bold, italic or small caps. The fonts are TeX Gyre Termes (this folder).
-\ProvidesFile{tuptm.fd}[2026/12/22 Times for Unicode engines]
+% PaperScriptor: Times, as TeX Gyre Termes.
+\ProvidesFile{tuptm.fd}[2026/12/22 ptm for Unicode engines]
 \DeclareFontFamily{TU}{ptm}{}
-\DeclareFontShape{TU}{ptm}{m}{n}{<->"[texgyretermes-regular.otf]:mapping=tex-text;"}{}
-\DeclareFontShape{TU}{ptm}{m}{it}{<->"[texgyretermes-italic.otf]:mapping=tex-text;"}{}
-\DeclareFontShape{TU}{ptm}{m}{sc}{<->"[texgyretermes-regular.otf]:mapping=tex-text;+smcp;"}{}
-\DeclareFontShape{TU}{ptm}{m}{sl}{<->ssub*ptm/m/it}{}
-\DeclareFontShape{TU}{ptm}{b}{n}{<->"[texgyretermes-bold.otf]:mapping=tex-text;"}{}
-\DeclareFontShape{TU}{ptm}{b}{it}{<->"[texgyretermes-bolditalic.otf]:mapping=tex-text;"}{}
-\DeclareFontShape{TU}{ptm}{b}{sc}{<->"[texgyretermes-bold.otf]:mapping=tex-text;+smcp;"}{}
-\DeclareFontShape{TU}{ptm}{b}{sl}{<->ssub*ptm/b/it}{}
+\DeclareFontShape{TU}{ptm}{m}{n}{<->\UnicodeFontFile{texgyretermes-regular.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{ptm}{m}{it}{<->\UnicodeFontFile{texgyretermes-italic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{ptm}{m}{sl}{<->\UnicodeFontFile{texgyretermes-regular.otf}{slant=0.167;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{ptm}{m}{sc}{<->\UnicodeFontFile{texgyretermes-regular.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{ptm}{m}{scit}{<->\UnicodeFontFile{texgyretermes-italic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{ptm}{b}{n}{<->\UnicodeFontFile{texgyretermes-bold.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{ptm}{b}{it}{<->\UnicodeFontFile{texgyretermes-bolditalic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{ptm}{b}{sl}{<->\UnicodeFontFile{texgyretermes-bold.otf}{slant=0.167;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{ptm}{b}{sc}{<->\UnicodeFontFile{texgyretermes-bold.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{ptm}{b}{scit}{<->\UnicodeFontFile{texgyretermes-bolditalic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
 \DeclareFontShape{TU}{ptm}{bx}{n}{<->ssub*ptm/b/n}{}
 \DeclareFontShape{TU}{ptm}{bx}{it}{<->ssub*ptm/b/it}{}
+\DeclareFontShape{TU}{ptm}{bx}{sl}{<->ssub*ptm/b/sl}{}
 \DeclareFontShape{TU}{ptm}{bx}{sc}{<->ssub*ptm/b/sc}{}
-\DeclareFontShape{TU}{ptm}{bx}{sl}{<->ssub*ptm/b/it}{}
+\DeclareFontShape{TU}{ptm}{bx}{scit}{<->ssub*ptm/b/scit}{}
 \endinput

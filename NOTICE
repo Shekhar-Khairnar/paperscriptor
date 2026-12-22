@@ -21,11 +21,19 @@ This project includes material from other projects:
      distributed under the LaTeX Project Public License 1.3c (https://www.latex-project.org/lppl.txt).
    - paperscriptor/templates/nature/template.tex and guidelines.md were written for this project.
 
-3. TeX Gyre Termes 2.004 by Boguslaw Jackowski and Janusz M. Nowacki (on behalf of TeX Users Groups)
-   (http://www.gust.org.pl/projects/e-foundry/tex-gyre/termes)
-   - paperscriptor/fonts/texgyretermes-*.otf are unmodified copies of the four OpenType fonts, distributed under
-     the GUST Font License (paperscriptor/fonts/GUST-FONT-LICENSE.txt). The complete work is at the address above.
-   - paperscriptor/fonts/tuptm.fd was written for this project.
+3. Fonts in paperscriptor/fonts, used by Tectonic. All font files are unmodified copies.
+   - texgyre*.otf: TeX Gyre fonts (Termes, Heros, Cursor, Pagella, Schola, Bonum, Adventor, Chorus) by Boguslaw Jackowski
+     and Janusz M. Nowacki, on behalf of TeX Users Groups. GUST Font License (GUST-FONT-LICENSE.txt; authors and
+     versions in README-TeX-Gyre-*.txt). The complete works: http://www.gust.org.pl/projects/e-foundry/tex-gyre
+   - PT*.ttf: PT Sans, PT Sans Narrow, PT Serif and PT Mono. Copyright (c) 2009, ParaType Ltd. All Rights Reserved.
+     ParaType Free Font License (PT_Free_Font_License_eng_1.3.txt).
+   - XCharter-*.otf by Michael Sharpe, an extension of Bitstream Charter, (c) 1989-1992 Bitstream Inc. Licence text in
+     README-XCharter.txt. BITSTREAM CHARTER is a registered trademark of Bitstream Inc.
+   - Erewhon-*.otf by Michael Sharpe, based on Heuristica by Andrey V. Panov and on Adobe Utopia. SIL Open Font License
+     1.1 (OFL-Erewhon.txt).
+   - Inconsolatazi4-Regular.otf (Raph Levien, Cyreal, Michael Sharpe): SIL Open Font License 1.1 (OFL-Inconsolata.txt).
+     Inconsolatazi4-Bold.otf: Apache License, Version 2.0 (see LICENSE). Origin in README-Inconsolata.txt.
+   - tu*.fd (which font LaTeX uses for each name) were written for this project.
 
 4. Libraries loaded by the web page at run time from cdnjs (not included in this repository):
    CodeMirror 5 (MIT License) and PDF.js (Apache License 2.0).

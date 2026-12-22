@@ -1,0 +1,19 @@
+% PaperScriptor: Avant Garde, as TeX Gyre Adventor.
+\ProvidesFile{tupag.fd}[2026/12/22 pag for Unicode engines]
+\DeclareFontFamily{TU}{pag}{}
+\DeclareFontShape{TU}{pag}{m}{n}{<->\UnicodeFontFile{texgyreadventor-regular.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pag}{m}{it}{<->\UnicodeFontFile{texgyreadventor-italic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pag}{m}{sl}{<->ssub*pag/m/it}{}
+\DeclareFontShape{TU}{pag}{m}{sc}{<->\UnicodeFontFile{texgyreadventor-regular.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pag}{m}{scit}{<->\UnicodeFontFile{texgyreadventor-italic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pag}{b}{n}{<->\UnicodeFontFile{texgyreadventor-bold.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pag}{b}{it}{<->\UnicodeFontFile{texgyreadventor-bolditalic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pag}{b}{sl}{<->ssub*pag/b/it}{}
+\DeclareFontShape{TU}{pag}{b}{sc}{<->\UnicodeFontFile{texgyreadventor-bold.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pag}{b}{scit}{<->\UnicodeFontFile{texgyreadventor-bolditalic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pag}{bx}{n}{<->ssub*pag/b/n}{}
+\DeclareFontShape{TU}{pag}{bx}{it}{<->ssub*pag/b/it}{}
+\DeclareFontShape{TU}{pag}{bx}{sl}{<->ssub*pag/b/sl}{}
+\DeclareFontShape{TU}{pag}{bx}{sc}{<->ssub*pag/b/sc}{}
+\DeclareFontShape{TU}{pag}{bx}{scit}{<->ssub*pag/b/scit}{}
+\endinput

@@ -1,0 +1,19 @@
+% PaperScriptor: Palatino, as TeX Gyre Pagella.
+\ProvidesFile{tuppl.fd}[2026/12/22 ppl for Unicode engines]
+\DeclareFontFamily{TU}{ppl}{}
+\DeclareFontShape{TU}{ppl}{m}{n}{<->\UnicodeFontFile{texgyrepagella-regular.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{ppl}{m}{it}{<->\UnicodeFontFile{texgyrepagella-italic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{ppl}{m}{sl}{<->\UnicodeFontFile{texgyrepagella-regular.otf}{slant=0.167;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{ppl}{m}{sc}{<->\UnicodeFontFile{texgyrepagella-regular.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{ppl}{m}{scit}{<->\UnicodeFontFile{texgyrepagella-italic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{ppl}{b}{n}{<->\UnicodeFontFile{texgyrepagella-bold.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{ppl}{b}{it}{<->\UnicodeFontFile{texgyrepagella-bolditalic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{ppl}{b}{sl}{<->\UnicodeFontFile{texgyrepagella-bold.otf}{slant=0.167;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{ppl}{b}{sc}{<->\UnicodeFontFile{texgyrepagella-bold.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{ppl}{b}{scit}{<->\UnicodeFontFile{texgyrepagella-bolditalic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{ppl}{bx}{n}{<->ssub*ppl/b/n}{}
+\DeclareFontShape{TU}{ppl}{bx}{it}{<->ssub*ppl/b/it}{}
+\DeclareFontShape{TU}{ppl}{bx}{sl}{<->ssub*ppl/b/sl}{}
+\DeclareFontShape{TU}{ppl}{bx}{sc}{<->ssub*ppl/b/sc}{}
+\DeclareFontShape{TU}{ppl}{bx}{scit}{<->ssub*ppl/b/scit}{}
+\endinput

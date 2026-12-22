@@ -1,0 +1,14 @@
+% PaperScriptor: Computer Modern Roman. Latin Modern is its Unicode version.
+\ProvidesFile{tucmr.fd}[2026/12/22 cmr for Unicode engines]
+\DeclareFontFamily{TU}{cmr}{}
+\DeclareFontShape{TU}{cmr}{m}{n}{<->ssub*lmr/m/n}{}
+\DeclareFontShape{TU}{cmr}{m}{it}{<->ssub*lmr/m/it}{}
+\DeclareFontShape{TU}{cmr}{m}{sl}{<->ssub*lmr/m/sl}{}
+\DeclareFontShape{TU}{cmr}{b}{n}{<->ssub*lmr/b/n}{}
+\DeclareFontShape{TU}{cmr}{b}{it}{<->ssub*lmr/b/it}{}
+\DeclareFontShape{TU}{cmr}{b}{sl}{<->ssub*lmr/b/sl}{}
+\DeclareFontShape{TU}{cmr}{bx}{n}{<->ssub*lmr/bx/n}{}
+\DeclareFontShape{TU}{cmr}{bx}{it}{<->ssub*lmr/bx/it}{}
+\DeclareFontShape{TU}{cmr}{bx}{sl}{<->ssub*lmr/bx/sl}{}
+\DeclareFontShape{TU}{cmr}{m}{sc}{<->ssub*lmr/m/sc}{}
+\endinput

@@ -1,0 +1,19 @@
+% PaperScriptor: Palatino for pxfonts.
+\ProvidesFile{tupxr.fd}[2026/12/22 pxr for Unicode engines]
+\DeclareFontFamily{TU}{pxr}{}
+\DeclareFontShape{TU}{pxr}{m}{n}{<->ssub*ppl/m/n}{}
+\DeclareFontShape{TU}{pxr}{m}{it}{<->ssub*ppl/m/it}{}
+\DeclareFontShape{TU}{pxr}{m}{sl}{<->ssub*ppl/m/sl}{}
+\DeclareFontShape{TU}{pxr}{m}{sc}{<->ssub*ppl/m/sc}{}
+\DeclareFontShape{TU}{pxr}{m}{scit}{<->ssub*ppl/m/scit}{}
+\DeclareFontShape{TU}{pxr}{b}{n}{<->ssub*ppl/b/n}{}
+\DeclareFontShape{TU}{pxr}{b}{it}{<->ssub*ppl/b/it}{}
+\DeclareFontShape{TU}{pxr}{b}{sl}{<->ssub*ppl/b/sl}{}
+\DeclareFontShape{TU}{pxr}{b}{sc}{<->ssub*ppl/b/sc}{}
+\DeclareFontShape{TU}{pxr}{b}{scit}{<->ssub*ppl/b/scit}{}
+\DeclareFontShape{TU}{pxr}{bx}{n}{<->ssub*ppl/bx/n}{}
+\DeclareFontShape{TU}{pxr}{bx}{it}{<->ssub*ppl/bx/it}{}
+\DeclareFontShape{TU}{pxr}{bx}{sl}{<->ssub*ppl/bx/sl}{}
+\DeclareFontShape{TU}{pxr}{bx}{sc}{<->ssub*ppl/bx/sc}{}
+\DeclareFontShape{TU}{pxr}{bx}{scit}{<->ssub*ppl/bx/scit}{}
+\endinput

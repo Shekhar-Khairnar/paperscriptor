@@ -1,0 +1,17 @@
+% PaperScriptor: Inconsolata (packages inconsolata and zi4), with their scaled option.
+\ProvidesFile{tuzi4.fd}[2026/12/22 zi4 for Unicode engines]
+\providecommand*\zifour@scaled{}
+\DeclareFontFamily{TU}{zi4}{\hyphenchar\font\m@ne}
+\DeclareFontShape{TU}{zi4}{m}{n}{<->\zifour@scaled\UnicodeFontFile{Inconsolatazi4-Regular.otf}{}}{}
+\DeclareFontShape{TU}{zi4}{m}{sl}{<->ssub*zi4/m/it}{}
+\DeclareFontShape{TU}{zi4}{m}{it}{<->ssub*zi4/m/n}{}
+\DeclareFontShape{TU}{zi4}{m}{sc}{<->ssub*zi4/m/n}{}
+\DeclareFontShape{TU}{zi4}{b}{n}{<->\zifour@scaled\UnicodeFontFile{Inconsolatazi4-Bold.otf}{}}{}
+\DeclareFontShape{TU}{zi4}{b}{sl}{<->ssub*zi4/b/it}{}
+\DeclareFontShape{TU}{zi4}{b}{it}{<->ssub*zi4/b/n}{}
+\DeclareFontShape{TU}{zi4}{b}{sc}{<->ssub*zi4/b/n}{}
+\DeclareFontShape{TU}{zi4}{bx}{n}{<->ssub*zi4/b/n}{}
+\DeclareFontShape{TU}{zi4}{bx}{it}{<->ssub*zi4/b/it}{}
+\DeclareFontShape{TU}{zi4}{bx}{sl}{<->ssub*zi4/b/sl}{}
+\DeclareFontShape{TU}{zi4}{bx}{sc}{<->ssub*zi4/b/sc}{}
+\endinput

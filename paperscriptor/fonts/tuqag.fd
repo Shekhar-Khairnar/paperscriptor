@@ -1,0 +1,19 @@
+% PaperScriptor: TeX Gyre Adventor under the name of its own package.
+\ProvidesFile{tuqag.fd}[2026/12/22 qag for Unicode engines]
+\DeclareFontFamily{TU}{qag}{}
+\DeclareFontShape{TU}{qag}{m}{n}{<->ssub*pag/m/n}{}
+\DeclareFontShape{TU}{qag}{m}{it}{<->ssub*pag/m/it}{}
+\DeclareFontShape{TU}{qag}{m}{sl}{<->ssub*pag/m/sl}{}
+\DeclareFontShape{TU}{qag}{m}{sc}{<->ssub*pag/m/sc}{}
+\DeclareFontShape{TU}{qag}{m}{scit}{<->ssub*pag/m/scit}{}
+\DeclareFontShape{TU}{qag}{b}{n}{<->ssub*pag/b/n}{}
+\DeclareFontShape{TU}{qag}{b}{it}{<->ssub*pag/b/it}{}
+\DeclareFontShape{TU}{qag}{b}{sl}{<->ssub*pag/b/sl}{}
+\DeclareFontShape{TU}{qag}{b}{sc}{<->ssub*pag/b/sc}{}
+\DeclareFontShape{TU}{qag}{b}{scit}{<->ssub*pag/b/scit}{}
+\DeclareFontShape{TU}{qag}{bx}{n}{<->ssub*pag/bx/n}{}
+\DeclareFontShape{TU}{qag}{bx}{it}{<->ssub*pag/bx/it}{}
+\DeclareFontShape{TU}{qag}{bx}{sl}{<->ssub*pag/bx/sl}{}
+\DeclareFontShape{TU}{qag}{bx}{sc}{<->ssub*pag/bx/sc}{}
+\DeclareFontShape{TU}{qag}{bx}{scit}{<->ssub*pag/bx/scit}{}
+\endinput

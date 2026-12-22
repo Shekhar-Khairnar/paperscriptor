@@ -1,0 +1,19 @@
+% PaperScriptor: TeX Gyre Pagella under the name of its own package.
+\ProvidesFile{tuqpl.fd}[2026/12/22 qpl for Unicode engines]
+\DeclareFontFamily{TU}{qpl}{}
+\DeclareFontShape{TU}{qpl}{m}{n}{<->ssub*ppl/m/n}{}
+\DeclareFontShape{TU}{qpl}{m}{it}{<->ssub*ppl/m/it}{}
+\DeclareFontShape{TU}{qpl}{m}{sl}{<->ssub*ppl/m/sl}{}
+\DeclareFontShape{TU}{qpl}{m}{sc}{<->ssub*ppl/m/sc}{}
+\DeclareFontShape{TU}{qpl}{m}{scit}{<->ssub*ppl/m/scit}{}
+\DeclareFontShape{TU}{qpl}{b}{n}{<->ssub*ppl/b/n}{}
+\DeclareFontShape{TU}{qpl}{b}{it}{<->ssub*ppl/b/it}{}
+\DeclareFontShape{TU}{qpl}{b}{sl}{<->ssub*ppl/b/sl}{}
+\DeclareFontShape{TU}{qpl}{b}{sc}{<->ssub*ppl/b/sc}{}
+\DeclareFontShape{TU}{qpl}{b}{scit}{<->ssub*ppl/b/scit}{}
+\DeclareFontShape{TU}{qpl}{bx}{n}{<->ssub*ppl/bx/n}{}
+\DeclareFontShape{TU}{qpl}{bx}{it}{<->ssub*ppl/bx/it}{}
+\DeclareFontShape{TU}{qpl}{bx}{sl}{<->ssub*ppl/bx/sl}{}
+\DeclareFontShape{TU}{qpl}{bx}{sc}{<->ssub*ppl/bx/sc}{}
+\DeclareFontShape{TU}{qpl}{bx}{scit}{<->ssub*ppl/bx/scit}{}
+\endinput

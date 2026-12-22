@@ -1,0 +1,21 @@
+% PaperScriptor: PT Mono for the paratype packages, with their scaled option.
+\ProvidesFile{tuptmono-tlf.fd}[2026/12/22 PTMono-TLF for Unicode engines]
+\expandafter\ifx\csname PTMono@scale\endcsname\relax
+  \let\PTMono@@scale\@empty
+\else
+  \edef\PTMono@@scale{s*[\csname PTMono@scale\endcsname]}%
+\fi
+\DeclareFontFamily{TU}{PTMono-TLF}{}
+\DeclareFontShape{TU}{PTMono-TLF}{m}{n}{<->\PTMono@@scale\UnicodeFontFile{PTM55F.ttf}{}}{}
+\DeclareFontShape{TU}{PTMono-TLF}{m}{sl}{<->\PTMono@@scale\UnicodeFontFile{PTM55F.ttf}{slant=0.213;}}{}
+\DeclareFontShape{TU}{PTMono-TLF}{m}{it}{<->ssub*PTMono-TLF/m/sl}{}
+\DeclareFontShape{TU}{PTMono-TLF}{m}{sc}{<->ssub*PTMono-TLF/m/n}{}
+\DeclareFontShape{TU}{PTMono-TLF}{b}{n}{<->\PTMono@@scale\UnicodeFontFile{PTM75F.ttf}{}}{}
+\DeclareFontShape{TU}{PTMono-TLF}{b}{sl}{<->\PTMono@@scale\UnicodeFontFile{PTM75F.ttf}{slant=0.213;}}{}
+\DeclareFontShape{TU}{PTMono-TLF}{b}{it}{<->ssub*PTMono-TLF/b/sl}{}
+\DeclareFontShape{TU}{PTMono-TLF}{b}{sc}{<->ssub*PTMono-TLF/b/n}{}
+\DeclareFontShape{TU}{PTMono-TLF}{bx}{n}{<->ssub*PTMono-TLF/b/n}{}
+\DeclareFontShape{TU}{PTMono-TLF}{bx}{it}{<->ssub*PTMono-TLF/b/it}{}
+\DeclareFontShape{TU}{PTMono-TLF}{bx}{sl}{<->ssub*PTMono-TLF/b/sl}{}
+\DeclareFontShape{TU}{PTMono-TLF}{bx}{sc}{<->ssub*PTMono-TLF/b/sc}{}
+\endinput

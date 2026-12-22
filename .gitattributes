@@ -3,4 +3,6 @@
 *.png binary
 *.pdf binary
 *.otf binary
-paperscriptor/fonts/*.txt -whitespace
+*.ttf binary
+# licence texts stay exactly as published
+paperscriptor/fonts/*.txt -text -whitespace

@@ -1,0 +1,14 @@
+% PaperScriptor: Computer Modern Typewriter. Latin Modern is its Unicode version.
+\ProvidesFile{tucmtt.fd}[2026/12/22 cmtt for Unicode engines]
+\DeclareFontFamily{TU}{cmtt}{\hyphenchar\font\m@ne}
+\DeclareFontShape{TU}{cmtt}{m}{n}{<->ssub*lmtt/m/n}{}
+\DeclareFontShape{TU}{cmtt}{m}{it}{<->ssub*lmtt/m/it}{}
+\DeclareFontShape{TU}{cmtt}{m}{sl}{<->ssub*lmtt/m/sl}{}
+\DeclareFontShape{TU}{cmtt}{b}{n}{<->ssub*lmtt/b/n}{}
+\DeclareFontShape{TU}{cmtt}{b}{it}{<->ssub*lmtt/b/it}{}
+\DeclareFontShape{TU}{cmtt}{b}{sl}{<->ssub*lmtt/b/sl}{}
+\DeclareFontShape{TU}{cmtt}{bx}{n}{<->ssub*lmtt/bx/n}{}
+\DeclareFontShape{TU}{cmtt}{bx}{it}{<->ssub*lmtt/bx/it}{}
+\DeclareFontShape{TU}{cmtt}{bx}{sl}{<->ssub*lmtt/bx/sl}{}
+\DeclareFontShape{TU}{cmtt}{m}{sc}{<->ssub*lmtt/m/sc}{}
+\endinput

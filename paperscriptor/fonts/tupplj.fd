@@ -1,0 +1,19 @@
+% PaperScriptor: Palatino with old-style figures (option osf of mathpazo).
+\ProvidesFile{tupplj.fd}[2026/12/22 pplj for Unicode engines]
+\DeclareFontFamily{TU}{pplj}{}
+\DeclareFontShape{TU}{pplj}{m}{n}{<->\UnicodeFontFile{texgyrepagella-regular.otf}{+onum;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pplj}{m}{it}{<->\UnicodeFontFile{texgyrepagella-italic.otf}{+onum;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pplj}{m}{sl}{<->\UnicodeFontFile{texgyrepagella-regular.otf}{+onum;slant=0.167;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pplj}{m}{sc}{<->\UnicodeFontFile{texgyrepagella-regular.otf}{+onum;+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pplj}{m}{scit}{<->\UnicodeFontFile{texgyrepagella-italic.otf}{+onum;+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pplj}{b}{n}{<->\UnicodeFontFile{texgyrepagella-bold.otf}{+onum;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pplj}{b}{it}{<->\UnicodeFontFile{texgyrepagella-bolditalic.otf}{+onum;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pplj}{b}{sl}{<->\UnicodeFontFile{texgyrepagella-bold.otf}{+onum;slant=0.167;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pplj}{b}{sc}{<->\UnicodeFontFile{texgyrepagella-bold.otf}{+onum;+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pplj}{b}{scit}{<->\UnicodeFontFile{texgyrepagella-bolditalic.otf}{+onum;+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pplj}{bx}{n}{<->ssub*pplj/b/n}{}
+\DeclareFontShape{TU}{pplj}{bx}{it}{<->ssub*pplj/b/it}{}
+\DeclareFontShape{TU}{pplj}{bx}{sl}{<->ssub*pplj/b/sl}{}
+\DeclareFontShape{TU}{pplj}{bx}{sc}{<->ssub*pplj/b/sc}{}
+\DeclareFontShape{TU}{pplj}{bx}{scit}{<->ssub*pplj/b/scit}{}
+\endinput

@@ -1,0 +1,21 @@
+% PaperScriptor: PT Serif for the paratype packages, with their scaled option.
+\ProvidesFile{tuptserif-tlf.fd}[2026/12/22 PTSerif-TLF for Unicode engines]
+\expandafter\ifx\csname PTSerif@scale\endcsname\relax
+  \let\PTSerif@@scale\@empty
+\else
+  \edef\PTSerif@@scale{s*[\csname PTSerif@scale\endcsname]}%
+\fi
+\DeclareFontFamily{TU}{PTSerif-TLF}{}
+\DeclareFontShape{TU}{PTSerif-TLF}{m}{n}{<->\PTSerif@@scale\UnicodeFontFile{PTF55F.ttf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{PTSerif-TLF}{m}{it}{<->\PTSerif@@scale\UnicodeFontFile{PTF56F.ttf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{PTSerif-TLF}{m}{sl}{<->\PTSerif@@scale\UnicodeFontFile{PTF55F.ttf}{slant=0.213;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{PTSerif-TLF}{m}{sc}{<->ssub*PTSerif-TLF/m/n}{}
+\DeclareFontShape{TU}{PTSerif-TLF}{b}{n}{<->\PTSerif@@scale\UnicodeFontFile{PTF75F.ttf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{PTSerif-TLF}{b}{it}{<->\PTSerif@@scale\UnicodeFontFile{PTF76F.ttf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{PTSerif-TLF}{b}{sl}{<->\PTSerif@@scale\UnicodeFontFile{PTF75F.ttf}{slant=0.213;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{PTSerif-TLF}{b}{sc}{<->ssub*PTSerif-TLF/b/n}{}
+\DeclareFontShape{TU}{PTSerif-TLF}{bx}{n}{<->ssub*PTSerif-TLF/b/n}{}
+\DeclareFontShape{TU}{PTSerif-TLF}{bx}{it}{<->ssub*PTSerif-TLF/b/it}{}
+\DeclareFontShape{TU}{PTSerif-TLF}{bx}{sl}{<->ssub*PTSerif-TLF/b/sl}{}
+\DeclareFontShape{TU}{PTSerif-TLF}{bx}{sc}{<->ssub*PTSerif-TLF/b/sc}{}
+\endinput

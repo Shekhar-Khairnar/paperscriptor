@@ -1,0 +1,19 @@
+% PaperScriptor: Helvetica for txfonts, scaled as there.
+\ProvidesFile{tutxss.fd}[2026/12/22 txss for Unicode engines]
+\DeclareFontFamily{TU}{txss}{}
+\DeclareFontShape{TU}{txss}{m}{n}{<->s*[0.95]\UnicodeFontFile{texgyreheros-regular.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{txss}{m}{it}{<->s*[0.95]\UnicodeFontFile{texgyreheros-italic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{txss}{m}{sl}{<->ssub*txss/m/it}{}
+\DeclareFontShape{TU}{txss}{m}{sc}{<->s*[0.95]\UnicodeFontFile{texgyreheros-regular.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{txss}{m}{scit}{<->s*[0.95]\UnicodeFontFile{texgyreheros-italic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{txss}{b}{n}{<->s*[0.95]\UnicodeFontFile{texgyreheros-bold.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{txss}{b}{it}{<->s*[0.95]\UnicodeFontFile{texgyreheros-bolditalic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{txss}{b}{sl}{<->ssub*txss/b/it}{}
+\DeclareFontShape{TU}{txss}{b}{sc}{<->s*[0.95]\UnicodeFontFile{texgyreheros-bold.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{txss}{b}{scit}{<->s*[0.95]\UnicodeFontFile{texgyreheros-bolditalic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{txss}{bx}{n}{<->ssub*txss/b/n}{}
+\DeclareFontShape{TU}{txss}{bx}{it}{<->ssub*txss/b/it}{}
+\DeclareFontShape{TU}{txss}{bx}{sl}{<->ssub*txss/b/sl}{}
+\DeclareFontShape{TU}{txss}{bx}{sc}{<->ssub*txss/b/sc}{}
+\DeclareFontShape{TU}{txss}{bx}{scit}{<->ssub*txss/b/scit}{}
+\endinput

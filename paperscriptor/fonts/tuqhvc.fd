@@ -1,0 +1,21 @@
+% PaperScriptor: TeX Gyre Heros Condensed (option condensed of tgheros).
+\ProvidesFile{tuqhvc.fd}[2026/12/22 qhvc for Unicode engines]
+\providecommand*\qhv@scale{}
+\ifx\qhv@scale\@empty\let\qhv@@scale\@empty\else\edef\qhv@@scale{s*[\qhv@scale]}\fi
+\DeclareFontFamily{TU}{qhvc}{}
+\DeclareFontShape{TU}{qhvc}{m}{n}{<->\qhv@@scale\UnicodeFontFile{texgyreheroscn-regular.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{qhvc}{m}{it}{<->\qhv@@scale\UnicodeFontFile{texgyreheroscn-italic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{qhvc}{m}{sl}{<->ssub*qhvc/m/it}{}
+\DeclareFontShape{TU}{qhvc}{m}{sc}{<->\qhv@@scale\UnicodeFontFile{texgyreheroscn-regular.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{qhvc}{m}{scit}{<->\qhv@@scale\UnicodeFontFile{texgyreheroscn-italic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{qhvc}{b}{n}{<->\qhv@@scale\UnicodeFontFile{texgyreheroscn-bold.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{qhvc}{b}{it}{<->\qhv@@scale\UnicodeFontFile{texgyreheroscn-bolditalic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{qhvc}{b}{sl}{<->ssub*qhvc/b/it}{}
+\DeclareFontShape{TU}{qhvc}{b}{sc}{<->\qhv@@scale\UnicodeFontFile{texgyreheroscn-bold.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{qhvc}{b}{scit}{<->\qhv@@scale\UnicodeFontFile{texgyreheroscn-bolditalic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{qhvc}{bx}{n}{<->ssub*qhvc/b/n}{}
+\DeclareFontShape{TU}{qhvc}{bx}{it}{<->ssub*qhvc/b/it}{}
+\DeclareFontShape{TU}{qhvc}{bx}{sl}{<->ssub*qhvc/b/sl}{}
+\DeclareFontShape{TU}{qhvc}{bx}{sc}{<->ssub*qhvc/b/sc}{}
+\DeclareFontShape{TU}{qhvc}{bx}{scit}{<->ssub*qhvc/b/scit}{}
+\endinput

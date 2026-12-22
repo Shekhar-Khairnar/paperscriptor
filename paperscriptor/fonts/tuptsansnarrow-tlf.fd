@@ -1,0 +1,21 @@
+% PaperScriptor: PT Sans Narrow for the paratype packages, with their scaled option.
+\ProvidesFile{tuptsansnarrow-tlf.fd}[2026/12/22 PTSansNarrow-TLF for Unicode engines]
+\expandafter\ifx\csname PTSansNarrow@scale\endcsname\relax
+  \let\PTSansNarrow@@scale\@empty
+\else
+  \edef\PTSansNarrow@@scale{s*[\csname PTSansNarrow@scale\endcsname]}%
+\fi
+\DeclareFontFamily{TU}{PTSansNarrow-TLF}{}
+\DeclareFontShape{TU}{PTSansNarrow-TLF}{m}{n}{<->\PTSansNarrow@@scale\UnicodeFontFile{PTN57F.ttf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{PTSansNarrow-TLF}{m}{sl}{<->\PTSansNarrow@@scale\UnicodeFontFile{PTN57F.ttf}{slant=0.213;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{PTSansNarrow-TLF}{m}{it}{<->ssub*PTSansNarrow-TLF/m/sl}{}
+\DeclareFontShape{TU}{PTSansNarrow-TLF}{m}{sc}{<->ssub*PTSansNarrow-TLF/m/n}{}
+\DeclareFontShape{TU}{PTSansNarrow-TLF}{b}{n}{<->\PTSansNarrow@@scale\UnicodeFontFile{PTN77F.ttf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{PTSansNarrow-TLF}{b}{sl}{<->\PTSansNarrow@@scale\UnicodeFontFile{PTN77F.ttf}{slant=0.213;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{PTSansNarrow-TLF}{b}{it}{<->ssub*PTSansNarrow-TLF/b/sl}{}
+\DeclareFontShape{TU}{PTSansNarrow-TLF}{b}{sc}{<->ssub*PTSansNarrow-TLF/b/n}{}
+\DeclareFontShape{TU}{PTSansNarrow-TLF}{bx}{n}{<->ssub*PTSansNarrow-TLF/b/n}{}
+\DeclareFontShape{TU}{PTSansNarrow-TLF}{bx}{it}{<->ssub*PTSansNarrow-TLF/b/it}{}
+\DeclareFontShape{TU}{PTSansNarrow-TLF}{bx}{sl}{<->ssub*PTSansNarrow-TLF/b/sl}{}
+\DeclareFontShape{TU}{PTSansNarrow-TLF}{bx}{sc}{<->ssub*PTSansNarrow-TLF/b/sc}{}
+\endinput

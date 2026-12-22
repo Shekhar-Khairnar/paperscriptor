@@ -1,0 +1,16 @@
+% PaperScriptor: Zapf Chancery, as TeX Gyre Chorus. It has one style.
+\ProvidesFile{tuqzc.fd}[2026/12/22 qzc for Unicode engines]
+\DeclareFontFamily{TU}{qzc}{}
+\DeclareFontShape{TU}{qzc}{m}{it}{<->\UnicodeFontFile{texgyrechorus-mediumitalic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{qzc}{m}{n}{<->ssub*qzc/m/it}{}
+\DeclareFontShape{TU}{qzc}{m}{sl}{<->ssub*qzc/m/it}{}
+\DeclareFontShape{TU}{qzc}{m}{sc}{<->ssub*qzc/m/it}{}
+\DeclareFontShape{TU}{qzc}{b}{n}{<->ssub*qzc/m/it}{}
+\DeclareFontShape{TU}{qzc}{b}{it}{<->ssub*qzc/m/it}{}
+\DeclareFontShape{TU}{qzc}{b}{sl}{<->ssub*qzc/m/it}{}
+\DeclareFontShape{TU}{qzc}{b}{sc}{<->ssub*qzc/m/it}{}
+\DeclareFontShape{TU}{qzc}{bx}{n}{<->ssub*qzc/m/it}{}
+\DeclareFontShape{TU}{qzc}{bx}{it}{<->ssub*qzc/m/it}{}
+\DeclareFontShape{TU}{qzc}{bx}{sl}{<->ssub*qzc/m/it}{}
+\DeclareFontShape{TU}{qzc}{bx}{sc}{<->ssub*qzc/m/it}{}
+\endinput

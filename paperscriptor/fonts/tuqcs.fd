@@ -1,0 +1,19 @@
+% PaperScriptor: TeX Gyre Schola under the name of its own package.
+\ProvidesFile{tuqcs.fd}[2026/12/22 qcs for Unicode engines]
+\DeclareFontFamily{TU}{qcs}{}
+\DeclareFontShape{TU}{qcs}{m}{n}{<->ssub*pnc/m/n}{}
+\DeclareFontShape{TU}{qcs}{m}{it}{<->ssub*pnc/m/it}{}
+\DeclareFontShape{TU}{qcs}{m}{sl}{<->ssub*pnc/m/sl}{}
+\DeclareFontShape{TU}{qcs}{m}{sc}{<->ssub*pnc/m/sc}{}
+\DeclareFontShape{TU}{qcs}{m}{scit}{<->ssub*pnc/m/scit}{}
+\DeclareFontShape{TU}{qcs}{b}{n}{<->ssub*pnc/b/n}{}
+\DeclareFontShape{TU}{qcs}{b}{it}{<->ssub*pnc/b/it}{}
+\DeclareFontShape{TU}{qcs}{b}{sl}{<->ssub*pnc/b/sl}{}
+\DeclareFontShape{TU}{qcs}{b}{sc}{<->ssub*pnc/b/sc}{}
+\DeclareFontShape{TU}{qcs}{b}{scit}{<->ssub*pnc/b/scit}{}
+\DeclareFontShape{TU}{qcs}{bx}{n}{<->ssub*pnc/bx/n}{}
+\DeclareFontShape{TU}{qcs}{bx}{it}{<->ssub*pnc/bx/it}{}
+\DeclareFontShape{TU}{qcs}{bx}{sl}{<->ssub*pnc/bx/sl}{}
+\DeclareFontShape{TU}{qcs}{bx}{sc}{<->ssub*pnc/bx/sc}{}
+\DeclareFontShape{TU}{qcs}{bx}{scit}{<->ssub*pnc/bx/scit}{}
+\endinput

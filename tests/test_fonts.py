@@ -1,4 +1,4 @@
-"""Fonts in the PDF: Tectonic gets Times from paperscriptor/fonts, and a font LaTeX replaced is reported. Offline,
+"""Fonts in the PDF: Tectonic gets the fonts of common templates from paperscriptor/fonts, and a font LaTeX replaced is reported. Offline,
 no LaTeX engine.
 Run: python tests/test_fonts.py"""
 import contextlib
@@ -42,26 +42,85 @@ latex.subprocess.run = fake_run
 assert compile_with("tectonic", search_dirs=["holder"])["ok"]
 paths = [a for a in calls[0][0] if a.startswith("search-path=")]
 assert paths == ["search-path=holder", f"search-path={latex.FONTS_DIR}"], paths
-# pdflatex has Times of its own and doesn't get the folder
+# pdflatex has these fonts of its own and doesn't get the folder
 compile_with("pdflatex", search_dirs=["holder"])
 assert calls and all(latex.FONTS_DIR not in " ".join(cmd) + env["TEXINPUTS"] for cmd, env in calls), calls
 
-# ---- the definitions: every style exists, every font file is there, with its licence ----
-with open(os.path.join(latex.FONTS_DIR, "tuptm.fd"), encoding="utf-8") as fh:
-    fd = fh.read()
-shapes = {(m[0], m[1]): m[2] for m in re.findall(r"\\DeclareFontShape\{TU\}\{ptm\}\{(\w+)\}\{(\w+)\}\{<->(.+)\}\{\}", fd)}
-assert set(shapes) == {(s, f) for s in ("m", "b") for f in ("n", "it", "sc", "sl")} | \
-    {("bx", f) for f in ("n", "it", "sc", "sl")}, sorted(shapes)
-for (series, form), target in shapes.items():
-    alias = re.match(r"ssub\*ptm/(\w+)/(\w+)$", target)
-    if alias:  # an alias keeps the weight and points at a real font
-        assert (alias[1] == "m") == (series == "m") and "[" in shapes[(alias[1], alias[2])], (series, form, target)
+# ---- the definitions: every style of every family ends at a real font file with the right weight, slant and scale ----
+files = os.listdir(latex.FONTS_DIR)
+SHAPE = re.compile(r"\\DeclareFontShape\{TU\}\{([^}]+)\}\{(\w+)\}\{(\w+)\}\{<->(.+)\}\{\}")
+FACE = re.compile(r"(.*)\\UnicodeFontFile\{([^}]+)\}\{([^}]*)\}$")
+faces, heads = {}, {}
+for fd in (f for f in files if f.endswith(".fd")):
+    with open(os.path.join(latex.FONTS_DIR, fd), encoding="ascii") as fh:
+        text = fh.read()
+    family = re.search(r"\\DeclareFontFamily\{TU\}\{([^}]+)\}", text)
+    assert family and fd == f"tu{family[1].lower()}.fd", fd   # LaTeX looks for the name in lower case first
+    heads[family[1]] = text
+    for name, series, form, target in SHAPE.findall(text):
+        assert name == family[1] and (name, series, form) not in faces, (fd, series, form)
+        faces[name, series, form] = target
+    assert text.count("\\DeclareFontShape") == sum(k[0] == family[1] for k in faces), fd
+
+
+def resolve(family, series, form, depth=0):
+    """The font file an alias ends at: (scale, file, features)."""
+    target = faces[family, series, form]
+    link = re.match(r"ssub\*(.+)/(\w+)/(\w+)$", target)
+    if link:
+        assert depth < 5, target
+        return ("", link[1], "") if link[1].startswith("lm") else resolve(*link.groups(), depth + 1)
+    face = FACE.match(target)
+    assert face, target
+    return face.groups()
+
+
+BOLD = re.compile(r"-Bold|-bold|75F|76F|77F")
+ITALIC = re.compile(r"[Ii]talic|56F|76F")
+used = set()
+for (family, series, form) in faces:
+    scale, name, features = resolve(family, series, form)
+    if name.startswith("lm"):   # Latin Modern is part of LaTeX
+        assert family in ("cmr", "cmss", "cmtt", "txtt", "pxtt"), family
         continue
-    name = re.match(r'"\[(texgyretermes-(\w+)\.otf)\]', target)
-    assert name and os.path.getsize(os.path.join(latex.FONTS_DIR, name[1])) > 100_000, target
-    assert ("bold" in name[2]) == (series != "m") and ("italic" in name[2]) == (form == "it"), (series, form, target)
-    assert ("+smcp" in target) == (form == "sc"), target
-assert os.path.exists(os.path.join(latex.FONTS_DIR, "GUST-FONT-LICENSE.txt"))
+    used.add(name)
+    if name.startswith("texgyrechorus"):   # one style only
+        continue
+    assert bool(BOLD.search(name)) == (series in ("b", "bx", "bc")), (family, series, form, name)
+    if form == "it" and family != "zi4":   # Inconsolata has no italic, in pdflatex either
+        assert ITALIC.search(name) or "slant=" in features, (family, series, form, name)
+    if form == "n":
+        assert not ITALIC.search(name) and "slant" not in features and "smcp" not in features, (family, series, name)
+    if form == "sc" and not family.startswith("PT") and family != "zi4":
+        assert "+smcp" in features, (family, series, form)
+for family in heads:   # what a paper uses most
+    assert {(family, s, f) for s in ("m", "b", "bx") for f in ("n", "it", "sl")} <= set(faces), family
+# every family the laptop's paper and the common templates ask for
+assert {"ptm", "phv", "pcr", "ppl", "pplx", "pplj", "pnc", "pbk", "pag", "pzc", "bch", "put", "txr", "txss", "txtt", "pxr",
+        "pxss", "pxtt", "zi4", "cmr", "cmss", "cmtt", "PTSans-TLF", "PTSansNarrow-TLF", "PTSerif-TLF", "PTMono-TLF",
+        "qtm", "qhv", "qhvc", "qcr", "qpl", "qcs", "qbk", "qag", "qzc"} == set(heads), sorted(heads)
+# the scaled options of the packages still work, code keeps its hyphens and quotes
+for family, macro in (("phv", "Hv@scale"), ("PTSans-TLF", "PTSans@scale"), ("PTSansNarrow-TLF", "PTSansNarrow@scale"),
+                      ("qhv", "qhv@scale"), ("qcr", "qcr@scale"), ("zi4", "zifour@scaled")):
+    assert macro in heads[family] and resolve(family, "m", "n")[0].startswith("\\"), family
+assert resolve("txss", "b", "n")[0] == "s*[0.95]"
+for family in ("pcr", "qcr", "zi4", "PTMono-TLF"):
+    assert "TeXLigatures" not in heads[family], family
+
+# ---- the files: each one named exists, none is left over, each has its licence and is in NOTICE ----
+shipped = {f for f in files if f.endswith((".otf", ".ttf"))}
+assert used == shipped, used ^ shipped
+for f in shipped:
+    with open(os.path.join(latex.FONTS_DIR, f), "rb") as fb:
+        data = fb.read()
+    assert data[:4] in (b"OTTO", b"\0\1\0\0") and len(data) > 30_000, f
+licences = {"texgyre": "GUST-FONT-LICENSE.txt", "PT": "PT_Free_Font_License_eng_1.3.txt", "XCharter": "README-XCharter.txt",
+            "Erewhon": "OFL-Erewhon.txt", "Inconsolatazi4": "OFL-Inconsolata.txt"}
+with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "NOTICE"), encoding="utf-8") as fh:
+    notice = fh.read()
+for f in shipped:
+    licence = next((v for k, v in licences.items() if f.startswith(k)), "")
+    assert licence in files and licence in notice, f
 
 # ---- replaced fonts: read from the log, in plain words ----
 SWAPS = r"""

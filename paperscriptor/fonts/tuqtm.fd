@@ -1,0 +1,19 @@
+% PaperScriptor: TeX Gyre Termes under the name of its own package.
+\ProvidesFile{tuqtm.fd}[2026/12/22 qtm for Unicode engines]
+\DeclareFontFamily{TU}{qtm}{}
+\DeclareFontShape{TU}{qtm}{m}{n}{<->ssub*ptm/m/n}{}
+\DeclareFontShape{TU}{qtm}{m}{it}{<->ssub*ptm/m/it}{}
+\DeclareFontShape{TU}{qtm}{m}{sl}{<->ssub*ptm/m/sl}{}
+\DeclareFontShape{TU}{qtm}{m}{sc}{<->ssub*ptm/m/sc}{}
+\DeclareFontShape{TU}{qtm}{m}{scit}{<->ssub*ptm/m/scit}{}
+\DeclareFontShape{TU}{qtm}{b}{n}{<->ssub*ptm/b/n}{}
+\DeclareFontShape{TU}{qtm}{b}{it}{<->ssub*ptm/b/it}{}
+\DeclareFontShape{TU}{qtm}{b}{sl}{<->ssub*ptm/b/sl}{}
+\DeclareFontShape{TU}{qtm}{b}{sc}{<->ssub*ptm/b/sc}{}
+\DeclareFontShape{TU}{qtm}{b}{scit}{<->ssub*ptm/b/scit}{}
+\DeclareFontShape{TU}{qtm}{bx}{n}{<->ssub*ptm/bx/n}{}
+\DeclareFontShape{TU}{qtm}{bx}{it}{<->ssub*ptm/bx/it}{}
+\DeclareFontShape{TU}{qtm}{bx}{sl}{<->ssub*ptm/bx/sl}{}
+\DeclareFontShape{TU}{qtm}{bx}{sc}{<->ssub*ptm/bx/sc}{}
+\DeclareFontShape{TU}{qtm}{bx}{scit}{<->ssub*ptm/bx/scit}{}
+\endinput

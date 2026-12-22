@@ -1,0 +1,14 @@
+% PaperScriptor: The typewriter font of pxfonts exists only as Type 1: Latin Modern Mono is the closest.
+\ProvidesFile{tupxtt.fd}[2026/12/22 pxtt for Unicode engines]
+\DeclareFontFamily{TU}{pxtt}{\hyphenchar\font\m@ne}
+\DeclareFontShape{TU}{pxtt}{m}{n}{<->ssub*lmtt/m/n}{}
+\DeclareFontShape{TU}{pxtt}{m}{it}{<->ssub*lmtt/m/it}{}
+\DeclareFontShape{TU}{pxtt}{m}{sl}{<->ssub*lmtt/m/sl}{}
+\DeclareFontShape{TU}{pxtt}{b}{n}{<->ssub*lmtt/b/n}{}
+\DeclareFontShape{TU}{pxtt}{b}{it}{<->ssub*lmtt/b/it}{}
+\DeclareFontShape{TU}{pxtt}{b}{sl}{<->ssub*lmtt/b/sl}{}
+\DeclareFontShape{TU}{pxtt}{bx}{n}{<->ssub*lmtt/bx/n}{}
+\DeclareFontShape{TU}{pxtt}{bx}{it}{<->ssub*lmtt/bx/it}{}
+\DeclareFontShape{TU}{pxtt}{bx}{sl}{<->ssub*lmtt/bx/sl}{}
+\DeclareFontShape{TU}{pxtt}{m}{sc}{<->ssub*lmtt/m/sc}{}
+\endinput

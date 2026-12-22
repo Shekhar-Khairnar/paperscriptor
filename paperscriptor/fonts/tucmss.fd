@@ -1,0 +1,14 @@
+% PaperScriptor: Computer Modern Sans. Latin Modern is its Unicode version.
+\ProvidesFile{tucmss.fd}[2026/12/22 cmss for Unicode engines]
+\DeclareFontFamily{TU}{cmss}{}
+\DeclareFontShape{TU}{cmss}{m}{n}{<->ssub*lmss/m/n}{}
+\DeclareFontShape{TU}{cmss}{m}{it}{<->ssub*lmss/m/it}{}
+\DeclareFontShape{TU}{cmss}{m}{sl}{<->ssub*lmss/m/sl}{}
+\DeclareFontShape{TU}{cmss}{b}{n}{<->ssub*lmss/b/n}{}
+\DeclareFontShape{TU}{cmss}{b}{it}{<->ssub*lmss/b/it}{}
+\DeclareFontShape{TU}{cmss}{b}{sl}{<->ssub*lmss/b/sl}{}
+\DeclareFontShape{TU}{cmss}{bx}{n}{<->ssub*lmss/bx/n}{}
+\DeclareFontShape{TU}{cmss}{bx}{it}{<->ssub*lmss/bx/it}{}
+\DeclareFontShape{TU}{cmss}{bx}{sl}{<->ssub*lmss/bx/sl}{}
+\DeclareFontShape{TU}{cmss}{m}{sc}{<->ssub*lmss/m/sc}{}
+\endinput

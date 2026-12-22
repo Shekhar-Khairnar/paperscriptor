@@ -1,0 +1,19 @@
+% PaperScriptor: Bitstream Charter, as XCharter.
+\ProvidesFile{tubch.fd}[2026/12/22 bch for Unicode engines]
+\DeclareFontFamily{TU}{bch}{}
+\DeclareFontShape{TU}{bch}{m}{n}{<->\UnicodeFontFile{XCharter-Roman.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{bch}{m}{it}{<->\UnicodeFontFile{XCharter-Italic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{bch}{m}{sl}{<->\UnicodeFontFile{XCharter-Roman.otf}{slant=0.167;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{bch}{m}{sc}{<->\UnicodeFontFile{XCharter-Roman.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{bch}{m}{scit}{<->\UnicodeFontFile{XCharter-Italic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{bch}{b}{n}{<->\UnicodeFontFile{XCharter-Bold.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{bch}{b}{it}{<->\UnicodeFontFile{XCharter-BoldItalic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{bch}{b}{sl}{<->\UnicodeFontFile{XCharter-Bold.otf}{slant=0.167;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{bch}{b}{sc}{<->\UnicodeFontFile{XCharter-Bold.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{bch}{b}{scit}{<->\UnicodeFontFile{XCharter-BoldItalic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{bch}{bx}{n}{<->ssub*bch/b/n}{}
+\DeclareFontShape{TU}{bch}{bx}{it}{<->ssub*bch/b/it}{}
+\DeclareFontShape{TU}{bch}{bx}{sl}{<->ssub*bch/b/sl}{}
+\DeclareFontShape{TU}{bch}{bx}{sc}{<->ssub*bch/b/sc}{}
+\DeclareFontShape{TU}{bch}{bx}{scit}{<->ssub*bch/b/scit}{}
+\endinput

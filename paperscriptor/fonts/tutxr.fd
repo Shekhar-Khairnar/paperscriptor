@@ -1,0 +1,19 @@
+% PaperScriptor: Times for txfonts.
+\ProvidesFile{tutxr.fd}[2026/12/22 txr for Unicode engines]
+\DeclareFontFamily{TU}{txr}{}
+\DeclareFontShape{TU}{txr}{m}{n}{<->ssub*ptm/m/n}{}
+\DeclareFontShape{TU}{txr}{m}{it}{<->ssub*ptm/m/it}{}
+\DeclareFontShape{TU}{txr}{m}{sl}{<->ssub*ptm/m/sl}{}
+\DeclareFontShape{TU}{txr}{m}{sc}{<->ssub*ptm/m/sc}{}
+\DeclareFontShape{TU}{txr}{m}{scit}{<->ssub*ptm/m/scit}{}
+\DeclareFontShape{TU}{txr}{b}{n}{<->ssub*ptm/b/n}{}
+\DeclareFontShape{TU}{txr}{b}{it}{<->ssub*ptm/b/it}{}
+\DeclareFontShape{TU}{txr}{b}{sl}{<->ssub*ptm/b/sl}{}
+\DeclareFontShape{TU}{txr}{b}{sc}{<->ssub*ptm/b/sc}{}
+\DeclareFontShape{TU}{txr}{b}{scit}{<->ssub*ptm/b/scit}{}
+\DeclareFontShape{TU}{txr}{bx}{n}{<->ssub*ptm/bx/n}{}
+\DeclareFontShape{TU}{txr}{bx}{it}{<->ssub*ptm/bx/it}{}
+\DeclareFontShape{TU}{txr}{bx}{sl}{<->ssub*ptm/bx/sl}{}
+\DeclareFontShape{TU}{txr}{bx}{sc}{<->ssub*ptm/bx/sc}{}
+\DeclareFontShape{TU}{txr}{bx}{scit}{<->ssub*ptm/bx/scit}{}
+\endinput

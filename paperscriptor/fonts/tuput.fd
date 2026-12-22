@@ -1,0 +1,19 @@
+% PaperScriptor: Utopia, as Erewhon.
+\ProvidesFile{tuput.fd}[2026/12/22 put for Unicode engines]
+\DeclareFontFamily{TU}{put}{}
+\DeclareFontShape{TU}{put}{m}{n}{<->\UnicodeFontFile{Erewhon-Regular.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{put}{m}{it}{<->\UnicodeFontFile{Erewhon-Italic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{put}{m}{sl}{<->\UnicodeFontFile{Erewhon-Regular.otf}{slant=0.167;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{put}{m}{sc}{<->\UnicodeFontFile{Erewhon-Regular.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{put}{m}{scit}{<->\UnicodeFontFile{Erewhon-Italic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{put}{b}{n}{<->\UnicodeFontFile{Erewhon-Bold.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{put}{b}{it}{<->\UnicodeFontFile{Erewhon-BoldItalic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{put}{b}{sl}{<->\UnicodeFontFile{Erewhon-Bold.otf}{slant=0.167;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{put}{b}{sc}{<->\UnicodeFontFile{Erewhon-Bold.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{put}{b}{scit}{<->\UnicodeFontFile{Erewhon-BoldItalic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{put}{bx}{n}{<->ssub*put/b/n}{}
+\DeclareFontShape{TU}{put}{bx}{it}{<->ssub*put/b/it}{}
+\DeclareFontShape{TU}{put}{bx}{sl}{<->ssub*put/b/sl}{}
+\DeclareFontShape{TU}{put}{bx}{sc}{<->ssub*put/b/sc}{}
+\DeclareFontShape{TU}{put}{bx}{scit}{<->ssub*put/b/scit}{}
+\endinput

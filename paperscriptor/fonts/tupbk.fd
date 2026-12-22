@@ -1,0 +1,19 @@
+% PaperScriptor: Bookman, as TeX Gyre Bonum.
+\ProvidesFile{tupbk.fd}[2026/12/22 pbk for Unicode engines]
+\DeclareFontFamily{TU}{pbk}{}
+\DeclareFontShape{TU}{pbk}{m}{n}{<->\UnicodeFontFile{texgyrebonum-regular.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pbk}{m}{it}{<->\UnicodeFontFile{texgyrebonum-italic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pbk}{m}{sl}{<->\UnicodeFontFile{texgyrebonum-regular.otf}{slant=0.167;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pbk}{m}{sc}{<->\UnicodeFontFile{texgyrebonum-regular.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pbk}{m}{scit}{<->\UnicodeFontFile{texgyrebonum-italic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pbk}{b}{n}{<->\UnicodeFontFile{texgyrebonum-bold.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pbk}{b}{it}{<->\UnicodeFontFile{texgyrebonum-bolditalic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pbk}{b}{sl}{<->\UnicodeFontFile{texgyrebonum-bold.otf}{slant=0.167;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pbk}{b}{sc}{<->\UnicodeFontFile{texgyrebonum-bold.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pbk}{b}{scit}{<->\UnicodeFontFile{texgyrebonum-bolditalic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pbk}{bx}{n}{<->ssub*pbk/b/n}{}
+\DeclareFontShape{TU}{pbk}{bx}{it}{<->ssub*pbk/b/it}{}
+\DeclareFontShape{TU}{pbk}{bx}{sl}{<->ssub*pbk/b/sl}{}
+\DeclareFontShape{TU}{pbk}{bx}{sc}{<->ssub*pbk/b/sc}{}
+\DeclareFontShape{TU}{pbk}{bx}{scit}{<->ssub*pbk/b/scit}{}
+\endinput

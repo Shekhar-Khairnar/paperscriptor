@@ -1,0 +1,21 @@
+% PaperScriptor: PT Sans for the paratype packages, with their scaled option.
+\ProvidesFile{tuptsans-tlf.fd}[2026/12/22 PTSans-TLF for Unicode engines]
+\expandafter\ifx\csname PTSans@scale\endcsname\relax
+  \let\PTSans@@scale\@empty
+\else
+  \edef\PTSans@@scale{s*[\csname PTSans@scale\endcsname]}%
+\fi
+\DeclareFontFamily{TU}{PTSans-TLF}{}
+\DeclareFontShape{TU}{PTSans-TLF}{m}{n}{<->\PTSans@@scale\UnicodeFontFile{PTS55F.ttf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{PTSans-TLF}{m}{it}{<->\PTSans@@scale\UnicodeFontFile{PTS56F.ttf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{PTSans-TLF}{m}{sl}{<->ssub*PTSans-TLF/m/it}{}
+\DeclareFontShape{TU}{PTSans-TLF}{m}{sc}{<->ssub*PTSans-TLF/m/n}{}
+\DeclareFontShape{TU}{PTSans-TLF}{b}{n}{<->\PTSans@@scale\UnicodeFontFile{PTS75F.ttf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{PTSans-TLF}{b}{it}{<->\PTSans@@scale\UnicodeFontFile{PTS76F.ttf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{PTSans-TLF}{b}{sl}{<->ssub*PTSans-TLF/b/it}{}
+\DeclareFontShape{TU}{PTSans-TLF}{b}{sc}{<->ssub*PTSans-TLF/b/n}{}
+\DeclareFontShape{TU}{PTSans-TLF}{bx}{n}{<->ssub*PTSans-TLF/b/n}{}
+\DeclareFontShape{TU}{PTSans-TLF}{bx}{it}{<->ssub*PTSans-TLF/b/it}{}
+\DeclareFontShape{TU}{PTSans-TLF}{bx}{sl}{<->ssub*PTSans-TLF/b/sl}{}
+\DeclareFontShape{TU}{PTSans-TLF}{bx}{sc}{<->ssub*PTSans-TLF/b/sc}{}
+\endinput

@@ -16,7 +16,7 @@ from . import config, net
 
 TOOLS_DIR = os.path.join(config.TOOLS_DIR, "tectonic")
 TECTONIC_EXE = os.path.join(TOOLS_DIR, "tectonic.exe" if os.name == "nt" else "tectonic")
-# Times for Tectonic (tuptm.fd and the TeX Gyre Termes fonts it names); pdflatex has its own
+# The fonts of common templates for Tectonic (tu*.fd and the font files they name); pdflatex has its own
 FONTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 
 # Official release from github.com/tectonic-typesetting/tectonic, pinned with its published SHA-256.

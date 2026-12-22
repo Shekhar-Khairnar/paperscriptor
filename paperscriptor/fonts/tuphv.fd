@@ -1,0 +1,34 @@
+% PaperScriptor: Helvetica, as TeX Gyre Heros; the c and bc series are condensed. Follows helvet's scaled option.
+\ProvidesFile{tuphv.fd}[2026/12/22 phv for Unicode engines]
+\expandafter\ifx\csname Hv@scale\endcsname\relax
+  \let\Hv@@scale\@empty
+\else
+  \edef\Hv@@scale{s*[\csname Hv@scale\endcsname]}%
+\fi
+\DeclareFontFamily{TU}{phv}{}
+\DeclareFontShape{TU}{phv}{m}{n}{<->\Hv@@scale\UnicodeFontFile{texgyreheros-regular.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{phv}{m}{it}{<->\Hv@@scale\UnicodeFontFile{texgyreheros-italic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{phv}{m}{sl}{<->ssub*phv/m/it}{}
+\DeclareFontShape{TU}{phv}{m}{sc}{<->\Hv@@scale\UnicodeFontFile{texgyreheros-regular.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{phv}{m}{scit}{<->\Hv@@scale\UnicodeFontFile{texgyreheros-italic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{phv}{b}{n}{<->\Hv@@scale\UnicodeFontFile{texgyreheros-bold.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{phv}{b}{it}{<->\Hv@@scale\UnicodeFontFile{texgyreheros-bolditalic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{phv}{b}{sl}{<->ssub*phv/b/it}{}
+\DeclareFontShape{TU}{phv}{b}{sc}{<->\Hv@@scale\UnicodeFontFile{texgyreheros-bold.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{phv}{b}{scit}{<->\Hv@@scale\UnicodeFontFile{texgyreheros-bolditalic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{phv}{bx}{n}{<->ssub*phv/b/n}{}
+\DeclareFontShape{TU}{phv}{bx}{it}{<->ssub*phv/b/it}{}
+\DeclareFontShape{TU}{phv}{bx}{sl}{<->ssub*phv/b/sl}{}
+\DeclareFontShape{TU}{phv}{bx}{sc}{<->ssub*phv/b/sc}{}
+\DeclareFontShape{TU}{phv}{bx}{scit}{<->ssub*phv/b/scit}{}
+\DeclareFontShape{TU}{phv}{c}{n}{<->\Hv@@scale\UnicodeFontFile{texgyreheroscn-regular.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{phv}{c}{it}{<->\Hv@@scale\UnicodeFontFile{texgyreheroscn-italic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{phv}{c}{sl}{<->ssub*phv/c/it}{}
+\DeclareFontShape{TU}{phv}{c}{sc}{<->\Hv@@scale\UnicodeFontFile{texgyreheroscn-regular.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{phv}{c}{scit}{<->\Hv@@scale\UnicodeFontFile{texgyreheroscn-italic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{phv}{bc}{n}{<->\Hv@@scale\UnicodeFontFile{texgyreheroscn-bold.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{phv}{bc}{it}{<->\Hv@@scale\UnicodeFontFile{texgyreheroscn-bolditalic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{phv}{bc}{sl}{<->ssub*phv/bc/it}{}
+\DeclareFontShape{TU}{phv}{bc}{sc}{<->\Hv@@scale\UnicodeFontFile{texgyreheroscn-bold.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{phv}{bc}{scit}{<->\Hv@@scale\UnicodeFontFile{texgyreheroscn-bolditalic.otf}{+smcp;\UnicodeFontTeXLigatures}}{}
+\endinput

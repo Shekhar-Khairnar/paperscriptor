@@ -1,0 +1,19 @@
+% PaperScriptor: Courier, as TeX Gyre Cursor. No hyphenation, no dash or quote ligatures: it is used for code.
+\ProvidesFile{tupcr.fd}[2026/12/22 pcr for Unicode engines]
+\DeclareFontFamily{TU}{pcr}{\hyphenchar\font\m@ne}
+\DeclareFontShape{TU}{pcr}{m}{n}{<->\UnicodeFontFile{texgyrecursor-regular.otf}{}}{}
+\DeclareFontShape{TU}{pcr}{m}{it}{<->\UnicodeFontFile{texgyrecursor-italic.otf}{}}{}
+\DeclareFontShape{TU}{pcr}{m}{sl}{<->ssub*pcr/m/it}{}
+\DeclareFontShape{TU}{pcr}{m}{sc}{<->\UnicodeFontFile{texgyrecursor-regular.otf}{+smcp;}}{}
+\DeclareFontShape{TU}{pcr}{m}{scit}{<->\UnicodeFontFile{texgyrecursor-italic.otf}{+smcp;}}{}
+\DeclareFontShape{TU}{pcr}{b}{n}{<->\UnicodeFontFile{texgyrecursor-bold.otf}{}}{}
+\DeclareFontShape{TU}{pcr}{b}{it}{<->\UnicodeFontFile{texgyrecursor-bolditalic.otf}{}}{}
+\DeclareFontShape{TU}{pcr}{b}{sl}{<->ssub*pcr/b/it}{}
+\DeclareFontShape{TU}{pcr}{b}{sc}{<->\UnicodeFontFile{texgyrecursor-bold.otf}{+smcp;}}{}
+\DeclareFontShape{TU}{pcr}{b}{scit}{<->\UnicodeFontFile{texgyrecursor-bolditalic.otf}{+smcp;}}{}
+\DeclareFontShape{TU}{pcr}{bx}{n}{<->ssub*pcr/b/n}{}
+\DeclareFontShape{TU}{pcr}{bx}{it}{<->ssub*pcr/b/it}{}
+\DeclareFontShape{TU}{pcr}{bx}{sl}{<->ssub*pcr/b/sl}{}
+\DeclareFontShape{TU}{pcr}{bx}{sc}{<->ssub*pcr/b/sc}{}
+\DeclareFontShape{TU}{pcr}{bx}{scit}{<->ssub*pcr/b/scit}{}
+\endinput

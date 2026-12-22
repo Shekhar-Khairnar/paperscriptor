@@ -1,0 +1,19 @@
+% PaperScriptor: Palatino with real small caps (option sc of mathpazo).
+\ProvidesFile{tupplx.fd}[2026/12/22 pplx for Unicode engines]
+\DeclareFontFamily{TU}{pplx}{}
+\DeclareFontShape{TU}{pplx}{m}{n}{<->ssub*ppl/m/n}{}
+\DeclareFontShape{TU}{pplx}{m}{it}{<->ssub*ppl/m/it}{}
+\DeclareFontShape{TU}{pplx}{m}{sl}{<->ssub*ppl/m/sl}{}
+\DeclareFontShape{TU}{pplx}{m}{sc}{<->ssub*ppl/m/sc}{}
+\DeclareFontShape{TU}{pplx}{m}{scit}{<->ssub*ppl/m/scit}{}
+\DeclareFontShape{TU}{pplx}{b}{n}{<->ssub*ppl/b/n}{}
+\DeclareFontShape{TU}{pplx}{b}{it}{<->ssub*ppl/b/it}{}
+\DeclareFontShape{TU}{pplx}{b}{sl}{<->ssub*ppl/b/sl}{}
+\DeclareFontShape{TU}{pplx}{b}{sc}{<->ssub*ppl/b/sc}{}
+\DeclareFontShape{TU}{pplx}{b}{scit}{<->ssub*ppl/b/scit}{}
+\DeclareFontShape{TU}{pplx}{bx}{n}{<->ssub*ppl/bx/n}{}
+\DeclareFontShape{TU}{pplx}{bx}{it}{<->ssub*ppl/bx/it}{}
+\DeclareFontShape{TU}{pplx}{bx}{sl}{<->ssub*ppl/bx/sl}{}
+\DeclareFontShape{TU}{pplx}{bx}{sc}{<->ssub*ppl/bx/sc}{}
+\DeclareFontShape{TU}{pplx}{bx}{scit}{<->ssub*ppl/bx/scit}{}
+\endinput

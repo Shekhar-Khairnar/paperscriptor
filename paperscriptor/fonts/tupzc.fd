@@ -1,0 +1,16 @@
+% PaperScriptor: Zapf Chancery, as TeX Gyre Chorus. It has one style.
+\ProvidesFile{tupzc.fd}[2026/12/22 pzc for Unicode engines]
+\DeclareFontFamily{TU}{pzc}{}
+\DeclareFontShape{TU}{pzc}{m}{it}{<->\UnicodeFontFile{texgyrechorus-mediumitalic.otf}{\UnicodeFontTeXLigatures}}{}
+\DeclareFontShape{TU}{pzc}{m}{n}{<->ssub*pzc/m/it}{}
+\DeclareFontShape{TU}{pzc}{m}{sl}{<->ssub*pzc/m/it}{}
+\DeclareFontShape{TU}{pzc}{m}{sc}{<->ssub*pzc/m/it}{}
+\DeclareFontShape{TU}{pzc}{b}{n}{<->ssub*pzc/m/it}{}
+\DeclareFontShape{TU}{pzc}{b}{it}{<->ssub*pzc/m/it}{}
+\DeclareFontShape{TU}{pzc}{b}{sl}{<->ssub*pzc/m/it}{}
+\DeclareFontShape{TU}{pzc}{b}{sc}{<->ssub*pzc/m/it}{}
+\DeclareFontShape{TU}{pzc}{bx}{n}{<->ssub*pzc/m/it}{}
+\DeclareFontShape{TU}{pzc}{bx}{it}{<->ssub*pzc/m/it}{}
+\DeclareFontShape{TU}{pzc}{bx}{sl}{<->ssub*pzc/m/it}{}
+\DeclareFontShape{TU}{pzc}{bx}{sc}{<->ssub*pzc/m/it}{}
+\endinput
