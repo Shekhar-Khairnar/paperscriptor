@@ -3665,6 +3665,20 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     });
     b.appendChild(ul);
   }
+  // LaTeX only logs a missing font and uses another one: headings can lose their bold with no error
+  function renderFonts() {
+    const c = ed.data.compile, b = $("fontBanner");
+    const list = c && c.pdf && c.main === ed.data.main && !ed.compiling ? (c.fonts || []) : [];
+    b.hidden = !list.length; b.innerHTML = ""; if (!list.length) return;
+    const by = {};
+    list.forEach(f => (by[f.used] ||= []).push(f.font));
+    const p = document.createElement("p");
+    p.textContent = "Some fonts of this paper are missing, so the PDF may not match the template. " +
+      Object.entries(by).map(([used, fonts]) => `${used} replaced: ${fonts.join(", ")}.`).join(" ") + " " +
+      (c.engine === "tectonic" ? "Install MiKTeX or TeX Live, restart the app and compile again: PaperScriptor then uses it instead of Tectonic."
+        : "Install the font package in MiKTeX or TeX Live, then compile again.");
+    b.appendChild(p);
+  }
   // Put each uploaded figure where the paper expects it (e.g. figures/fig1.png), matching by file name
   $("figUploadInput").addEventListener("change", async (e) => {
     const files = [...e.target.files]; if (!files.length) return;
@@ -3682,6 +3696,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
 
   function renderBanner() {
     renderMissing();
+    renderFonts();
     const c = ed.data.compile, b = $("errBanner");
     const show = c && !ed.compiling && c.version === ed.data.version && c.main === ed.data.main && (c.errors.length || !c.pdf) && ed.data.latex.engine;
     b.hidden = !show; if (!show) return;

@@ -184,7 +184,7 @@ def compile_record(run: str, main: str) -> dict:
     if res["pdf"]:
         shutil.copy(res["pdf"], os.path.join(run, "paper.pdf"))
     return {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
-            "engine": res["engine"], "seconds": res["seconds"], "time": time.time(),
+            "engine": res["engine"], "fonts": res.get("fonts") or [], "seconds": res["seconds"], "time": time.time(),
             "pdf": bool(res["pdf"]), "main": main, "missing": missing, "inputs": inputs,
             "status": res.get("status") or ("ok" if res["pdf"] else "no_pdf")}
 
@@ -215,7 +215,7 @@ def compile_staged(run: str, main: str, changes: dict[str, str], name: str = STA
     missing = missing_figures(run, main)
     res = _compile_in(copy, main, missing, _make_placeholders(run, missing, os.path.join(root, "placeholders")))
     return {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
-            "engine": res["engine"], "seconds": res["seconds"], "pdf": bool(res["pdf"]), "main": main,
+            "engine": res["engine"], "fonts": res.get("fonts") or [], "seconds": res["seconds"], "pdf": bool(res["pdf"]), "main": main,
             "status": res.get("status") or ("ok" if res["pdf"] else "no_pdf")}
 
 
@@ -239,7 +239,7 @@ def compile_files(run: str, main: str, texts: dict[str, str], others: dict[str, 
     missing = missing_figures(root, main)
     res = _compile_in(copy, main, missing, _make_placeholders(root, missing, os.path.join(root, "placeholders")))
     return {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
-            "engine": res["engine"], "seconds": res["seconds"], "pdf": bool(res["pdf"]), "main": main,
+            "engine": res["engine"], "fonts": res.get("fonts") or [], "seconds": res["seconds"], "pdf": bool(res["pdf"]), "main": main,
             "missing": missing, "status": res.get("status") or ("ok" if res["pdf"] else "no_pdf")}
 
 

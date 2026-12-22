@@ -141,6 +141,40 @@ def _errors(log_text: str, out_text: str) -> list[dict]:
     return out[:8]
 
 
+_FONT_SWAP = re.compile(r"Font shape [`']([^']+)' undefined\s*\(Font\)\s*using [`']([^']+)' instead")
+_SYMBOL_ENCODINGS = {"OMS", "OML", "OMX", "TS1", "U"}  # swaps for single symbols, which look the same
+_FAMILIES = {"ptm": "Times", "phv": "Helvetica", "pcr": "Courier", "ppl": "Palatino", "pbk": "Bookman",
+             "pnc": "New Century Schoolbook", "pag": "Avant Garde", "lmr": "Latin Modern", "lmss": "Latin Modern Sans",
+             "lmtt": "Latin Modern Mono", "cmr": "Computer Modern", "cmss": "Computer Modern Sans",
+             "cmtt": "Computer Modern Typewriter"}
+
+
+def _font_name(shape: str) -> str:
+    """'TU/ptm/b/it' -> 'Times bold italic'."""
+    _enc, family, series, form = (shape.split("/") + ["", "", ""])[:4]
+    style = ["bold"] if re.match(r"(?:[suel]?b|b[a-z]*)$", series) else []
+    style += [word for code, word in (("sc", "small caps"), ("it", "italic"), ("sl", "slanted")) if code in form]
+    return " ".join([_FAMILIES.get(family, family), *(style or ["regular"])])
+
+
+def font_swaps(log_text: str) -> list[dict]:
+    """The text fonts LaTeX didn't find and what it used instead: [{"font": "Times bold", "used": ...}]. LaTeX only
+    writes this in the log, while headings lose their bold in the PDF."""
+    text = re.sub(r"(?m)^(.{79})\n", r"\1", log_text.replace("\r\n", "\n"))  # LaTeX wraps its log at 79 characters
+    swaps = {m.group(1): m.group(2) for m in _FONT_SWAP.finditer(text)
+             if m.group(1).split("/")[0] not in _SYMBOL_ENCODINGS}
+    out = []
+    for shape, used in swaps.items():
+        seen = {shape}
+        while used in swaps and used not in seen:  # the replacement was missing too
+            seen.add(used)
+            used = swaps[used]
+        item = {"font": _font_name(shape), "used": _font_name(used)}
+        if item["font"] != item["used"] and item not in out:
+            out.append(item)
+    return out
+
+
 _PDF_STEP_CLUE = re.compile(r"xdvipdfmx|fatal|caused by|cannot|could not|couldn't|failed|invalid|not found|"
                             r"unsupported|image|font|\.(?:png|jpe?g|pdf|eps)\b", re.I)
 
@@ -168,7 +202,8 @@ def _pdf_step_detail(out_text: str) -> str:
 
 
 def compile_project(paper_dir: str, main: str = "main.tex", timeout: int = 600, search_dirs=()) -> dict:
-    """Compile paper_dir/main. Returns {ok, pdf, engine, errors, seconds, message, status}.
+    """Compile paper_dir/main. Returns {ok, pdf, engine, errors, seconds, message, status}, plus fonts (font_swaps)
+    when the engine finished.
     status: ok (a fresh PDF, no errors), errors (a fresh PDF, with errors), no_pdf (the engine ran and produced
     no fresh, non-empty PDF), timeout, crashed (the engine couldn't run) or no_engine. pdf is the path of a PDF
     this run produced, never an older one left in the folder; message keeps the engine's last words when no PDF
@@ -223,5 +258,5 @@ def compile_project(paper_dir: str, main: str = "main.tex", timeout: int = 600, 
             msg += (f" ({net.mode().capitalize()} mode: Tectonic could use only the LaTeX packages it downloaded "
                     "before. Compile once in cloud mode, or allow 'downloads', to fetch the missing ones.)")
         return {"ok": fresh and not errors, "pdf": pdf if fresh else None, "engine": eng, "errors": errors,
-                "seconds": round(time.time() - t0, 1), "message": msg,
+                "seconds": round(time.time() - t0, 1), "message": msg, "fonts": font_swaps(log_text),
                 "status": ("errors" if errors else "ok") if fresh else "no_pdf"}

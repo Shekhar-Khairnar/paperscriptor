@@ -139,6 +139,8 @@ def print_compile(d: dict):
     for e in c.get("errors") or []:
         where = f"{e['file']}, line {e['line']}: " if e.get("file") and e.get("line") else (f"line {e['line']}: " if e.get("line") else "")
         print(f"  error: {where}{e['message']}")
+    for f in c.get("fonts") or []:
+        print(f"  missing font: {f['font']}, replaced by {f['used']}")
     if c.get("message") and not c.get("pdf"):
         print(f"  {c['message']}")
     print(f"PDF: {pdf}" if pdf and c.get("pdf") else "No PDF was produced.")

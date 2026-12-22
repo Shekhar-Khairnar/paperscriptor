@@ -1282,6 +1282,9 @@ def compile_pdf(paper_dir: str, job: Job):
     res = latex.compile_project(paper_dir, "main.tex")
     if res["pdf"]:
         job.log(f"  PDF built in {res['seconds']}s" + (f" ({len(res['errors'])} LaTeX warning(s)/error(s))." if res["errors"] else "."))
+        if res.get("fonts"):
+            job.log("  ! Missing fonts were replaced, so the PDF may not match the template: "
+                    + "; ".join(f"{f['font']} by {f['used']}" for f in res["fonts"]) + ".")
         return res["pdf"]
     job.log("  ! PDF compilation failed: " + (res["errors"][0]["message"] if res["errors"] else res["message"])
             + " The LaTeX files are still in paper.zip.")
