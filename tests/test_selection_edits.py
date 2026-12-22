@@ -235,16 +235,16 @@ text = d["messages"][-1]["text"]
 assert "described a change but didn't make it" in text and "nothing changed" in text, text
 assert {p: read(run, p) for p in before} == before
 # a plain answer to a question gets no follow-up
-CALLS.clear(); REPLY.pop("seq", None)
+CALLS.clear()
+REPLY.pop("seq", None)
 REPLY["text"] = "The main file is to/main.tex; it uses vgtc.cls from the root."
 c.post(f"/api/projects/{pid}/chat", json={"message": "which file is main?", "model": "ollama/fake:1b"})
 assert len(CALLS) == 1, len(CALLS)
 
 # a project whose earlier reply holds its change summary as plain text (saved by an older version) still chats
-from paperscriptor.workspace.project import save_state
 st = workspace.load_state(run)
 st["messages"].append({"role": "assistant", "text": "Moved it.", "time": 1.0, "version": st["version"], "diff": "- to/x.tex"})
-save_state(run, st)
+workspace.save_state(run, st)
 REPLY["text"] = "Nothing to change."
 r = c.post(f"/api/projects/{pid}/chat", json={"message": "still there?", "model": "ollama/fake:1b"})
 assert r.status_code == 200 and r.json()["messages"][-1]["text"].startswith("Nothing"), r.text[:300]
