@@ -11,6 +11,15 @@
 - **Point it at a folder** of notes, results and figures: documents are read, images become figures, and captions
   come from any file with "caption" in its name. Or add files one by one: Markdown, PDF, Word, CSV, JSON, LaTeX.
 - Templates: ICLR 2025, CVPR 2025, Nature (Springer Nature), or **your own journal kit** (.zip / folder).
+- **The template's format is kept by code, not by the model.** After every step the document class, packages, title
+  layout and author block are put back from the template, and fonts, sizes and margins a model added are removed
+  from the front matter and headings. The model writes only the title text, abstract, keywords and body. What was
+  repaired, and what is still sample text, is listed in `TODO.md` and `format_check.json`.
+- **Authors**: one per line, `Name; Affiliation; email`. They go into the template's own author commands (article
+  style, IEEE, ACM, Springer LNCS, Springer Nature, Elsevier). ICML's author list has to be filled in by hand. Leave
+  the box empty for a double-blind submission: the template's placeholder stays. On the command line: `--author`.
+- In a journal kit, documentation files are not taken for the template, and class and style files in other folders
+  of the kit are kept. The run log names the main file and the other candidates.
 - **Writing guide**: pick a house style and the model follows it in every step and in the editor's chat: structure,
   citation use, wording, numbers. Built in: the Zhuang Liu Lab writing guide (adapted from
   [the lab's guide](https://github.com/zlab-princeton-internal/writing-guide)). Add your own by putting a `.md` file

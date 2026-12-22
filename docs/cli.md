@@ -13,6 +13,7 @@ PROJECT can be `last` (the most recently changed paper), a full id from `papersc
 ```bash
 paperscriptor write my_study_folder/ --template nature
 paperscriptor write --idea notes.md --log results.csv --template iclr2025
+paperscriptor write my_study_folder/ --template ieee_kit.zip --author "Ada Lovelace; Univ. of London; ada@example.org"
 paperscriptor write my_study_folder/ --reasoning low      # think less, pay less
 paperscriptor write my_study_folder/ --careful            # a second model approves automatic edits
 paperscriptor import my-overleaf-project.zip

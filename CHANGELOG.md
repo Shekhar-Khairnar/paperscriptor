@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The template's front matter (class, packages, title layout, authors) is kept by code after every writing step, so
+  small local models can't break a venue's format. A format check lists what was repaired and what is left to you.
+- New **Authors** box (`--author` on the command line), written in the template's own author commands.
+- Journal kits: `sample-*.tex` files are accepted as the template, and class files in other folders are kept.
+
 ## 2.0.0 (2026-12-15)
 
 Version 2 checks the paper against your own results and runs fully on your computer when you want it to.
