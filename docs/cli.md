@@ -21,6 +21,7 @@ paperscriptor ask last "Shorten the abstract to 150 words" --diff
 paperscriptor ask last "Add citations for efficient attention" --file sections/intro.tex
 paperscriptor ask last "Address these comments" --attach reviews.pdf
 paperscriptor compile last --main supplementary.tex
+paperscriptor fix last                   # make figures and tables that are too wide or too tall fit the page
 paperscriptor undo last
 paperscriptor restore last 4                                   # version 4: its text and its results
 paperscriptor export last -o paper.zip

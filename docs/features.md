@@ -147,6 +147,14 @@ Works with any LaTeX project, including Overleaf downloads.
   Charter, Utopia, PT Sans, PT Sans Narrow, PT Serif, PT Mono and Inconsolata. The typewriter font of `txfonts` and
   `pxfonts` becomes Latin Modern Mono. Rarer ones (Bera, KP, CM Bright, DejaVu, Gentium) are still replaced.
   When LaTeX still replaces a missing font, the editor, the command line and the run log say which one.
+- **What went wrong, and why.** After each compile PaperScriptor reads the whole LaTeX log and names each problem with
+  its cause (your setup, the paper, the AI model or an online service), its line and how to fix it. LaTeX doesn't
+  call it an error when a figure covers the next column, a reference shows ?? or a font is replaced; PaperScriptor
+  reports all of these. A model call that fails says what to change too.
+- **Figures and tables that fit.** Those that are wider than their column or taller than the page get the column's
+  width, or span both columns (`figure*`, `table*`); long file names may break, and invisible characters are removed.
+  It is tried on a copy and kept only when the PDF gets better. New papers get this at the end of writing; for other
+  papers run `paperscriptor fix`. No model is used, and numbers and words never change.
 - Every version of the whole project is saved with the results it used: restoring a version brings back both.
   A change cut short by a crash or power loss is rolled back the next time the project opens. Export a `.zip`
   for Overleaf any time.
