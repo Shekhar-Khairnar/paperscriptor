@@ -144,4 +144,10 @@ assert only(project(FULL, "Fusion has a test F1 of 0.900."), "value")["status"] 
 ablation = "\\begin{table}\n\\caption{Test F1.}\n\\begin{tabular}{lc}\nModel & F1 \\\\\nFusion & 0.820 \\\\\nFusion w/o gate & 0.803 \\\\\n\\end{tabular}\n\\end{table}\n"
 got = vreport.verify_project(project(FULL, ablation + SAYS[0]))["claims"]
 assert not [c for c in got if c["status"] == "contradicted"], got
+# ---- the level of an interval and the number of runs aren't results ----
+SEEDS = "model,seed,f1\n" + "".join(f"{m},{i},{v}\n" for m, vs in (("fusion", (.81, .82, .83)), ("baseline", (.77, .78, .79))) for i, v in enumerate(vs, 1))
+for text in ("Test F1 by model. Error bars are 95\\% confidence intervals of the mean F1 over 3 seeds.", "The F1 of fusion has a 95\\% CI over 2 runs."):
+    assert vreport.verify_project(project(SEEDS, text))["claims"] == [], text
+[c] = vreport.verify_project(project(SEEDS, "We report the mean F1 of fusion over 10 seeds."))["claims"]
+assert c["status"] == "review" and c["reported"]["text"] == "10" and c["context"]["metric"] == "seeds" and c["reason"] == "fewer_runs", c
 print("ALL VARIATION TESTS PASSED")

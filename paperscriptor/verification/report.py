@@ -38,6 +38,7 @@ REASON_TEXT = {
     "ambiguous_context": "several results fit; say which model, split or dataset is meant",
     "no_matching_observation": "no result with this measure and context in your evidence",
     "no_evidence_for_metric": "your evidence has no results for this measure",
+    "fewer_runs": "your results have fewer runs than this",
     "unknown_value": "the matching result is empty in your file",
     "attributed_result": "the sentence cites a paper: is this your result or theirs?",
     "approximate_without_tolerance": "approximate wording; the value doesn't match at the precision shown",

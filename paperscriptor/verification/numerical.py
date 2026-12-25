@@ -80,6 +80,7 @@ _POINTS_DELTA = re.compile(r"\s*(?:\\%|%)?\s*(?:[\w-]+\s+){0,2}?(?:percentage\s+
                            r"worse|more|less|above|below|ahead|behind)\b", re.I)
 _FROM_BEFORE = re.compile(r"\bfrom\s*\$?\s*$", re.I)
 _TO_AFTER = re.compile(r"\s*\$?\s*(?:\([^)]*\)\s*)?to\s*\$?\s*[-−]?\.?\d", re.I)
+_LEVEL_AFTER = re.compile(r"\s*(?:\\%|%|percent)?[\s~-]*(?:(?:bootstrap(?:ped)?|two-sided)\s+)?(?:confidence|credible|prediction|CIs?\b|intervals?\b)", re.I)
 _SIGNIFICANCE = re.compile(r"\bsignificant(?:ly)?\b|\bp\s*[<=≤]|\bp-value", re.I)
 
 
@@ -422,6 +423,14 @@ def check_scan(scan, ev: Evidence) -> list:
             if count and ev.count_metric(count.group(1)):
                 values.append((i, n, (ev.count_metric(count.group(1)),)))
                 continue
+            if count and not n.word:              # "over 5 seeds": how many runs there were, not what they gave
+                noun = COUNT_NOUNS.get(count.group(1).lower(), "")
+                have = len(ev.dims.get(noun[:-1], ()))
+                if have and num(n.value) > have:
+                    values.append((i, n, (noun,)))
+                continue
+            if _LEVEL_AFTER.match(unit.text[n.end - unit.start:]):
+                continue                          # "95% confidence interval": the level, not a result
             before = unit.text[max(0, local - 40):local]
             if n.word:
                 continue  # "three-run means": a number word is only read as a count
@@ -493,7 +502,8 @@ def check_scan(scan, ev: Evidence) -> list:
                 claim.update(status="review", reason="attributed_result")
             elif not cands:
                 known = any(m in ev.metrics for m in names)
-                claim.update(status="review", reason="no_matching_observation" if known else "no_evidence_for_metric")
+                claim.update(status="review", reason="no_matching_observation" if known else
+                             "fewer_runs" if names[0] in COUNT_NOUNS.values() else "no_evidence_for_metric")
             elif runs and not runs.one:
                 claim.update(_compare_runs(n, runs.runs))
             elif len(cands) > 1:
