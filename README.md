@@ -42,6 +42,7 @@ templates also come from PaperOrchestra. This project is not affiliated with Goo
 | ✍️ **Writes the whole paper** | Outline → literature review → sections → AI review and revision → fact check, in your venue's LaTeX template. |
 | 🔎 **Checked references** | Each suggested paper is looked up on Semantic Scholar / OpenAlex, and only titles that match a record found there go into your `.bib`. The check confirms that the paper exists; it does not confirm that the paper supports your sentence. |
 | 🧮 **Numbers checked against your results** | Reported results are matched by what they measure to the row of your results file they come from; unclear ones go to you for review. Swapped metrics, wrong signs and claims the data don't support are flagged, and a rerun's results update only the statements they affect, with undo. No model is used. |
+| ✅ **Venue rules checked** | An Issues tab shows which rules of CVPR, ICLR or Nature the paper breaks, where, and how to fix each one. Many are fixed with one click. |
 | 📐 **Follows a writing guide** | Pick a house style and every step keeps to it: structure, citation use, wording, numbers. Built in: a guide adapted from [Zhuang Liu's lab at Princeton](https://github.com/zlab-princeton-internal/writing-guide). Add your own as a `.md` file. |
 | 💬 **Edit by chatting** | "Shorten the abstract", "address reviewer 2", "add citations here": it edits several files at once and shows the diff. |
 | 📄 **A full LaTeX editor** | File tree, code editor, live PDF, double-click the PDF to jump to the source, versions and undo. |

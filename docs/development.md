@@ -32,11 +32,15 @@ paperscriptor/
 ├── references.py      Semantic Scholar / OpenAlex checks, BibTeX
 ├── citations.py       citation commands and .bib entries: one parser for all steps
 ├── guards.py          number and measure checks, per-change undo
+├── diagnosis.py       what went wrong, and whose fault it is (setup, paper, model)
+├── fit.py             makes wide or tall figures and tables fit
+├── venues.py          the venues' rules, each with its sentence from the guidelines
+├── pagecheck.py       pages, fonts and overhangs in the PDF (pdfmeasure.py reads it)
 ├── net.py             network modes (offline, hybrid, cloud)
 ├── evidence/          results snapshots (SQLite per project): parsing, mappings, diffs
 ├── verification/      claims in the LaTeX source checked against the evidence and each other; results refresh
 ├── prompts.py         PaperOrchestra prompts
-├── workspace/         editor: project.py · chat.py · refcheck.py · build.py
+├── workspace/         editor: project.py · chat.py · refcheck.py · build.py · issues.py
 ├── latex.py           compiling, error parsing, LaTeX setup
 ├── synctex.py         PDF ↔ source jumps
 ├── ingest.py          PDF / Word / zip import
@@ -61,8 +65,9 @@ python tests/strict_latex.py               # venue formats and papers broken on 
 `strict_latex.py` measures the PDFs. A draft that breaks a venue's format must come out letter by letter like the
 untouched template, with the font, sizes, margins, columns and line spacing of the venue's rules. Then it compiles
 papers with one fault each (a figure too wide for its column, a missing font, a damaged picture) and checks that the
-app names that fault and no other, with its cause and line. Faults that the app doesn't name yet go in `GAPS`. Last,
-the app repairs the faults it can repair, and the new PDF is measured again.
+app names that fault and no other, with its cause and line. Faults that the app doesn't name yet go in `GAPS`. Next,
+the app repairs the faults it can repair, and the new PDF is measured again. Last, the Issues list must name the rule
+that a paper breaks, and nothing for papers that keep the rules.
 
 GitHub Actions runs the tests on Linux, Windows and macOS with Python 3.10 and 3.13, plus pyflakes, and Ruff and
 mypy on the newer modules (`.github/workflows/ci.yml`).

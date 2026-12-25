@@ -4,6 +4,7 @@
 
 - [Write a paper](#write-a-paper)
 - [Check numbers against your results](#check-numbers-against-your-results)
+- [Venue rules and issues](#venue-rules-and-issues)
 - [Edit in the browser](#edit-in-the-browser)
 
 ## Write a paper
@@ -94,6 +95,27 @@ No model is used for these checks.
   - if the paper or any results file changes while the refresh is open, nothing is written: refresh again;
   - one Undo puts back both the text and the old results, also after you reopen the project.
 - **Export** a short report (Markdown or JSON) without file contents or local paths.
+
+## Venue rules and issues
+
+The **Issues** tab lists what stands between the paper and its submission. Each issue says what is wrong, where, and
+how to fix it. It also names the cause: your setup (a missing font), the paper, a venue rule or the AI model.
+
+- **Rules for CVPR 2025, ICLR 2025 and Nature are built in**: page limit, title and abstract length, caption place,
+  required sections, fonts, changed margins, author names in a blind review. Open an issue to read the sentence of the
+  author guidelines that it comes from. No model is used and nothing is sent.
+- **The PDF is measured too.** Pages of main text, the font and size, and text or figures that cover the next column
+  are read from the finished PDF, because some styles hide such faults from LaTeX's log.
+- **Fix automatically**: figures and tables that are too wide, hidden characters, missing packages, changed margins,
+  captions on the wrong side of a table. Each fix is compiled in a copy first and kept only when the PDF is no worse.
+  All of them are one version, so you can go back.
+- **Review or camera-ready**: one switch between the anonymous version for the reviewers and the one with author names.
+- **Check the writing** asks a model to compare the text with the author guidelines. It uses the chat's model. A
+  finding is shown only if its passage is in your paper and its rule is in the guidelines, word for word.
+- **Another venue**: paste its author guidelines at the end of the tab. **Check the writing** then reads the rules from
+  them. Their page count, fonts and lengths are checked by code after that.
+
+Passing these checks doesn't replace the venue's own submission check.
 
 ## Edit in the browser
 
