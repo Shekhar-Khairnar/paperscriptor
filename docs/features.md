@@ -172,6 +172,22 @@ Passing these checks doesn't replace the venue's own submission check.
 
 "No notice found" means that Crossref lists none. It is not proof that a paper still stands.
 
+## Find missing experiments
+
+The Issues tab also lists the experiments a reviewer would ask for.
+
+- **From your results, without a model:** a model that has no results on a dataset where the others do, a measure that
+  one model lacks, too few seeds to tell a difference from chance, and results that the paper never mentions. Ablations
+  ("w/o gate") are not expected on every dataset.
+- **Find missing experiments** asks a model which claims no experiment backs up. It gives the claim in your own words,
+  what to run, and whether that is an analysis, an evaluation or a training run. A claim it doesn't quote exactly is
+  dropped.
+- **Plan of the runs** saves the missing runs as rows in the layout of your own results file, with the values empty.
+  Fill them in, add them to the file and refresh the results: what you ran leaves the list, or is marked "Results are in".
+- **No time for the experiment?** One click asks the chat to reword the claim to what the paper shows today, or to name
+  the gap as a limitation. **Not needed** takes an entry off the list.
+- When the runs don't settle a comparison, the check says about how many runs would show a difference of that size.
+
 ## Answer the reviewers
 
 Paste the reviews in the **Reviews** tab (or add them from a PDF, Word or text file). Each point becomes one entry, with

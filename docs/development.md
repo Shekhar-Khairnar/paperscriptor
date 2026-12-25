@@ -44,7 +44,7 @@ paperscriptor/
 ├── verification/      claims in the LaTeX source checked against the evidence and each other; results refresh
 ├── prompts.py         PaperOrchestra prompts
 ├── workspace/         editor: project.py · chat.py · refcheck.py · build.py · issues.py · live.py · reviews.py
-│                      sources.py
+│                      sources.py · gaps.py
 ├── latex.py           compiling, error parsing, LaTeX setup
 ├── synctex.py         PDF ↔ source jumps
 ├── ingest.py          PDF / Word / zip import
