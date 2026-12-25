@@ -1104,11 +1104,12 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     document.querySelectorAll("#leftSeg [data-left]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.left === which)));
     $("tree").hidden = which !== "files"; $("filesFoot").hidden = which !== "files";
     $("outline").hidden = which !== "outline";
-    $("evidencePane").hidden = which !== "evidence";
+    $("evidencePane").hidden = which !== "evidence"; $("issuesPane").hidden = which !== "issues";
     $("edGrid").dataset.left = which;
     $("newFileBtn").hidden = $("newFolderBtn").hidden = $("uploadBtn").hidden = $("refreshFilesBtn").hidden = which !== "files";
     if (which === "outline") loadOutline();
     if (which === "evidence") loadEvidence();
+    if (which === "issues") loadIssues();
   }
   document.querySelectorAll("#leftSeg [data-left]").forEach(b => b.addEventListener("click", () => setLeft(b.dataset.left)));
   async function loadOutline() {
@@ -1149,6 +1150,129 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (!o.items.length) ul.innerHTML = '<li class="ol-empty">No sections yet.</li>';
   }
 
+
+  // ----- Issues: what is wrong with the paper, its layout and the venue's rules (workspace/issues.py) -----
+  const is = { data: null, open: null, seq: 0, key: "", timer: null, busy: "" };
+  const IS_CAUSE = { setup: "Your setup", paper: "Paper", venue: "Venue rule", model: "AI model", service: "Online service", app: "PaperScriptor" };
+  const isPlural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+  function isReset() {
+    clearTimeout(is.timer);
+    Object.assign(is, { data: null, open: null, key: "", busy: "" }); is.seq++;
+    $("isGuideText").value = ""; renderIssues();
+  }
+  // a new version or a new PDF: list again, a little later so typing bursts merge. The badge needs it on every tab
+  function isAfterChange() {
+    const c = ed.data.compile, key = [ed.data.version, ed.data.main, ed.data.pdf_mtime, c?.version, (c?.problems || []).length].join("|");
+    if (key === is.key || ed.compiling) return;
+    is.key = key; clearTimeout(is.timer);
+    is.timer = setTimeout(loadIssues, 600);
+  }
+  async function loadIssues() {
+    if (!ed.id || is.busy) return;
+    clearTimeout(is.timer);
+    const seq = ++is.seq;
+    if (!is.data) $("isSummary").textContent = "Checking…";
+    try { const d = await apiGet("/issues"); if (seq === is.seq) { is.data = d; renderIssues(); } }
+    catch (err) { if (seq === is.seq) $("isSummary").textContent = netMessage(err); }
+  }
+  // one job at a time: fixing, switching the version, asking the model. label: what the summary says meanwhile
+  async function isRun(label, job) {
+    if (is.busy || ed.busy || ed.compiling) { flashPill("Wait until the current step is done."); return; }
+    if (ed.dirty && !(await saveFile(false))) return;
+    const id = ed.id, before = document.activeElement?.id;
+    is.busy = label; is.seq++; renderIssues();
+    let failed = "";
+    try { await job(id); } catch (err) { failed = netMessage(err); }
+    if (ed.id !== id) return;
+    is.busy = ""; renderIssues();
+    if (before) $(before)?.focus();
+    if (failed) $("isSummary").textContent = failed; else await loadIssues();
+  }
+  async function isTakeProject(id, d) {      // the server changed the paper: show the new files and PDF
+    if (ed.id !== id) return;
+    ed.data = d; ed.dirty = false; renderEditor(); await refreshOpen(); loadDocInfo();
+  }
+  function isFix(ids) {
+    return isRun(ids ? "Fixing…" : "Fixing and compiling…", async id => {
+      const d = await api("/fix", ids ? { ids } : {});
+      await isTakeProject(id, d);
+      if (d.fixed?.length) flashPill(`Fixed: ${d.fixed.join("; ")}`);
+    });
+  }
+  function isAskChat(list) {
+    send("Fix these issues in the paper:\n" + list.map(i => `- ${i.file ? `${i.file}${i.line ? ` line ${i.line}` : ""}: ` : ""}${i.what} ${i.fix}`).join("\n"));
+  }
+  function renderIssues() {
+    const d = is.data, n = d?.must || 0, b = $("isBadge");
+    b.hidden = !n; b.textContent = n || ""; b.title = n ? `${n} to fix before submission` : "";
+    $("isTabSr").textContent = n ? `, ${n} to fix` : "";
+    const busy = !!is.busy;
+    for (const x of ["isFixAll", "isReview", "isGuideSave", "isCompile"]) $(x).disabled = busy;
+    $("isVersion").querySelectorAll("button").forEach(x => { x.disabled = busy; x.setAttribute("aria-pressed", String(d?.version === x.dataset.version)); });
+    const list = $("isList"); list.innerHTML = "";
+    if (busy) $("isSummary").textContent = is.busy;
+    if (!d) { for (const x of ["isVersion", "isStale", "isGuide", "isFixAll", "isReview"]) $(x).hidden = true; $("isVenue").textContent = ""; return; }
+    $("isVenue").textContent = d.venue || "No venue rules yet";
+    $("isVersion").hidden = !d.version;
+    $("isStale").hidden = d.compiled || !ed.data?.latex.engine;
+    $("isFixAll").hidden = !d.fixable; $("isFixAll").textContent = `Fix ${d.fixable} automatically`;
+    $("isReview").hidden = !d.guidelines; $("isReview").textContent = d.reviewed ? "Check the writing again" : "Check the writing";
+    $("isGuide").hidden = d.builtin;
+    $("isGuideNote").textContent = d.guidelines ? "Saved. Paste new text to replace them."
+      : "PaperScriptor has no rules for this venue. With its guidelines, Check the writing reads the rules from them.";
+    if (!busy) {
+      const pages = d.pages && d.limit ? ` ${d.pages} of ${isPlural(d.limit, "page")} used.` : "";
+      const head = d.must ? `${isPlural(d.must, "issue")} to fix before submission` + (d.should ? `, ${d.should} to look at.` : ".")
+        : d.should ? `Nothing blocks the submission. ${isPlural(d.should, "thing")} to look at.`
+        : !d.compiled ? "No issues in the text."
+        : d.rules ? `Ready: the paper passes the ${isPlural(d.rules, "rule")} checked here.` : "No issues found.";
+      $("isSummary").textContent = head + pages + (d.verdict ? ` ${d.verdict}` : "");
+    }
+    for (const i of d.issues) list.appendChild(isItem(i));
+  }
+  function isItem(i) {
+    const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; if (text != null) e.textContent = text; return e; };
+    const li = el("li", `ev-item is-${i.level}`), b = el("button", "ev-row"), open = is.open === i.id;
+    b.type = "button"; b.setAttribute("aria-expanded", String(open));
+    const icon = el("span", "ev-icon", i.level === "must" ? "!" : "?"); icon.setAttribute("aria-hidden", "true");
+    const main = el("span", "ev-main"), top = el("span", "ev-top");
+    top.append(el("span", "ev-status", IS_CAUSE[i.cause] || i.cause));
+    if (i.level === "should") top.append(el("span", "ev-where", "worth a look"));
+    if (i.file) top.append(el("span", "ev-where", i.file + (i.line ? `:${i.line}` : "")));
+    main.append(top, el("span", "is-what", i.what), el("span", "ev-expl", i.fix));
+    b.append(icon, main); li.appendChild(b);
+    b.addEventListener("click", async () => {
+      is.open = open ? null : i.id; renderIssues();
+      $("isList").querySelector('[aria-expanded="true"]')?.focus();
+      if (!open && i.file && fileInfo(i.file)) await openFile(i.file, { line: i.line, quiet: isSmall() });
+    });
+    if (!open) return li;
+    const box = el("div", "ev-detail"), row = el("div", "is-buttons");
+    if (i.rule) box.append(el("p", "ev-src-cap", `From the ${is.data.venue || "venue"} guidelines:`), el("blockquote", "is-rule", i.rule));
+    const add = (text, run, solid) => { const x = makeBtn(text, run); x.className = `btn-sm${solid ? " btn-solid" : ""}`; x.disabled = !!is.busy; row.appendChild(x); };
+    if (i.auto) add("Fix this", () => isFix([i.id]), true);
+    if (i.tab) add("Open Evidence", () => setLeft(i.tab));
+    if (i.kind === "picture") add("Upload figures", () => { $("figUploadInput").value = ""; $("figUploadInput").click(); });
+    else if (!i.auto && !i.tab && i.file && ["paper", "venue"].includes(i.cause)) add("Ask the chat to fix this", () => isAskChat([i]));
+    if (row.children.length) box.appendChild(row);
+    if (box.children.length) li.appendChild(box);
+    return li;
+  }
+  $("isFixAll").addEventListener("click", () => isFix(null));
+  $("isCompile").addEventListener("click", () => $("compileBtn").click());
+  $("isVersion").querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+    if (b.dataset.version !== is.data?.version) isRun("Switching the version…", async id => isTakeProject(id, await api("/paper-version", { version: b.dataset.version })));
+  }));
+  $("isReview").addEventListener("click", () => isRun("The model is reading the paper against the guidelines…", async () => {
+    const d = await api("/issues/review", { model: $("edModel").value.trim(), reasoning: $("edReasoning").value, api_key: $("api_key").value.trim() || store.get("api_key") || "" });
+    if (d.cost) { ed.data.cost += d.cost; renderEditor(); }
+  }));
+  $("isGuide").addEventListener("submit", e => {
+    e.preventDefault();
+    const text = $("isGuideText").value;
+    if (!text.trim() && !(is.data?.guidelines && confirm("Remove the saved guidelines?"))) return;
+    isRun("Saving…", async () => { await api("/guidelines", { text }); $("isGuideText").value = ""; });
+  });
 
   // ----- Evidence: every measured number checked against the project's results (verification/) -----
   const ev = { report: null, claims: [], filter: "problems", open: null, seq: 0, version: null, marks: [], timer: null,
@@ -2541,7 +2665,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       ed.pdf = { doc: null, scale: "fit", pages: [], token: 0, url: null, failed: false };
       ed.collapsed.clear();
       $("panePdf").innerHTML = ""; editor.set(""); $("msgs").innerHTML = ""; $("tree").innerHTML = "";
-      renderAttachments(); evReset();
+      renderAttachments(); evReset(); isReset();
     }
     $("edModel").value = store.get("editor_model") || store.get("writer_model") || defaultModel;
     $("edReasoning").value = store.get("editor_reasoning") ?? "";
@@ -2605,7 +2729,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
 
   function renderEditor() {
     const d = ed.data; if (!d) return;
-    evAfterChange();
+    evAfterChange(); isAfterChange();
     $("edTitle").textContent = d.title;
     document.title = `${d.title} · PaperScriptor`;
     const tk = d.tokens || {};
@@ -3665,20 +3789,6 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     });
     b.appendChild(ul);
   }
-  // LaTeX only logs a missing font and uses another one: headings can lose their bold with no error
-  function renderFonts() {
-    const c = ed.data.compile, b = $("fontBanner");
-    const list = c && c.pdf && c.main === ed.data.main && !ed.compiling ? (c.fonts || []) : [];
-    b.hidden = !list.length; b.innerHTML = ""; if (!list.length) return;
-    const by = {};
-    list.forEach(f => (by[f.used] ||= []).push(f.font));
-    const p = document.createElement("p");
-    p.textContent = "Some fonts of this paper are missing, so the PDF may not match the template. " +
-      Object.entries(by).map(([used, fonts]) => `${used} replaced: ${fonts.join(", ")}.`).join(" ") + " " +
-      (c.engine === "tectonic" ? "Install MiKTeX or TeX Live, restart the app and compile again: PaperScriptor then uses it instead of Tectonic."
-        : "Install the font package in MiKTeX or TeX Live, then compile again.");
-    b.appendChild(p);
-  }
   // Put each uploaded figure where the paper expects it (e.g. figures/fig1.png), matching by file name
   $("figUploadInput").addEventListener("change", async (e) => {
     const files = [...e.target.files]; if (!files.length) return;
@@ -3696,37 +3806,28 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
 
   function renderBanner() {
     renderMissing();
-    renderFonts();
     const c = ed.data.compile, b = $("errBanner");
-    const show = c && !ed.compiling && c.version === ed.data.version && c.main === ed.data.main && (c.errors.length || !c.pdf) && ed.data.latex.engine;
-    b.hidden = !show; if (!show) return;
-    b.innerHTML = "";
-    const head = document.createElement("div");
+    const show = c && !ed.compiling && c.version === ed.data.version && c.main === ed.data.main && ed.data.latex.engine;
+    // records from before version 2 have LaTeX's own errors only
+    const list = c?.problems || (c?.errors || []).map(e => ({ cause: "paper", what: e.message, fix: "", file: e.file, line: e.line }));
+    b.hidden = !show || (!list.length && !!c.pdf); if (b.hidden) return;
+    b.innerHTML = ""; b.classList.toggle("warn", !!c.pdf);
     // a failed build keeps the last good PDF on screen: say which version it shows
-    const shown = !c.pdf && ed.data.pdf && ed.data.pdf_version && ed.data.pdf_version !== c.version
-      ? ` The PDF shown is from version ${ed.data.pdf_version}.` : "";
-    head.textContent = c.errors.length
-      ? `LaTeX reported ${c.errors.length} error${c.errors.length > 1 ? "s" : ""}${c.pdf ? " (the PDF was still built)" : " and no PDF was built"}.${shown}`
-      : `The PDF couldn't be built. ${c.message || ""}${shown}`;
-    b.appendChild(head);
-    if (c.errors.length) {
-      const ul = document.createElement("ul");
-      c.errors.forEach(e => {
-        const li = document.createElement("li");
-        const label = `${e.file ? e.file + (e.line ? `, line ${e.line}` : "") + ": " : e.line ? `Line ${e.line}: ` : ""}${e.message}`;
-        if (e.file && fileInfo(e.file)) {
-          const btn = document.createElement("button"); btn.type = "button"; btn.textContent = label;
-          btn.addEventListener("click", () => openFile(e.file, { line: e.line }));
-          li.appendChild(btn);
-        } else li.textContent = label;
-        ul.appendChild(li);
-      });
-      b.appendChild(ul);
-    }
-    b.appendChild(makeBtn("Ask the chat to fix this", () => {
-      const lines = c.errors.map(e => `- ${e.file ? e.file + " " : ""}${e.line ? `line ${e.line}: ` : ""}${e.message}`).join("\n") || c.message;
-      send(`Fix the LaTeX errors so ${c.main} compiles:\n${lines}`);
-    }));
+    const old = !c.pdf && ed.data.pdf && ed.data.pdf_version && ed.data.pdf_version !== c.version ? ` The PDF shown is from version ${ed.data.pdf_version}.` : "";
+    const row = document.createElement("div"), p = document.createElement("p"); row.className = "is-banner";
+    const count = {};
+    list.forEach(i => { count[i.cause] = (count[i.cause] || 0) + 1; });
+    const where = { setup: "in your setup", paper: "in the paper", venue: "with the venue's rules", model: "with the AI model", service: "with an online service", app: "in PaperScriptor" };
+    const by = Object.entries(count).map(([cause, n], k) => `${n}${k ? "" : ` problem${n > 1 ? "s" : ""}`} ${where[cause]}`);
+    p.textContent = (c.pdf ? "" : "The PDF couldn't be built. ") +
+      (list.length === 1 ? `${IS_CAUSE[list[0].cause]}: ${list[0].what}` : list.length ? `${by.join(", ")}.` : c.message || "") + old;
+    row.appendChild(p);
+    const auto = list.filter(i => i.auto).map(i => i.id);
+    if (auto.length) row.appendChild(makeBtn(auto.length > 1 ? `Fix ${auto.length}` : "Fix this", () => isFix(auto), true));
+    if (list.length) row.appendChild(makeBtn("Show issues", () => { setLeft("issues"); if (isSmall()) setPane("files"); }));
+    const ask = list.filter(i => !i.auto && i.cause === "paper");
+    if (ask.length) row.appendChild(makeBtn("Ask the chat", () => isAskChat(ask)));
+    b.appendChild(row);
   }
 
   async function compile() {

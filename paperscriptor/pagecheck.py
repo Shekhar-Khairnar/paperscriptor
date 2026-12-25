@@ -84,10 +84,17 @@ def main_pages(texts: list[Text], pictures: list[Picture], columns: list | None,
 
 def sticking_out(texts: list[Text], columns: list) -> list[tuple[int, float, float, float]]:
     """[(page, x, y, by)] in points: lines that start in a column and end past its right edge. The caller leaves out what
-    is meant to span both columns."""
+    is meant to span both columns. Running headers, the same line at the same height of most pages, aren't body text."""
     edges = [(a * IN, b * IN) for a, b in columns]
     out = []
-    for line in lines(texts):
+    found = lines(texts)
+
+    def place(line):
+        return round(line.y), re.sub(r"\d+", "", line.text)
+    repeats, pages = Counter(place(line) for line in found), len({line.page for line in found})
+    for line in found:
+        if pages > 1 and repeats[place(line)] > pages / 2:
+            continue
         for a, b in edges:
             if a - 3 <= line.x0 < b - 3 and line.x1 > b + STICKS_OUT:
                 out.append((line.page, line.x0, line.y - line.size / 3, line.x1 - b))

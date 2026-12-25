@@ -138,6 +138,8 @@ ethics = page(3, [(319.5, 90, "Ethics Statement")], 11.96)
 assert pagecheck.main_pages(text + ethics + top + refs, [], two, ("ethics statement",)) == 3
 long = [T(2, 58.5, 330.0, 650.0, 9.96, "CMMI10", "x = y")]
 assert [s[0] for s in pagecheck.sticking_out(text + long, two)] == [2] and pagecheck.sticking_out(text, two) == []
+header = [T(n, 100.0, 500.0, 40.0, 8.0, "NimbusSanL-Bold", f"CONFIDENTIAL REVIEW COPY {n}") for n in (1, 2, 3)]
+assert pagecheck.sticking_out(text + header, two) == []                                          # a running header
 
 # ---- rules a model reads: kept only when the guidelines say so ----
 GUIDE = ("Manuscripts have at most twelve pages. The abstract is limited to 150 words. Every paper needs a Data availability section. "

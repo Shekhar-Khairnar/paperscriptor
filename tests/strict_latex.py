@@ -23,7 +23,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from paperscriptor import config, fit, frontmatter, latex, pdfmeasure, pipeline, workspace  # noqa: E402
+from paperscriptor import config, fit, frontmatter, latex, pdfmeasure, pipeline, venues, workspace  # noqa: E402
 
 IN = 72.0
 # From each venue's author guidelines (templates/<venue>/guidelines.md). Styles: (family, bold, size in TeX points).
@@ -342,6 +342,7 @@ L = \sum_{i=1}^{n} \log p(y_i \mid x_i, \theta) + \lambda_1 \|W_1\|_2^2 + \lambd
 SAMPLE = {"authors"}       # the drafts keep the template's sample author, which the list has to mention
 RULES = {                  # name: (venue, the paper, the kinds of issues it must have besides SAMPLE)
     "cvpr2025 as it should be": ("cvpr2025", lambda: drafted("cvpr2025", body()), set()),
+    "the CVPR review version": ("cvpr2025", lambda: venues.with_version(drafted("cvpr2025", body()), "review"), {"paper_id"}),
     "iclr2025 as it should be": ("iclr2025", lambda: drafted("iclr2025", body()), set()),
     "nature as it should be": ("nature", lambda: drafted("nature", body(table="").replace("Experiments}", "Results}").replace(
         "\\section{Conclusion}", "\\section{Discussion}").replace("Table~\\ref{tab:main} and ", "")).replace(
@@ -378,7 +379,7 @@ def listed(root: str, name: str) -> str:
         rows: dict = {}
         for t in texts:
             rows[(t.page, t.x0 > 300, round(t.y))] = rows.get((t.page, t.x0 > 300, round(t.y)), "") + t.text.strip()
-        page = next((p for (p, _, _), text in rows.items() if text.lower() == "references"), 0)
+        page = next((p for (p, _, _), text in rows.items() if text.lower().strip("0123456789") == "references"), 0)
         if not page - 1 <= found["pages"] <= page:
             return f"it counts {found['pages']} pages, but the references are on page {page}"
     return ""

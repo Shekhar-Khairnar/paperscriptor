@@ -384,6 +384,7 @@
           <button type="button" role="tab" data-left="files" aria-selected="true">Files</button>
           <button type="button" role="tab" data-left="outline" aria-selected="false">Outline</button>
           <button type="button" role="tab" data-left="evidence" aria-selected="false" title="Check the paper's numbers against your results">Evidence<span class="sr-only" id="evTabSr"></span><span class="ev-badge" id="evBadge" aria-hidden="true" hidden></span></button>
+          <button type="button" role="tab" data-left="issues" aria-selected="false" title="What stands between this paper and its submission">Issues<span class="sr-only" id="isTabSr"></span><span class="ev-badge" id="isBadge" aria-hidden="true" hidden></span></button>
         </div>
         <span class="spacer"></span>
         <div class="pane-actions">
@@ -433,6 +434,31 @@
         </div>
         <div class="ev-filters" id="evFilters" role="group" aria-label="Show findings"></div>
         <ul class="ev-list" id="evList" aria-label="Findings"></ul>
+      </div>
+      <div class="evidence" id="issuesPane" hidden>
+        <div class="ev-head">
+          <div class="is-venue"><b id="isVenue"></b>
+            <div class="seg" id="isVersion" role="group" aria-label="Version of the paper" hidden>
+              <button type="button" data-version="review" title="Anonymous, for the reviewers">Review</button>
+              <button type="button" data-version="final" title="With author names, for print">Camera-ready</button>
+            </div>
+          </div>
+          <p class="ev-summary" id="isSummary" role="status" aria-live="polite"></p>
+          <div class="ev-actions-row">
+            <button type="button" class="btn-sm btn-solid" id="isFixAll" hidden></button>
+            <button type="button" class="btn-sm" id="isReview" title="Asks the chat's model to read the paper against the author guidelines. Uses credits unless the model is local.">Check the writing</button>
+          </div>
+        </div>
+        <div class="ev-stale" id="isStale" role="status" hidden>
+          <span>Pages, fonts and layout are checked in the PDF, and it is older than the text.</span> <button type="button" class="btn-sm" id="isCompile">Compile</button>
+        </div>
+        <ul class="ev-list" id="isList" aria-label="Issues"></ul>
+        <form class="is-guide" id="isGuide" hidden>
+          <label for="isGuideText">Author guidelines</label>
+          <p class="ev-note" id="isGuideNote"></p>
+          <textarea id="isGuideText" rows="6" placeholder="Paste the text of the venue's author guidelines"></textarea>
+          <button type="submit" class="btn-sm" id="isGuideSave">Save guidelines</button>
+        </form>
       </div>
       <p class="files-foot" id="filesFoot">The file marked <b>MAIN</b> is the one that gets compiled. Right-click a file or folder for more; drag to move, or drop files here to upload.</p>
     </section>
@@ -491,7 +517,6 @@
       <div class="banner" id="errBanner" hidden role="alert"></div>
       <div class="info-banner" id="setupBanner" hidden role="status"></div>
       <div class="info-banner warn" id="missingBanner" hidden role="status"></div>
-      <div class="info-banner warn" id="fontBanner" hidden role="status"></div>
       <input type="file" id="figUploadInput" multiple hidden accept=".png,.jpg,.jpeg,.pdf,.eps">
       <div class="pv-body"><div class="pane" id="panePdf" title="Double-click the PDF to jump to that line in the source"></div></div>
     </section>
