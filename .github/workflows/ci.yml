@@ -4,11 +4,6 @@ on:
   push:
   pull_request:
   workflow_dispatch:
-    inputs:
-      latex:
-        description: "Also compile a tiny document with a real LaTeX engine"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -36,21 +31,33 @@ jobs:
         run: python -m pyflakes paperscriptor
       - name: Ruff and mypy on the new modules
         run: |
-          python -m ruff check paperscriptor/net.py paperscriptor/frontmatter.py paperscriptor/locking.py paperscriptor/journal.py paperscriptor/citations.py paperscriptor/workspace/refcheck.py paperscriptor/evidence paperscriptor/verification tests/test_audit_files.py tests/test_audit_chat.py tests/test_audit_pipeline.py tests/test_transactions.py tests/test_compile_status.py tests/test_selection_edits.py tests/compile_fake.py tests/test_evidence.py tests/test_verification.py tests/test_consistency.py tests/test_scan_jobs.py tests/test_refresh.py tests/test_experiments.py tests/test_network.py tests/test_measures.py tests/test_frontmatter.py tests/test_fonts.py tests/smoke_package.py tests/smoke_latex.py
+          python -m ruff check paperscriptor/net.py paperscriptor/frontmatter.py paperscriptor/locking.py paperscriptor/journal.py paperscriptor/citations.py paperscriptor/workspace/refcheck.py paperscriptor/evidence paperscriptor/verification tests/test_audit_files.py tests/test_audit_chat.py tests/test_audit_pipeline.py tests/test_transactions.py tests/test_compile_status.py tests/test_selection_edits.py tests/compile_fake.py tests/test_evidence.py tests/test_verification.py tests/test_consistency.py tests/test_scan_jobs.py tests/test_refresh.py tests/test_experiments.py tests/test_network.py tests/test_measures.py tests/test_frontmatter.py tests/test_fonts.py tests/smoke_package.py tests/smoke_latex.py tests/strict_latex.py tests/pdfmeasure.py
           python -m mypy paperscriptor/net.py paperscriptor/frontmatter.py paperscriptor/locking.py paperscriptor/journal.py paperscriptor/citations.py paperscriptor/evidence paperscriptor/verification
       - name: Package smoke test (wheel installed outside the repository)
         run: python tests/smoke_package.py --install
 
   latex:
-    name: Real LaTeX smoke test (optional)
-    if: github.event_name == 'workflow_dispatch' && inputs.latex
-    runs-on: ubuntu-latest
+    name: Real LaTeX (${{ matrix.engine }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {engine: pdflatex, os: ubuntu-latest, flags: ""}
+          - {engine: Tectonic, os: windows-latest, flags: "--tectonic"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install a small TeX Live
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends texlive-latex-base texlive-binaries
+      - name: Install TeX Live
+        if: matrix.engine == 'pdflatex'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends texlive-latex-extra texlive-fonts-recommended texlive-science texlive-publishers
       - run: python -m pip install -e .
-      - run: python tests/smoke_latex.py --require
+      - name: Install Tectonic the way the app does
+        if: matrix.engine == 'Tectonic'
+        run: python -m paperscriptor setup-latex
+      - run: python tests/smoke_latex.py --require ${{ matrix.flags }}
+      - name: Strict tests (venue formats, papers broken on purpose)
+        run: python tests/strict_latex.py --require ${{ matrix.flags }}
