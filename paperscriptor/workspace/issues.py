@@ -10,7 +10,7 @@ import posixpath
 import re
 
 from .. import citations, config, diagnosis, fit, frontmatter, latex, llm, locking, net, pagecheck, pdfmeasure, venues
-from . import venue
+from . import live, venue
 from .build import compile_run, compile_staged, inputs_hash, sync_inverse
 from .chat import INPUT_RE
 from .project import (
@@ -441,7 +441,7 @@ def issues(run: str) -> dict:
             line = texts[i["file"]][:texts[i["file"]].index(i["text"])].count("\n") + 1
             found.append(_issue("writing", i["why"] or f"This passage breaks a rule: \"{i['text'][:120]}\"", i["fix"], {"file": i["file"], "line": line},
                                 {"quote": i["rule"], "level": "should"}, name=i["text"], text=i["text"], by_model=True))
-    found += _results(run)
+    found += _results(run) + live.issues(run, texts)
     unique: dict[str, dict] = {}
     for p in found:
         unique.setdefault(p["id"], p)
@@ -559,9 +559,14 @@ def fix(run: str, ids: list[str] | None = None) -> dict:
     main, texts = load_state(run)["main"], _snapshot(run)
     chosen = [p for p in issues(run)["issues"] if p["auto"] and (ids is None or p["id"] in ids)]
     now, done = repair(texts, chosen, main)
+    if any(p["kind"] == "table" for p in chosen):
+        new = live.written(texts, live.Results(run))[0]
+        for path in [p["file"] for p in chosen if p["kind"] == "table" and p["file"] in new]:
+            now[path] = new[path]
+            done.append(f"{path} written again from the results")
 
     def compiled(new):
-        return compile_staged(run, main, {rel: text for rel, text in new.items() if text != texts[rel]}, name=FIX_DIR)
+        return compile_staged(run, main, {rel: text for rel, text in new.items() if text != texts.get(rel)}, name=FIX_DIR)
     if latex.engine():
         first = compiled(texts)
         too_long = _pages(run)
@@ -579,7 +584,7 @@ def fix(run: str, ids: list[str] | None = None) -> dict:
             if narrow and not _pages(run):
                 changes, more = narrow, less
         now, done = {**now, **changes}, done + more
-    changed = {rel: text for rel, text in now.items() if text != texts[rel]}
+    changed = {rel: text for rel, text in now.items() if text != texts.get(rel)}
     if not changed:
         raise WorkspaceError("Nothing here can be fixed automatically. Each issue says what to change.", 409)
     _save_version(run, texts, changed, f"Issues: {done[0]}" + (f" and {len(done) - 1} more" if len(done) > 1 else ""),

@@ -9,7 +9,7 @@ import shutil
 import time
 
 from .. import citations, diagnosis, guards, ingest, journal, latex, llm, locking, net, pipeline, references
-from . import venue
+from . import live, venue
 from .project import (
     HISTORY_TURNS,
     MAX_CONTEXT_CHARS,
@@ -328,6 +328,8 @@ def _context(run: str, state: dict, files: dict, open_path: str | None, limit: i
                 "can't be read: ask for a .docx, .pdf or .txt copy" if f["path"] in unreadable else "not shown")
         listing.append(f"{f['path']}  ({f['kind']}, {f['size']:,} bytes, {note})")
     parts.append("--- PROJECT FILES ---\n" + "\n".join(listing[:400]))
+    if about := live.guide(run):
+        parts.append(about)
     parts.append("--- FILE CONTENTS ---\n" + "\n\n".join(blocks))
     return "\n\n".join(parts), shown
 
@@ -1227,6 +1229,9 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
             return _check_draft(run, job, state, main, draft, before, old, refs, notes, look_up=before is old)
 
         new = checked(new, old)
+        wrote, wrong = live.fill(run, new, old)     # tables from the results: written by the app, not by the model
+        new.update(wrote)
+        notes += wrong
         support = {}
         if kit and new.get(main) != old.get(main):
             support = venue.support_files(kit, new.get(main, ""), set(old) | set(new))
@@ -1257,7 +1262,7 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
             for c in changes:
                 if c["file"] in moved:    # reviewed, and undone, as one move
                     c.update(created=False, moved_from=moved[c["file"]], old=was[c["file"]])
-            number_note = _number_note(changes, materials + "\n\n" + "\n\n".join(old.values()), materials)
+            number_note = _number_note([c for c in changes if not live.is_written(c["file"], new)], materials + "\n\n" + "\n\n".join(old.values()), materials)
             if number_note:
                 notes.append(number_note)
             evidence_note = _evidence_note(run, changes, was, new, list(writes))

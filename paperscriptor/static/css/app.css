@@ -758,6 +758,11 @@ a.btn-sm { display: inline-flex; align-items: center; text-decoration: none; col
 .ev-form button { justify-self: start; }
 .ev-badge { margin-left: 6px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--danger); color: var(--on-primary);
             font-size: .66rem; font-weight: 700; display: inline-grid; place-items: center; line-height: 18px; }
+/* figures and tables made from the results */
+.fig-view { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: #fff; min-height: 60px; }
+.fig-view img { display: block; max-width: 100%; margin: 0 auto; }
+.fig-view .ev-table { background: var(--card); color: var(--fg); width: 100%; }
+.fig-best { font-weight: 700; }
 /* issues: what is wrong, whose fault it is, how to fix it */
 #leftSeg button { padding: 4px 10px; }
 .is-venue { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; font-size: .88rem; }

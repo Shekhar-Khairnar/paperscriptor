@@ -327,12 +327,13 @@ def scan_project(paper_dir: str, main: str, cancelled=None) -> Scan:
     scan = Scan(main=main, files=files, missing=missing)
     if missing:
         scan.complete = False
+    outer = _outer_captions(files)
     for path, text in files.items():
         if cancelled and cancelled():
             scan.complete = False
             scan.skipped.append({"path": path, "line": 1, "what": "check cancelled before this file"})
             continue
-        _scan_file(scan, path, text)
+        _scan_file(scan, path, text, outer.get(path, ""))
     scan.units.sort(key=lambda u: (u.path != main, u.path, u.start))
     return scan
 
@@ -345,7 +346,20 @@ def scan_text(text: str, path: str = "snippet.tex") -> Scan:
     return scan
 
 
-def _scan_file(scan: Scan, path: str, text: str) -> None:
+def _outer_captions(files: dict) -> dict:
+    """{path: caption} of the files a float loads with \\input: such a table has its caption in another file."""
+    out: dict = {}
+    for text in files.values():
+        for m in re.finditer(r"\\begin\{(table\*?|figure\*?)\}(.*?)\\end\{\1\}", text, re.S):
+            names = [n.group(1).strip().removesuffix(".tex") for n in _INPUT_RE.finditer(m.group(2))]
+            cap = _CAPTION_RE.search(m.group(2)) if names else None
+            if cap:
+                caption = m.group(2)[cap.end():_group_end(m.group(2), cap.end() - 1) - 1]
+                out.update({p: caption for p in files for n in names if p == n + ".tex" or p.endswith("/" + n + ".tex")})
+    return out
+
+
+def _scan_file(scan: Scan, path: str, text: str, outer: str = "") -> None:
     blank, skipped = blank_latex(text)
     for pos, what in skipped:
         scan.skipped.append({"path": path, "line": _line_of(text, pos), "what": what})
@@ -384,7 +398,7 @@ def _scan_file(scan: Scan, path: str, text: str) -> None:
         te = text.find("\\end{" + t.group(1) + "}", ta)
         if te < 0:
             continue
-        _table_units(text, blank, path, ta, te, "", scan)
+        _table_units(text, blank, path, ta, te, outer, scan)
         for i in range(ta, te):
             taken[i] = True
     # captions of figures outside floats, then the prose

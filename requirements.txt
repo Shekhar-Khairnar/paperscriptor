@@ -8,3 +8,4 @@ python-docx>=1.1
 openpyxl>=3.1
 defusedxml>=0.7
 python-pptx>=1.0
+vl-convert-python>=1.9

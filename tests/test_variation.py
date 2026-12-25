@@ -83,6 +83,19 @@ two = CLEAR.replace("model,seed", "model,split,seed").replace("fusion,", "fusion
 two += "fusion,validation,1,f1,0.9,fraction\n"
 assert only(project(two, "The fusion model reaches an F1 of 0.822."), "value")["reason"] == "ambiguous_context"
 
+# ---- a table in percent, with its caption in another file ----
+def cells(head: str, a: str, b: str, caption: str = "F1 on the test set.") -> set:
+    run = project(single, "\\begin{table}\\caption{" + caption + "}\n\\input{tables/main}\n\\end{table}\n")
+    os.makedirs(os.path.join(run, "paper", "tables"))
+    with open(os.path.join(run, "paper", "tables", "main.tex"), "w", encoding="utf-8") as f:
+        f.write("\\begin{tabular}{lc}\nModel & " + head + " \\\\\nFusion & " + a + " \\\\\nBaseline & " + b + " \\\\\n\\end{tabular}\n")
+    return {c["status"] for c in vreport.verify_project(run)["claims"] if c["anchor"]["path"] == "tables/main.tex"}
+
+
+assert cells("Score", "82.0", "78.0") == cells("F1 (\\%)", "82", "78", "Results.") == cells("Score", "0.82", "0.78") == {"direct"}
+assert cells("Score", "92.0", "88.0") == cells("F1 (\\%)", "0.82", "0.78") == {"contradicted"}
+assert cells("Score", "82.0", "78.0", "Results.") == set()                          # no measure named anywhere
+
 # ---- a mean and its spread, without the runs ----
 for rows in ("model,f1,f1_std\nfusion,0.815,0.012\nbaseline,0.809,0.010\n",
              "model,metric,value,std\nfusion,f1,0.815,0.012\nbaseline,f1,0.809,0.010\n",

@@ -31,6 +31,7 @@ from typing import Any
 
 from .. import evidence, journal, locking
 from ..workspace import build as wbuild
+from ..workspace import live as wlive
 from ..workspace import project as wsp
 from . import report as vreport
 from .extract import reachable_files
@@ -142,7 +143,7 @@ def stage(run: str, name: str, data, mapping=None, origin: str = "web") -> dict:
     prop["items"] = _items(old_rep["claims"], new_rep["claims"], changed, key_of)
     seen = {i["claim_id"] for i in prop["items"]}
     prop["possible"] = _possible(old_rep["claims"], diff, seen)
-    prop["figures"] = _figures(files, diff)
+    prop["figures"] = _figures(files, diff, {wlive.out_of(p)[:-4] for p in wsp._snapshot(run) if wlive.kind_of(p) == "figure"})
     _save(run, prop)
     return prop
 
@@ -195,6 +196,11 @@ def _items(old_claims: list, new_claims: list, changed: set, key_of: dict) -> li
             "patch": None, "kind": "review", "why": "",
         }
         patch = vreport.proposal(new) if new["status"] == "contradicted" else None
+        means = [(c.get("calculation") or {}) for c in (old, new)]
+        if old["reason"] == "mean_of_runs" and means[1].get("operation") == "mean":      # a mean stays a mean of the new runs
+            item["before"], item["after"] = [means[0]["result"]], [means[1]["result"]]
+            if new["status"] != "derived":
+                patch = vreport.proposal({**new, "status": "contradicted", "evidence": [{**new["evidence"][0], "decimal": means[1]["result"]}]})
         if old["type"] == "difference" and new["status"] == "contradicted":
             patch = None
             if _sign(old) and _sign(new) and _sign(old) != _sign(new):
@@ -283,8 +289,9 @@ _GRAPHIC = re.compile(r"\\includegraphics(?:\[[^\]]*\])?\{([^}]*)\}")
 _CAPTION = re.compile(r"\\caption(?:\[[^\]]*\])?\{")
 
 
-def _figures(files: dict, diff: dict) -> list:
-    """Figures with an image whose caption names a changed result (model or metric): regenerate and recheck them."""
+def _figures(files: dict, diff: dict, live: set) -> list:
+    """Figures with an image whose caption names a changed result (model or metric): regenerate and recheck them. Not
+    the ones the app draws from the results (live: their paths without the ending): those follow by themselves."""
     names = set()
     for k in ("changed", "unit_changed", "removed"):
         for e in diff[k]:
@@ -295,7 +302,7 @@ def _figures(files: dict, diff: dict) -> list:
     for path, text in files.items():
         for m in _FIGURE.finditer(text):
             body = m.group(1)
-            graphics = _GRAPHIC.findall(body)
+            graphics = [g for g in _GRAPHIC.findall(body) if not any(p.endswith(re.sub(r"\.\w+$", "", g.strip())) for p in live)]
             cap = _CAPTION.search(body)
             caption = wsp._braced(body, cap.end() - 1)[1:-1] if cap else ""
             hits = sorted(n for n in names if re.search(rf"(?<![A-Za-z0-9]){re.escape(n)}(?![A-Za-z0-9])", caption, re.I))
@@ -326,6 +333,14 @@ def _replaced(prop: dict, patches: list, files: dict) -> dict:
     return new_texts
 
 
+def _new_texts(run: str, prop: dict, patches: list, files: dict, store) -> dict:
+    """The accepted replacements, and the tables written from the results as the new results give them."""
+    after = [o for o in store.observations() if o["source_id"] != prop["source_id"]] + store.observations(snapshot_id=prop["new_snapshot"])
+    specs = {p: t for p, t in wsp._snapshot(run).items() if wlive.kind_of(p) == "table"}
+    made = wlive.written({**specs, **files}, wlive.Results(run, after))[0] if specs else {}
+    return {**_replaced(prop, patches, files), **{p: t for p, t in made.items() if p in files}}
+
+
 def _still_current(run: str, prop: dict, store) -> dict:
     """The paper's files when the paper and every source's results are still what the proposal was made from."""
     if store.get_source(prop["source_id"])["active_snapshot_id"] != prop["old_snapshot"] or \
@@ -354,7 +369,7 @@ def apply(run: str, rid: str, accept: list | None = None, allow_new_errors: bool
         if unknown:
             raise RefreshError(f"No replacement with id {', '.join(sorted(unknown))} in this refresh.")
         store = evidence.open_store(run)
-        new_texts = _replaced(prop, patches, _still_current(run, prop, store))
+        new_texts = _new_texts(run, prop, patches, _still_current(run, prop, store), store)
         state = wsp.load_state(run)
         for path, text in new_texts.items():
             wsp._check_main(state, path, text)
@@ -366,7 +381,7 @@ def apply(run: str, rid: str, accept: list | None = None, allow_new_errors: bool
         if prop["status"] != "open":
             raise RefreshError(f"This refresh is {prop['status']}; it can't be applied again.", 409)
         files = _still_current(run, prop, store)
-        if _replaced(prop, patches, files) != new_texts:
+        if _new_texts(run, prop, patches, files, store) != new_texts:
             raise RefreshError("The paper changed since this refresh was prepared. Prepare it again.", 409)
         state = wsp.load_state(run)
         before = {p: files[p] for p in new_texts}

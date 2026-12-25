@@ -1266,6 +1266,35 @@ def project_review_rules(pid: str, body: ReviewBody):
     return _ws(workspace.review_rules, _run(pid), body.model.strip() or DEFAULT_WRITER, key, body.reasoning)
 
 
+class LiveBody(BaseModel):
+    kind: str
+    spec: dict
+    name: str = ""
+    caption: str = ""
+    path: str = ""           # the figure or table to change; empty makes a new one
+    file: str = ""           # where a new one goes: the paragraph at this line of this file
+    line: int | None = None
+    insert: bool = True
+
+
+@app.get("/api/projects/{pid}/live")
+def project_live(pid: str):
+    """The figures and tables made from the results, and what new ones can show."""
+    return _ws(workspace.live_options, _run(pid))
+
+
+@app.post("/api/projects/{pid}/live/preview")
+def project_live_preview(pid: str, body: LiveBody):
+    return _ws(workspace.live_preview, _run(pid), body.kind, body.spec)
+
+
+@app.post("/api/projects/{pid}/live")
+def project_live_save(pid: str, body: LiveBody):
+    run = _run(pid)
+    made = _ws(workspace.live_save, run, body.kind, body.spec, body.name, body.caption, body.path, body.file, body.line, body.insert)
+    return {**workspace.summary(run), "made": made}
+
+
 @app.get("/api/projects/{pid}/pdf")
 def project_pdf(pid: str, download: bool = False):
     path = _ws(workspace.pdf_path, _run(pid))

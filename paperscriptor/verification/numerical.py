@@ -13,6 +13,7 @@ Statuses: direct, derived, review, contradicted.
 
 import hashlib
 import re
+from dataclasses import replace
 from typing import Any
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
@@ -350,6 +351,15 @@ def _compare_runs(n, runs: list) -> dict:
     return dict(out, status="review", reason="not_mean_of_runs", message=f"The mean of {count} is {avg:f}. Say what this number is.")
 
 
+def _in_percent(unit, n, cands: list) -> bool:
+    """A table cell in percent without its own sign: "F1 (\\%)" is in the header or row, or 82.2 stands for a fraction."""
+    if unit.kind != "cell" or n.percent or not cands or any((o["unit"] or "").lower() not in ("fraction", "") for o in cands):
+        return False
+    if any("%" in text for name, text in unit.layers if name in ("header", "row")):
+        return True
+    return abs(num(n.value)) > Decimal("1.5") and all((o["unit"] or "").lower() == "fraction" for o in cands)
+
+
 def check_scan(scan, ev: Evidence) -> list:
     """All claims of a scan with their status."""
     claims = []
@@ -431,6 +441,9 @@ def check_scan(scan, ev: Evidence) -> list:
             else:
                 claim["context"]["metric"] = names[0]
                 cands = ev.candidates(names[0], context)
+            if _in_percent(unit, n, cands):
+                n = replace(n, percent=True)
+                claim["reported"]["percent"] = True
             runs = ev.pool(names[0], cands) if len(cands) > 1 and len(names) == 1 else None
             if runs and runs.one:
                 cands = [runs.one]

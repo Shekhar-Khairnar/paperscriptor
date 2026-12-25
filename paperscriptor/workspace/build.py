@@ -27,6 +27,7 @@ from .project import (
     save_state,
     summary,
 )
+from . import live
 from .chat import INPUT_RE
 
 
@@ -182,12 +183,13 @@ def compile_record(run: str, main: str) -> dict:
     copies a fresh PDF to run/paper.pdf. Doesn't touch the state, so the chat can call it mid-request. "inputs" is
     the hash of the files as they were when the build started."""
     inputs = inputs_hash(_snapshot(run), main, latex.engine())
+    wrong = live.draw(run)
     missing = missing_figures(run, main)
     res = _compile_in(_paper(run), main, missing, _make_placeholders(run, missing))
     if res["pdf"]:
         shutil.copy(res["pdf"], os.path.join(run, "paper.pdf"))
     return {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
-            "engine": res["engine"], "fonts": res.get("fonts") or [], "problems": res["problems"],
+            "engine": res["engine"], "fonts": res.get("fonts") or [], "problems": wrong + res["problems"],
             "seconds": res["seconds"], "time": time.time(),
             "pdf": bool(res["pdf"]), "main": main, "missing": missing, "inputs": inputs,
             "status": res.get("status") or ("ok" if res["pdf"] else "no_pdf")}
@@ -241,6 +243,7 @@ def compile_files(run: str, main: str, texts: dict[str, str], others: dict[str, 
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         with open(dest, "w", encoding="utf-8", newline="") as f:
             f.write(text)
+    live.draw(run, copy)
     missing = missing_figures(root, main)
     res = _compile_in(copy, main, missing, _make_placeholders(root, missing, os.path.join(root, "placeholders")))
     return {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
@@ -280,6 +283,7 @@ def publish_draft(run: str, record: dict) -> bool:
     main = record["main"]
     if record["inputs"] != inputs_hash(_snapshot(run), main, latex.engine()):
         return False
+    live.draw(run)       # figures the edit made: the draft drew them in its copy
     if not record["pdf"]:
         return True
     draft = os.path.join(run, "build", DRAFT_DIR)

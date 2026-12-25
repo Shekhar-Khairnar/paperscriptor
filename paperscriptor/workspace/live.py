@@ -1,0 +1,288 @@
+"""Figures and tables that follow the results (charts.py, tables.py), inside a project.
+
+figures/x.figure.json is drawn as figures/x.pdf before every compile, whenever the results or the file changed.
+tables/x.table.json is written as tables/x.tex, a text file: that happens when it is saved, in a results refresh and
+from the Issues tab. A written table that someone changed by hand is left alone."""
+
+import base64
+import hashlib
+import json
+import os
+import posixpath
+import re
+
+from .. import charts, diagnosis, evidence, fit, locking, tables
+from .project import (WorkspaceError, _abs, _commit, _event, _paper, _put_files, _read, _snapshot, _all_or_nothing, load_state,
+                      safe_rel, save_state)
+
+SUFFIX = {"figure": ".figure.json", "table": ".table.json"}
+VERSION = 1      # of the drawings: a new look draws every figure again
+
+
+def kind_of(path: str) -> str:
+    return next((k for k, s in SUFFIX.items() if path.endswith(s)), "")
+
+
+def out_of(path: str) -> str:
+    kind = kind_of(path)
+    return path[:-len(SUFFIX[kind])] + (".pdf" if kind == "figure" else ".tex")
+
+
+class Results:
+    """The active results of a project."""
+
+    def __init__(self, run: str, observations: list[dict] | None = None):
+        store = evidence.open_store(run) if evidence.has_store(run) else None
+        self.all = observations if observations is not None else store.observations() if store else []
+        self.names = {s["id"]: s["display_name"] for s in store.list_sources()} if store else {}
+
+    def of(self, spec: dict) -> list[dict]:
+        name = spec.get("results") if isinstance(spec, dict) else None
+        if not name:
+            return self.all
+        if name not in self.names.values():
+            raise charts.SpecError(f"This project has no results file \"{name}\". It has: {', '.join(self.names.values()) or 'none'}.")
+        return [o for o in self.all if self.names.get(o["source_id"]) == name]
+
+
+def _spec(text: str) -> dict:
+    try:
+        return json.loads(text)
+    except ValueError as e:
+        raise charts.SpecError(f"The file isn't valid JSON: {e}")
+
+
+def _wrong(path: str, message: str) -> dict:
+    return diagnosis.problem("paper", "live", f"{path} can't be used: {message}", "Open the file, or make it again with New figure in "
+                             "the Evidence tab.", path, 1, name=path, level="must", rule="")
+
+
+def draw(run: str, folder: str | None = None) -> list[dict]:
+    """Draw the figures of a project, or of a copy of it in folder, that are missing or out of date. Returns the problems.
+    A project without results (another computer) keeps the pictures it has."""
+    folder = folder or _paper(run)
+    specs = [os.path.join(d, f) for d, _, files in os.walk(folder) for f in files if f.endswith(SUFFIX["figure"])]
+    if not specs:
+        return []
+    results, out = Results(run), []
+    cache = os.path.join(run, "build", "figures")
+    os.makedirs(cache, exist_ok=True)
+    for full in sorted(specs):
+        rel = os.path.relpath(full, folder).replace("\\", "/")
+        target = os.path.join(folder, *out_of(rel).split("/"))
+        if not results.all and os.path.exists(target):
+            continue
+        try:
+            spec = _spec(_read(full))
+            chart, _ = charts.vega_spec(spec, results.of(spec))
+            key = hashlib.sha256(json.dumps([VERSION, chart], sort_keys=True).encode()).hexdigest()[:24]
+            kept = os.path.join(cache, key + ".pdf")
+            if not os.path.exists(kept):
+                data, _ = charts.draw(spec, results.of(spec))
+                with open(kept + ".part", "wb") as f:
+                    f.write(data)
+                os.replace(kept + ".part", kept)
+            with open(kept, "rb") as f:
+                data = f.read()
+            if not os.path.exists(target) or open(target, "rb").read() != data:
+                with open(target + ".part", "wb") as f:
+                    f.write(data)
+                os.replace(target + ".part", target)
+        except charts.SpecError as e:
+            out.append(_wrong(rel, str(e)))
+        except OSError as e:
+            out.append(_wrong(rel, f"its picture can't be saved ({e.strerror})."))
+    return out
+
+
+def _table(path: str, text: str, results: Results) -> tuple[str, str]:
+    spec = _spec(text)
+    table = tables.make(spec, results.of(spec))
+    return tables.latex(table, path), table.note
+
+
+def written(texts: dict[str, str], results: Results) -> tuple[dict[str, str], list[dict]]:
+    """({path: the table as it should be} for the tables that differ from the results, the problems)."""
+    new, wrong = {}, []
+    if not results.all:
+        return new, wrong
+    for path, text in texts.items():
+        if kind_of(path) != "table":
+            continue
+        out = out_of(path)
+        if out in texts and tables.edited(texts[out]):
+            continue
+        try:
+            tex = _table(path, text, results)[0]
+        except charts.SpecError as e:
+            wrong.append(_wrong(path, str(e)))
+            continue
+        if texts.get(out, "").replace("\r\n", "\n") != tex:
+            new[out] = tex
+    return new, wrong
+
+
+def issues(run: str, texts: dict[str, str]) -> list[dict]:
+    """Tables that no longer say what the results say."""
+    if not any(kind_of(p) == "table" for p in texts):
+        return []
+    new, wrong = written(texts, Results(run))
+    return wrong + [diagnosis.problem("paper", "table", f"The table {out} no longer matches the results.", "Write it again from the results.",
+                                      out, 1, True, name=out, level="must", rule="") for out in new]
+
+
+def fill(run: str, new: dict[str, str], old: dict[str, str]) -> tuple[dict[str, str], list[str]]:
+    """What a chat edit's figures and tables give: (the written tables of the files it changed, notes for the author)."""
+    changed = {p for p, t in new.items() if kind_of(p) and t != old.get(p)}
+    if not changed:
+        return {}, []
+    results = Results(run)
+    wrote, wrong = written({p: t for p, t in new.items() if kind_of(p) != "table" or p in changed}, results)
+    for p in changed:
+        if kind_of(p) == "figure":
+            try:
+                spec = _spec(new[p])
+                charts.vega_spec(spec, results.of(spec))
+            except charts.SpecError as e:
+                wrong.append(_wrong(p, str(e)))
+    return wrote, [w["what"] for w in wrong]
+
+
+def is_written(path: str, texts: dict[str, str]) -> bool:
+    """A table this module writes from the results: its numbers don't come from a model."""
+    return path.endswith(".tex") and path[:-4] + SUFFIX["table"] in texts
+
+
+# --------------------------------------------------------------------------- #
+# The editor's panel
+# --------------------------------------------------------------------------- #
+def options(run: str) -> dict:
+    """What a figure or table can show, and the ones the project has."""
+    results = Results(run)
+    dims = {d: charts.values_of(results.all, d)[:60] for d in sorted({d for o in results.all for d in o["dims"] if d != "metric"})}
+    items = []
+    for path, text in _snapshot(run).items():
+        if kind := kind_of(path):
+            try:
+                spec, wrong = _spec(text), ""
+            except charts.SpecError as e:
+                spec, wrong = {}, str(e)
+            items.append({"path": path, "kind": kind, "out": out_of(path), "spec": spec, "problem": wrong})
+    return {"measures": [{"id": m, "label": charts.pretty(m)} for m in charts.measures_of(results.all)],
+            "columns": {d: v for d, v in dims.items() if v}, "repeats": [d for d in ("seed", "fold", "run") if dims.get(d)],
+            "sources": sorted(set(results.names.values())), "charts": charts.CHARTS, "styles": charts.STYLES, "items": items}
+
+
+def preview(run: str, kind: str, spec: dict) -> dict:
+    """The figure as a PNG (base64), or the table's cells, with a sentence for the caption. Nothing is saved."""
+    results = Results(run)
+    if not results.all:
+        raise WorkspaceError("Add your results first (Evidence tab, Add results).", 409)
+    try:
+        if kind == "figure":
+            png, note = charts.draw(spec, results.of(spec), "png")
+            return {"png": base64.b64encode(png).decode(), "note": note}
+        table = tables.make(spec, results.of(spec))
+        return {"heads": table.heads, "rows": table.rows, "note": table.note}
+    except charts.SpecError as e:
+        raise WorkspaceError(str(e), 422)
+
+
+def _place(text: str, line: int | None) -> int:
+    """Where a new figure or table goes: the end of the paragraph at this line (1-based), outside any environment; else
+    the end of the results section; else the end of the text."""
+    end = re.search(r"\\(?:bibliography\s*\{|begin\{thebibliography\}|appendix\b|backmatter\b|end\{document\})", text)
+    last = end.start() if end else len(text)
+    start = text.find("\\begin{document}")
+    start = start + len("\\begin{document}") if start >= 0 else 0
+    at = None
+    if line:
+        at = sum(len(row) + 1 for row in text.split("\n")[:line]) - 1
+    else:
+        heads = [m for m in re.finditer(r"\\section\*?\s*\{([^}]*)\}", text)]
+        for i, m in enumerate(heads):
+            if re.search(r"result|experiment|evaluation", m.group(1), re.I):
+                return heads[i + 1].start() if i + 1 < len(heads) and heads[i + 1].start() < last else last
+    if at is None or not start <= at <= last:
+        return last
+    for m in re.finditer(r"\n[ \t]*\n|\Z", text[at:last]):
+        before = re.sub(r"(?<!\\)%.*", "", text[start:at + m.start()])
+        if before.count("\\begin{") == before.count("\\end{"):
+            return at + m.start()
+    return last
+
+
+def save(run: str, kind: str, spec: dict, name: str, caption: str = "", path: str = "", file: str = "", line: int | None = None,
+         insert: bool = True) -> dict:
+    """Save a figure or table as one version: its file, the written table, and (new ones) its place in the paper with a
+    caption and a label. path: the file to change; without it, a new one called name."""
+    if kind not in SUFFIX:
+        raise WorkspaceError("Choose figure or table.")
+    said = preview(run, kind, spec)
+    with locking.project_lock(run):
+        state, texts = load_state(run), _snapshot(run)
+        main = state["main"]
+        if path:
+            if path not in texts or kind_of(path) != kind:
+                raise WorkspaceError("That figure or table isn't in the project any more.", 404)
+        else:
+            stem = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or kind
+            folder = posixpath.dirname(main)
+            base = posixpath.join(folder, "figures" if kind == "figure" else "tables", stem)
+            n, path = 2, safe_rel(base + SUFFIX[kind])
+            while path in texts or os.path.exists(_abs(run, out_of(path))):
+                path, n = safe_rel(f"{base}-{n}{SUFFIX[kind]}"), n + 1
+        new = {path: json.dumps(spec, indent=2, ensure_ascii=False) + "\n"}
+        out = out_of(path)
+        if kind == "table":
+            new[out] = _table(path, new[path], Results(run))[0]
+        label = f"{'fig' if kind == 'figure' else 'tab'}:{posixpath.basename(path)[:-len(SUFFIX[kind])]}"
+        used = any(re.search(rf"\{{{re.escape(ref)}(?:\.pdf|\.tex)?\}}", t) for p, t in texts.items() if p.endswith(".tex")
+                   for ref in {out[:-4], posixpath.relpath(out[:-4], posixpath.dirname(main) or ".")})
+        if insert and not used:
+            target = file if file in texts and file.endswith(".tex") and not is_written(file, texts) else main
+            words = " ".join(x for x in (caption.strip() or name.strip(), said["note"]) if x)
+            words = words if not caption.strip() or caption.strip()[-1:] in ".!?" else words.replace(caption.strip(), caption.strip() + ".", 1)
+            ref = posixpath.relpath(out[:-4], posixpath.dirname(main) or ".")
+            star = "*" if kind == "figure" and spec.get("width") == "full" else ""
+            if kind == "figure":
+                block = (f"\\begin{{figure{star}}}[t]\n\\centering\n\\includegraphics{{{ref}.pdf}}\n\\caption{{{words}}}\n\\label{{{label}}}\n"
+                         f"\\end{{figure{star}}}")
+            else:
+                block = f"\\begin{{table}}[t]\n\\centering\n\\small\n\\caption{{{words}}}\n\\label{{{label}}}\n\\input{{{ref}}}\n\\end{{table}}"
+            at = _place(texts[target], line if target == file else None)
+            text = texts[target]
+            new[target] = text[:at].rstrip("\n") + "\n\n" + block + "\n\n" + text[at:].lstrip("\n")
+            new[main] = fit.with_package(new.get(main, texts[main]), "graphicx" if kind == "figure" else "booktabs")
+        changed = {p: t for p, t in new.items() if t != texts.get(p)}
+        if changed:
+            what = f"{kind.capitalize()} {posixpath.basename(out)[:-4]} from the results"
+            with _all_or_nothing(run, "save a figure or table", list(changed)):
+                _put_files(run, changed)
+                version = _commit(run, state, what)
+                _event(state, f"{what} (version {version}).", version)
+                save_state(run, state)
+    return {"path": path, "out": out, "label": label, "note": said["note"]}
+
+
+GUIDE = """--- FIGURES AND TABLES FROM THE RESULTS ---
+The project has checked results, so you can add a figure or a table that the app draws from them. Never type its numbers.
+- Figure: create figures/NAME.figure.json and use \\includegraphics{figures/NAME.pdf} (no width option). Example:
+  {"chart": "bar", "measure": "f1", "x": "model", "color": "dataset", "where": {"split": "test"}, "highlight": "ours"}
+  chart: bar, dot, line (numbers on x), strip (single runs), heatmap (x and color). style: clean, journal, mono.
+  width: "column" (3.25 in), "text" (5.5 in) or "full" (6.875 in, in figure*). Also: order, names (labels), percent, decimals, colors.
+- Table: create tables/NAME.table.json and use \\input{tables/NAME} inside a table environment (needs booktabs). Example:
+  {"measures": ["f1", "recall"], "rows": "model", "columns": "dataset", "where": {"split": "test"}}
+  The app writes tables/NAME.tex, with the best values in bold. Never edit that file.
+- "where" must leave one result for each mark or cell; repeated seeds, folds or runs are averaged by themselves.
+"""
+
+
+def guide(run: str) -> str:
+    """What the chat needs to know to make figures and tables from this project's results; empty without results."""
+    results = Results(run)
+    if not results.all:
+        return ""
+    have = options(run)
+    columns = "; ".join(f"{d}: {', '.join(v[:12])}{', …' if len(v) > 12 else ''}" for d, v in have["columns"].items())
+    return GUIDE + f"Measures: {', '.join(m['id'] for m in have['measures'][:40])}\nColumns and their values: {columns[:3000]}\n"

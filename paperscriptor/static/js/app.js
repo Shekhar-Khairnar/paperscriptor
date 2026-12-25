@@ -1274,6 +1274,141 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     isRun("Saving…", async () => { await api("/guidelines", { text }); $("isGuideText").value = ""; });
   });
 
+  // ----- figures and tables made from the results (workspace/live.py): pick what to show, see it, add it -----
+  const fig = { have: null, kind: "figure", path: "", spec: null, caption: "", seq: 0, timer: null, busy: false, touched: false };
+  const FIG_CHARTS = { bar: "Bars", dot: "Dots with intervals", line: "Lines over time", strip: "Every run", heatmap: "Heatmap" };
+  const FIG_STYLES = { clean: "Clean", journal: "Journal (the paper's serif font)", mono: "Black and white" };
+  const FIG_WIDTHS = { column: "One column", text: "Text width (one-column paper)", full: "Both columns" };
+  async function figOpen() {
+    try { fig.have = await apiGet("/live"); } catch (err) { $("evSummary").textContent = netMessage(err); return; }
+    if (!fig.have.measures.length) { $("evSummary").textContent = "Add your results first: figures and tables are drawn from them."; return; }
+    fig.kind = "figure"; figStart(""); $("figPick")?.focus();
+  }
+  function figClose() { fig.have = null; fig.seq++; clearTimeout(fig.timer); $("evLive").hidden = true; $("evLive").innerHTML = ""; $("evFigures").focus(); }
+  // a new one starts with a choice that works: the first measure, models compared, one value for every other column
+  function figStart(path) {
+    const h = fig.have, item = h.items.find(i => i.path === path);
+    fig.path = path; fig.caption = ""; fig.touched = false;
+    if (item) { fig.kind = item.kind; fig.spec = structuredClone(item.spec); }
+    else {
+      const cols = figColumns(), x = cols.includes("model") ? "model" : cols[0] || h.repeats[0];
+      fig.spec = fig.kind === "figure" ? { chart: "bar", measure: h.measures[0].id, x } : { measures: h.measures.slice(0, 3).map(m => m.id), rows: x };
+    }
+    figRender(); figPreview();
+  }
+  // columns with one value say nothing in a figure
+  const figColumns = () => Object.keys(fig.have.columns).filter(c => !fig.have.repeats.includes(c) && (fig.have.columns[c].length > 1 || c === "model"));
+  function figUsed() { const s = fig.spec; return (fig.kind === "figure" ? [s.x, s.color] : [s.rows, s.columns]).filter(Boolean); }
+  function figWhere() {       // every column that isn't shown needs one value, or several results fit one mark
+    const where = { ...(fig.spec.where || {}) }, used = figUsed();
+    for (const c of figColumns()) {
+      if (used.includes(c)) { if (!Array.isArray(where[c])) delete where[c]; }
+      else if (!where[c] && fig.have.columns[c].length > 1) where[c] = fig.have.columns[c][0];
+    }
+    if (Object.keys(where).length) fig.spec.where = where; else delete fig.spec.where;
+  }
+  function figRender() {
+    const box = $("evLive"), h = fig.have, s = fig.spec, focus = document.activeElement?.id; figWhere();
+    box.hidden = false; box.innerHTML = "";
+    const cap = t => t[0].toUpperCase() + t.slice(1).replace(/_/g, " ");
+    const pick = (id, label, options, value, set) => {
+      const row = document.createElement("div"), l = document.createElement("label"), sel = document.createElement("select");
+      row.className = "ev-map-row"; l.htmlFor = sel.id = id; l.textContent = label;
+      for (const [v, t] of options) { const o = document.createElement("option"); o.value = v; o.textContent = t; o.selected = v === (value ?? ""); sel.appendChild(o); }
+      sel.addEventListener("change", () => { set(sel.value); figRender(); figPreview(); });
+      row.append(l, sel); box.appendChild(row);
+    };
+    const put = (key, v) => { if (v) s[key] = v; else delete s[key]; };
+    const head = document.createElement("b"); head.textContent = "Figure or table from the results"; box.appendChild(head);
+    pick("figPick", "Edit", [["", "New"], ...h.items.map(i => [i.path, i.out])], fig.path, v => figStart(v));
+    if (!fig.path) pick("figKind", "Make a", [["figure", "Figure"], ["table", "Table"]], fig.kind, v => { fig.kind = v; figStart(""); });
+    const cols = figColumns().map(c => [c, cap(c)]), all = [...cols, ...h.repeats.map(c => [c, cap(c)])], measures = h.measures.map(m => [m.id, m.label]);
+    if (fig.kind === "figure") {
+      pick("figChart", "Chart", h.charts.map(c => [c, FIG_CHARTS[c] || c]), s.chart || "bar", v => {
+        s.chart = v;
+        if (v === "heatmap" && !s.color) s.color = cols.map(c => c[0]).find(c => c !== s.x);
+        if (v === "line") {                 // lines need numbers along the bottom
+          const n = [...cols, ...all].map(c => c[0]).find(c => h.columns[c].every(x => x.trim() !== "" && !isNaN(x)));
+          if (n && s.x !== n) { s.color = s.x; s.x = n; }
+        }
+        put("color", s.color);
+      });
+      pick("figMeasure", "Measure", measures, Array.isArray(s.measure) ? s.measure[0] : s.measure, v => { s.measure = v; });
+      pick("figX", s.chart === "line" ? "Along the bottom" : "Compare", s.chart === "line" ? all : cols, s.x || "model", v => { s.x = v; if (s.color === v) delete s.color; });
+      pick("figColor", s.chart === "heatmap" ? "Against" : "Color by", [["", "Nothing"], ...cols.filter(c => c[0] !== s.x)], s.color, v => put("color", v));
+    } else {
+      const set = document.createElement("fieldset"), lg = document.createElement("legend"); set.className = "ev-map-set"; lg.textContent = "Measures"; set.appendChild(lg);
+      const on = [].concat(s.measures || []);
+      for (const [id, label] of measures) {
+        const l = document.createElement("label"), c = document.createElement("input"), t = document.createElement("span"); l.className = "ev-map-check";
+        c.type = "checkbox"; c.checked = on.includes(id); t.textContent = label; l.append(c, t); set.appendChild(l);
+        c.addEventListener("change", () => { s.measures = measures.map(m => m[0]).filter(m => m === id ? c.checked : [].concat(s.measures || []).includes(m)); $("figCaption")?.setAttribute("placeholder", figTitle()); figPreview(); });
+      }
+      box.appendChild(set);
+      pick("figRows", "Rows", cols, s.rows || "model", v => { s.rows = v; if (s.columns === v) delete s.columns; });
+      pick("figCols", "Columns", [["", "Measures only"], ...cols.filter(c => c[0] !== (s.rows || "model"))], s.columns, v => put("columns", v));
+    }
+    for (const c of figColumns().filter(c => !figUsed().includes(c) && h.columns[c].length > 1)) {
+      pick(`figWhere-${c}`, cap(c), h.columns[c].map(v => [v, v]), String([].concat(s.where?.[c] ?? "")[0]), v => { s.where = { ...(s.where || {}), [c]: v }; });
+    }
+    if (fig.kind === "figure") {
+      const marks = h.columns[s.color || s.x || "model"] || [];
+      if (!["line", "heatmap"].includes(s.chart)) pick("figHigh", "Highlight", [["", "Nothing"], ...marks.map(v => [v, v])], s.highlight, v => put("highlight", v));
+      pick("figStyle", "Style", h.styles.map(v => [v, FIG_STYLES[v] || v]), s.style || "clean", v => { s.style = v; });
+      if (typeof (s.width || "") === "string") pick("figWidth", "Width", Object.entries(FIG_WIDTHS), s.width || "column", v => { s.width = v; });
+    }
+    if (!fig.path) {
+      const row = document.createElement("div"), l = document.createElement("label"), i = document.createElement("input"); row.className = "ev-map-row";
+      i.type = "text"; i.id = l.htmlFor = "figCaption"; l.textContent = "Caption"; i.value = fig.caption; i.placeholder = figTitle();
+      i.addEventListener("input", () => { fig.caption = i.value; }); row.append(l, i); box.appendChild(row);
+    }
+    const view = document.createElement("div"); view.className = "fig-view"; view.id = "figView"; box.appendChild(view);
+    const note = document.createElement("p"); note.className = "ev-note"; note.id = "figNote"; note.setAttribute("role", "status"); box.appendChild(note);
+    const row = document.createElement("div"); row.className = "ev-actions-row";
+    const ok = makeBtn(fig.path ? "Save" : "Add to the paper", figSave), no = makeBtn("Close", figClose);
+    ok.className = "btn-sm btn-solid"; ok.id = "figSave"; ok.disabled = true; no.className = "btn-sm"; row.append(ok, no); box.appendChild(row);
+    if (focus && box.querySelector(`[id="${CSS.escape(focus)}"]`)) $(focus).focus();
+  }
+  function figTitle() {
+    const s = fig.spec, label = id => fig.have.measures.find(m => m.id === id)?.label || id;
+    const only = Object.entries(s.where || {}).filter(([c]) => fig.have.columns[c]?.length > 1).map(([, v]) => [].concat(v).join(" and "));
+    return `${[].concat(s.measure || s.measures || []).map(label).join(" and ")} by ${figUsed().join(" and ").replace(/_/g, " ")}` + (only.length ? ` on ${only.join(", ")}` : "");
+  }
+  function figPreview() {
+    clearTimeout(fig.timer);
+    const seq = ++fig.seq;
+    fig.timer = setTimeout(async () => {
+      let d;
+      try { d = await api("/live/preview", { kind: fig.kind, spec: fig.spec }); }
+      catch (err) { if (seq === fig.seq && $("figNote")) { $("figView").innerHTML = ""; $("figNote").textContent = netMessage(err); $("figSave").disabled = true; } return; }
+      if (seq !== fig.seq || !$("figView")) return;
+      const view = $("figView"); view.innerHTML = "";
+      if (d.png) { const i = document.createElement("img"); i.src = `data:image/png;base64,${d.png}`; i.alt = `Preview: ${figTitle()}`; view.appendChild(i); }
+      else {
+        const t = document.createElement("table"); t.className = "ev-table";
+        for (const r of d.heads) { const tr = t.insertRow(); for (const [text, span] of r) { const th = document.createElement("th"); th.scope = "col"; th.colSpan = span; th.textContent = text; tr.appendChild(th); } }
+        for (const r of d.rows) { const tr = t.insertRow(); for (const x of r) { const td = tr.insertCell(); td.textContent = x.text; if (x.best) td.className = "fig-best"; } }
+        view.appendChild(t);
+      }
+      $("figNote").textContent = d.note.replace(/\\%/g, "%").replace(/\$\\pm\$/g, "±").replace(/\$p \\geq 0.05\$/g, "p ≥ 0.05");
+      $("figSave").disabled = fig.busy;
+    }, 250);
+  }
+  async function figSave() {
+    if (fig.busy || (ed.dirty && !(await saveFile(false)))) return;
+    fig.busy = true; $("figSave").disabled = true; $("figNote").textContent = "Saving…";
+    const id = ed.id;
+    try {
+      const d = await api("/live", { kind: fig.kind, spec: fig.spec, path: fig.path, name: fig.caption.trim() || figTitle(), caption: fig.caption.trim() || figTitle() });
+      if (ed.id !== id) return;
+      ed.data = d; fig.busy = false; figClose(); renderEditor(); await refreshOpen();
+      flashPill(`${d.made.out} saved. It follows your results from now on.`);
+      if (ed.data.latex.engine) compile();
+    } catch (err) { if ($("figNote")) $("figNote").textContent = netMessage(err); }
+    fig.busy = false; if ($("figSave")) $("figSave").disabled = false;
+  }
+  $("evFigures").addEventListener("click", () => fig.have ? figClose() : figOpen());
+
   // ----- Evidence: every measured number checked against the project's results (verification/) -----
   const ev = { report: null, claims: [], filter: "problems", open: null, seq: 0, version: null, marks: [], timer: null,
                hasEvidence: false, preview: null, job: null, sources: [], refresh: null, refreshDone: null, refreshFor: "", refreshSeq: 0, runs: null, runsSeq: 0 };
@@ -1292,6 +1427,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   function evReset() {
     ev.report = null; ev.claims = []; ev.open = null; ev.seq++; ev.version = null; ev.preview = null; ev.job = null; ev.sources = []; ev.refresh = null; ev.refreshDone = null;
     $("evStop").hidden = true;
+    if (fig.have) figClose();
     evClearMarks(); evBadge();
   }
   async function loadEvidence() {
