@@ -30,6 +30,8 @@ rules, figures, sources, missing experiments. It also draws figures from your re
 - **Missing experiments:** gaps in the results and claims without an experiment, with a plan of the runs as rows for
   your results file. Also as `paperscriptor gaps`.
 - A table row that the results file doesn't know is no longer compared with another model's result.
+- Ablations are read as their own model: "Without the gate, fusion has an F1 of 0.803" is compared with the result of
+  "fusion without gate", not with that of fusion.
 
 ### Reviews
 
