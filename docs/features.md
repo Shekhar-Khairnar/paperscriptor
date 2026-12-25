@@ -47,6 +47,8 @@
   the abstract came from, and the date it was looked up (`references.json` in the project folder). Suggested titles
   that couldn't be verified are listed there with the reason. A venue the databases don't give stays unknown: the
   BibTeX entry becomes `@misc` instead of guessing arXiv.
+- **Retracted papers are refused.** Crossref lists the notices of publishers and of Retraction Watch; a paper with a
+  retraction doesn't get into the bibliography.
 - **Careful mode** (`--careful`) has a second, different model approve each automatic edit first.
 
 ## Check numbers against your results
@@ -154,6 +156,21 @@ how to fix it. It also names the cause: your setup (a missing font), the paper, 
   them. Their page count, fonts and lengths are checked by code after that.
 
 Passing these checks doesn't replace the venue's own submission check.
+
+## Check the sources
+
+**Check the sources** in the Issues tab looks up every paper you cite, also the ones you added yourself.
+
+- **Retracted, corrected or wrong.** Crossref says whether a paper was retracted, has a correction or an expression of
+  concern, and whether its DOI leads to another paper. A paper that no database knows is named too.
+- **Does the source say it?** A model compares each sentence that cites a paper with the paper's abstract: the abstract
+  supports it, says something weaker, says the opposite, or is about something else. The verdict is kept only with the
+  abstract's own words, copied exactly. Those words are shown next to your sentence.
+- **Unclear stays unclear.** Many claims stand in the paper's body and not in its abstract. They are listed as "the
+  abstract doesn't say", which is not an error: read the paper.
+- A second check asks the model only about sentences and abstracts that changed.
+
+"No notice found" means that Crossref lists none. It is not proof that a paper still stands.
 
 ## Answer the reviewers
 

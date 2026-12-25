@@ -40,7 +40,7 @@ templates also come from PaperOrchestra. This project is not affiliated with Goo
 | | |
 |---|---|
 | ✍️ **Writes the whole paper** | Outline → literature review → sections → AI review and revision → fact check, in your venue's LaTeX template. |
-| 🔎 **Checked references** | Each suggested paper is looked up on Semantic Scholar / OpenAlex, and only titles that match a record found there go into your `.bib`. The check confirms that the paper exists; it does not confirm that the paper supports your sentence. |
+| 🔎 **Checked references** | Each suggested paper is looked up on Semantic Scholar / OpenAlex, and only titles that match a record found there go into your `.bib`. Retracted papers are refused. A second check compares each sentence with the abstract of the paper it cites. |
 | 🧮 **Numbers checked against your results** | Reported results are matched by what they measure to the row of your results file they come from; unclear ones go to you for review. Swapped metrics, wrong signs and claims the data don't support are flagged, and a rerun's results update only the statements they affect, with undo. No model is used. |
 | 📊 **Figures and tables from your results** | Drawn at the column's width with 95% intervals over your seeds, and updated together with the text after a rerun. |
 | ✅ **Venue rules checked** | An Issues tab shows which rules of CVPR, ICLR or Nature the paper breaks, where, and how to fix each one. Many are fixed with one click. |
@@ -119,7 +119,7 @@ models are free. Web search is off by default and each paper has a $1 spending l
 ([details](docs/configuration.md#costs-and-limits)).
 
 Everything is stored in `runs/` on your machine. With cloud models your text goes to OpenRouter and the model you
-pick; the reference check sends only paper titles. API keys are never written to a run, its log or the exported
+pick; the reference check sends only paper titles and DOIs. API keys are never written to a run, its log or the exported
 `.zip`. **Offline mode** allows only models on this computer
 ([network modes](docs/configuration.md#privacy-and-network-modes)).
 

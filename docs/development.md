@@ -30,6 +30,7 @@ paperscriptor/
 ├── pipeline.py        paper-writing agents
 ├── llm.py             OpenRouter + Ollama client (streaming)
 ├── references.py      Semantic Scholar / OpenAlex checks, BibTeX
+├── crossref.py        retractions, corrections and wrong DOIs
 ├── citations.py       citation commands and .bib entries: one parser for all steps
 ├── guards.py          number and measure checks, per-change undo
 ├── diagnosis.py       what went wrong, and whose fault it is (setup, paper, model)
@@ -43,6 +44,7 @@ paperscriptor/
 ├── verification/      claims in the LaTeX source checked against the evidence and each other; results refresh
 ├── prompts.py         PaperOrchestra prompts
 ├── workspace/         editor: project.py · chat.py · refcheck.py · build.py · issues.py · live.py · reviews.py
+│                      sources.py
 ├── latex.py           compiling, error parsing, LaTeX setup
 ├── synctex.py         PDF ↔ source jumps
 ├── ingest.py          PDF / Word / zip import

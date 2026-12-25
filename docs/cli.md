@@ -25,6 +25,8 @@ paperscriptor reviews last answer 3 --say "we disagree, see Table 2"   # without
 paperscriptor reviews last letter -o response.tex       # or .md for OpenReview
 paperscriptor compile last --main supplementary.tex
 paperscriptor check last                 # what is wrong with the paper and its venue's rules; exit code 1 if anything must be fixed
+paperscriptor sources last               # are cited papers retracted, and do their abstracts say what the paper says?
+paperscriptor sources last --no-model    # only retractions and wrong DOIs: no model, no cost
 paperscriptor fix last                   # fix what needs no model: wide figures, hidden characters, missing packages, changed margins
 paperscriptor undo last
 paperscriptor restore last 4                                   # version 4: its text and its results
