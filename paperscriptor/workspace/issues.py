@@ -9,7 +9,7 @@ import os
 import posixpath
 import re
 
-from .. import citations, config, diagnosis, evidence, fit, frontmatter, latex, llm, locking, net, pagecheck, pdfmeasure, venues
+from .. import citations, config, diagnosis, fit, frontmatter, latex, llm, locking, net, pagecheck, pdfmeasure, venues
 from . import venue
 from .build import compile_run, compile_staged, inputs_hash, sync_inverse
 from .chat import INPUT_RE
@@ -441,8 +441,7 @@ def issues(run: str) -> dict:
             line = texts[i["file"]][:texts[i["file"]].index(i["text"])].count("\n") + 1
             found.append(_issue("writing", i["why"] or f"This passage breaks a rule: \"{i['text'][:120]}\"", i["fix"], {"file": i["file"], "line": line},
                                 {"quote": i["rule"], "level": "should"}, name=i["text"], text=i["text"], by_model=True))
-    if evidence.has_store(run):
-        found += _results(run)
+    found += _results(run)
     unique: dict[str, dict] = {}
     for p in found:
         unique.setdefault(p["id"], p)
@@ -455,15 +454,20 @@ def issues(run: str) -> dict:
 
 
 def _results(run: str) -> list[dict]:
-    """One line for the numbers that disagree with the results: the Evidence tab has the details."""
+    """What the last check of the numbers found: one line for contradictions, and each difference that can be chance."""
     from ..verification import report
     try:
-        last = report.latest_report(run)
+        last = report.latest_report(run) or {}
     except Exception:
         return []
-    n = ((last or {}).get("summary") or {}).get("contradicted", 0)
-    return [_issue("results", f"{n} statement{'s disagree' if n > 1 else ' disagrees'} with your results or with another part of the paper.",
-                   "Open the Evidence tab: it shows each one.", name="results", tab="evidence")] if n else []
+    n = (last.get("summary") or {}).get("contradicted", 0)
+    out = [_issue("results", f"{n} statement{'s disagree' if n > 1 else ' disagrees'} with your results or with another part of the paper.",
+                  "Open the Evidence tab: it shows each one.", name="results", tab="evidence")] if n else []
+    for c in last.get("claims") or []:
+        if c["reason"] == "within_variation" and last["freshness"] == "current" and not c.get("exception"):
+            out.append(_issue("chance", f"\"{c['anchor']['text']}\" may be chance. {c['explanation']}", "The Evidence tab shows the runs behind it.",
+                              {"file": c["anchor"]["path"], "line": c["anchor"]["line"]}, level="should", name=c["claim_id"], tab="evidence"))
+    return out
 
 
 # --------------------------------------------------------------------------- #

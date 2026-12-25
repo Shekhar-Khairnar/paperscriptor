@@ -542,9 +542,11 @@ def results_check(run: str, job, main: str = "main.tex") -> dict:
         job.log(f"  ! Results check skipped: {e}")
         return out
     for c in rep["claims"]:
+        line = f"{c['anchor']['path']}, line {c['anchor']['line']}: {gate.describe(c)}"
+        if c["reason"] == "within_variation":
+            out.setdefault("chance", []).append(line)
         if c["status"] != "contradicted":
             continue
-        line = f"{c['anchor']['path']}, line {c['anchor']['line']}: {gate.describe(c)}"
         if c["type"] == "consistency":
             out["between"].append(line)
         elif has_results:
@@ -554,6 +556,8 @@ def results_check(run: str, job, main: str = "main.tex") -> dict:
     if out["between"]:
         job.log(f"  Consistency check: {len(out['between'])} statement(s) disagree with another part of the paper. "
                 "See TODO.md.")
+    if out.get("chance"):
+        job.log(f"  Results check: {len(out['chance'])} difference(s) may be chance. See TODO.md.")
     return out
 
 
@@ -564,7 +568,8 @@ def add_contradictions(todo: str, found) -> str:
         found = {"results": found}
     block = ""
     for key, title in (("results", "Statements your results contradict"),
-                       ("between", "Statements that disagree with another part of the paper")):
+                       ("between", "Statements that disagree with another part of the paper"),
+                       ("chance", "Differences that can be chance: soften the wording, or add runs")):
         if found.get(key):
             block += f"## {title}\n\n" + "\n".join(f"- [ ] {line}" for line in found[key]) + "\n\n"
     if not block:

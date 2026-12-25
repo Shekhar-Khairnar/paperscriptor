@@ -4,7 +4,7 @@ A number becomes a claim when its unit names a measure (F1, recall, MAE...) or i
 counts ("5-fold"). The claim's context (model, dataset, split, aggregation and any other dimension of the evidence)
 comes from the sentence, else the table cell's row and column header, else the caption. Observations are filtered
 by metric and context first; only then are values compared. More than one remaining observation means review, never a
-guess. Values are compared as Decimals at the precision the paper shows (ROUND_HALF_UP). The only calculations are
+guess, unless they are repeated runs of one experiment: those give their mean, and a test (variation.py). Values are compared as Decimals at the precision the paper shows (ROUND_HALF_UP). The only calculations are
 fraction-to-percent conversion, differences in percentage points, relative change against a positive baseline, and
 comparisons ("outperforms") using the metric's direction, all between the two models the sentence names.
 
@@ -17,9 +17,10 @@ from typing import Any
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from ..evidence.mapping import INAPPLICABLE, UNKNOWN
+from . import variation
 
 ALIASES_VERSION = 2
-FORMULA_VERSION = 1
+FORMULA_VERSION = 2
 
 # phrase -> metric names it can mean (only those present in the evidence count)
 METRIC_ALIASES = [
@@ -213,6 +214,17 @@ class Evidence:
         return out
 
 
+    def pool(self, metric: str, found: list) -> variation.Pool | None:
+        """Results that fit one context, as one result with its repeated runs and its spread."""
+        out = variation.pool(found)
+        if out and out.spread is None and out.one:
+            dims = {k: v for k, v in out.one["dims"].items() if k != "metric"}
+            same = [o for o in self.obs if variation.spread_of(o["metric"]) == metric and o["decimal_value"] is not None
+                    and {k: v for k, v in o["dims"].items() if k != "metric"} == dims]
+            out.spread = float(same[0]["decimal_value"]) if len(same) == 1 else None
+        return out
+
+
 def _ordered_values(hits: list) -> list:
     seen = []
     for _, v in hits:
@@ -318,6 +330,26 @@ def _also_matches(ev: Evidence, n, metric: str, chosen: dict) -> list:
     return out[:5]
 
 
+def _compare_runs(n, runs: list) -> dict:
+    """A reported number against repeated runs: it should be their mean (or median), not the best of them."""
+    def fits(value) -> bool:
+        return _compare_value(n, dict(runs[0], decimal_value=str(value)))[0] == "direct"
+    count, avg = variation.repeats_word(runs), variation.mean(runs)
+    values = [num(o["decimal_value"]) for o in runs]
+    best = min(values) if runs[0]["metric"].lower() in LOWER_IS_BETTER else max(values)
+    out: dict[str, Any] = {"evidence": [_evidence_ref(o) for o in runs[:20]], "calculation": {
+        "operation": "mean", "operands": [o["id"] for o in runs], "formula_version": FORMULA_VERSION,
+        "expression": f"mean of {count} = {avg:f}", "result": f"{avg:f}"}}
+    if fits(avg):
+        return dict(out, status="derived", reason="mean_of_runs")
+    if fits(variation.middle(runs)):
+        return dict(out, status="derived", reason="median_of_runs")
+    if fits(best):
+        return dict(out, status="review", reason="best_of_runs", message=f"This is the best of {count}, not their mean ({avg:f}). "
+                    "Report the mean, or say that it is the best run.")
+    return dict(out, status="review", reason="not_mean_of_runs", message=f"The mean of {count} is {avg:f}. Say what this number is.")
+
+
 def check_scan(scan, ev: Evidence) -> list:
     """All claims of a scan with their status."""
     claims = []
@@ -399,11 +431,16 @@ def check_scan(scan, ev: Evidence) -> list:
             else:
                 claim["context"]["metric"] = names[0]
                 cands = ev.candidates(names[0], context)
+            runs = ev.pool(names[0], cands) if len(cands) > 1 and len(names) == 1 else None
+            if runs and runs.one:
+                cands = [runs.one]
             if unit.cited:
                 claim.update(status="review", reason="attributed_result")
             elif not cands:
                 known = any(m in ev.metrics for m in names)
                 claim.update(status="review", reason="no_matching_observation" if known else "no_evidence_for_metric")
+            elif runs and not runs.one:
+                claim.update(_compare_runs(n, runs.runs))
             elif len(cands) > 1:
                 claim.update(status="review", reason="ambiguous_context")
                 claim["candidates"] = [_evidence_ref(o) for o in cands[:10]]
@@ -447,14 +484,19 @@ def _comparisons(unit, ev: Evidence, mentions: list, deltas: list, files: dict, 
     else:
         claim = None
     resolved: Any = None
+    refs: list = []
+    verdict: variation.Verdict | None = None
     if pair and len(metrics) == 1 and len(next(iter(metrics))) == 1:
         metric = next(iter(metrics))[0]
         context, _ = _context_for(ev, unit, 0, [None])
         context.pop("model", None)
-        a = ev.candidates(metric, dict(context, model={pair[0]}))
-        b = ev.candidates(metric, dict(context, model={pair[1]}))
-        if len(a) == 1 and len(b) == 1 and a[0]["decimal_value"] is not None and b[0]["decimal_value"] is not None:
-            resolved = (metric, a[0], b[0])
+        left, right = (ev.pool(metric, ev.candidates(metric, dict(context, model={name}))) for name in pair)
+        if left and right:
+            a, b = left.value, right.value
+            if a and b and a["decimal_value"] is not None and b["decimal_value"] is not None:
+                resolved = (metric, a, b)
+                refs = [_evidence_ref(o) for p in (left, right) for o in p.refs[:20]]
+                verdict = variation.compare(left, right)
         ctx = {d: sorted(v) if len(v) > 1 else next(iter(v)) for d, v in context.items()}
         ctx.update(metric=metric, models=list(pair))
     else:
@@ -473,13 +515,19 @@ def _comparisons(unit, ev: Evidence, mentions: list, deltas: list, files: dict, 
             else:
                 better = va < vb if lower_better else va > vb
                 holds = better if kind == "better" else (va > vb if lower_better else va < vb)
-            claim["evidence"] = [_evidence_ref(a), _evidence_ref(b)]
+            claim["evidence"] = refs
             claim["calculation"] = {"operation": "compare", "operands": [a["id"], b["id"]], "formula_version":
                                     FORMULA_VERSION, "expression": f"{pair[0]} {a['decimal_value']} vs {pair[1]} "
                                     f"{b['decimal_value']} ({'lower' if lower_better else 'higher'} is better)"}
             claim.update(status="derived" if holds else "contradicted",
                          reason="comparison_supported" if holds else "comparison_contradicted")
-        if _SIGNIFICANCE.search(unit.text) and not has_test:
+            if verdict and holds:
+                claim["message"] = verdict.text
+                if verdict.calculation:
+                    claim["calculation"]["expression"] += f"; {verdict.calculation}"
+                if not verdict.real:
+                    claim.update(status="review", reason="within_variation")
+        if _SIGNIFICANCE.search(unit.text) and not has_test and not (verdict and verdict.calculation):
             claim.update(status="review" if claim["status"] != "contradicted" else "contradicted",
                          reason="significance_without_test" if claim["status"] != "contradicted" else claim["reason"])
     for i, n in deltas:
@@ -496,7 +544,7 @@ def _comparisons(unit, ev: Evidence, mentions: list, deltas: list, files: dict, 
             continue
         metric, a, b = resolved
         va, vb = num(a["decimal_value"]), num(b["decimal_value"])
-        d["evidence"] = [_evidence_ref(a), _evidence_ref(b)]
+        d["evidence"] = refs
         unit_a = (a["unit"] or "").lower()
         if unit_a != (b["unit"] or "").lower():
             d.update(status="review", reason="unit_mismatch")

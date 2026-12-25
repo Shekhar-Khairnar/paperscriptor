@@ -1574,7 +1574,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   // (nothing saved) so the author sees how many values are read and what is still missing before saving.
   const EV_ROLES = [["dataset", "Dataset"], ["model", "Model"], ["metric", "Measure"], ["split", "Split"],
                     ["aggregation", "Aggregation"], ["value", "Value"], ["unit", "Unit"]];
-  const EV_MORE = [["seed", "Seed"], ["fold", "Fold"], ["cohort", "Cohort"], ["run", "Run"], ["time_point", "Time point"],
+  const EV_MORE = [["std", "Standard deviation"], ["seed", "Seed"], ["fold", "Fold"], ["cohort", "Cohort"], ["run", "Run"], ["time_point", "Time point"],
                    ["hardware", "Hardware"]];
   const evNorm = h => String(h || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
   async function loadSources() {
@@ -1655,8 +1655,8 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     const sel = document.createElement("select"); sel.id = id; sel.dataset.key = r;
     const opts = [["", "Not in this file"]];
     for (const h of d.headers) { const s = evSample(d, h); opts.push(["col:" + h, s ? `${h} (e.g. ${s})` : h]); }
-    opts.push(["const", "Same for every row…"]);
-    if (!["value", "unit", "metric"].includes(r)) opts.push(["na", "Doesn't apply"]);
+    if (r !== "std") opts.push(["const", "Same for every row…"]);
+    if (!["value", "unit", "metric", "std"].includes(r)) opts.push(["na", "Doesn't apply"]);
     const cur = evRoleValue(m, r);
     for (const [v, t] of opts) { const o = document.createElement("option"); o.value = v; o.textContent = t; o.selected = v === cur; sel.appendChild(o); }
     sel.addEventListener("change", () => { evSetRole(m, r, sel.value); renderEvPreview(r); evRepreview(); });
@@ -1721,9 +1721,9 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     const more = document.createElement("details"); more.className = "ev-map-more";
     more.open = EV_MORE.some(([r]) => evRoleValue(m, r) !== "") || !!p.moreOpen;
     more.addEventListener("toggle", () => { p.moreOpen = more.open; });
-    const sm = document.createElement("summary"); sm.textContent = "More: seed, fold, cohort, run, time point, hardware";
+    const sm = document.createElement("summary"); sm.textContent = "More: standard deviation, seed, fold, cohort, run, time point, hardware";
     more.appendChild(sm);
-    for (const [r, label] of EV_MORE) more.appendChild(evRoleField(p, r, label));
+    for (const [r, label] of EV_MORE) if (r !== "std" || m.layout !== "wide") more.appendChild(evRoleField(p, r, label));
     box.appendChild(more);
     // the columns no role uses: measures (wide tables) and columns that tell results apart
     const used = new Set(Object.values(m.columns));

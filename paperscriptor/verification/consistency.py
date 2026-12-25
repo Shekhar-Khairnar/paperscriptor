@@ -235,6 +235,7 @@ def table_observations(scan: Scan, sections: Sections) -> tuple[list, dict, set]
         line = scan.files[u.path].count("\n", 0, n.start) + 1
         o = {"id": oid, "snapshot_id": "", "source_id": "", "metric": metric, "dims": dims, "_column": column,
                     "raw_value": n.text, "decimal_value": n.value, "unit": unit,
+             "spread": nums[1].value if len(nums) == 2 else None,
              "pointer": f"table in {sections.at(u.path, n.start) or 'the paper'}, {u.path}:{line}"}
         obs.append(o)
         where[oid] = (u.path, n.start, n.end)
@@ -287,7 +288,8 @@ def _against_tables(cx: _Ctx, tev: Evidence, where: dict, decided: list) -> list
     tclaims = check_scan(sub, tev)
     unclear = _unclear(tclaims)
     for c in tclaims:
-        if c["status"] != "contradicted" or any(_overlaps(c["anchor"], d) for d in decided):
+        chance = c["reason"] == "within_variation"
+        if (c["status"] != "contradicted" and not chance) or any(_overlaps(c["anchor"], d) for d in decided):
             continue
         if c["claim_id"] in unclear:
             continue
@@ -299,6 +301,10 @@ def _against_tables(cx: _Ctx, tev: Evidence, where: dict, decided: list) -> list
         mentions = [cx.anchor(p, s, e, "table") for p, s, e in refs]
         a = cx.anchor(c["anchor"]["path"], c["anchor"]["start"], c["anchor"]["end"])
         table = _where_text(mentions[0]) if mentions else "the table"
+        if chance:
+            cx.add("table", "review", "within_variation", a, f"{table[:1].upper()}{table[1:]}: {c['message']}", mentions,
+                   c.get("context"), reported=c.get("reported"), evidence=c.get("evidence") or [], claim_type=c["type"])
+            continue
         if c["type"] == "value":
             got = ", ".join(e["value"] for e in c.get("evidence") or [])
             message = f"The table in {mentions[0]['section'] if mentions else 'the paper'} gives {got}."

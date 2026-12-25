@@ -1,5 +1,5 @@
 """Column mappings: which column of a results table holds the dataset, model, metric, split, aggregation, unit,
-value and optional dimensions (seed, fold, cohort, run, time point, hardware).
+value, its standard deviation, and optional dimensions (seed, fold, cohort, run, time point, hardware).
 
 A mapping is saved per source. Its JSON form (see tests/fixtures/evidence_demo/mapping.json):
 
@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 CORE_DIMENSIONS = ("dataset", "model", "metric", "split", "aggregation")
 OPTIONAL_DIMENSIONS = ("seed", "fold", "cohort", "run", "time_point", "hardware")
 DIMENSIONS = CORE_DIMENSIONS + OPTIONAL_DIMENSIONS
-ROLES = DIMENSIONS + ("value", "unit")
+ROLES = DIMENSIONS + ("value", "unit", "std")
 UNKNOWN = "<unknown>"
 INAPPLICABLE = "<inapplicable>"
 
@@ -37,6 +37,7 @@ _ROLE_NAMES = {
     "aggregation": {"aggregation", "agg", "aggregate", "averaging", "average", "pooling"},
     "unit": {"unit", "units"},
     "value": {"value", "score", "result", "metric_value", "val"},
+    "std": {"std", "sd", "stdev", "std_dev", "standard_deviation"},
     "seed": {"seed", "random_seed"},
     "fold": {"fold", "cv_fold"},
     "cohort": {"cohort", "group", "population"},
@@ -49,6 +50,7 @@ _METRIC_HEADERS = re.compile(
     r"^(?:macro[_ ]?f1|micro[_ ]?f1|f1(?:[_ ]score)?|precision|recall|accuracy|acc|auc|auroc|roc[_ ]auc|mae|rmse|mse|"
     r"rho|spearman|pearson|r2|bleu|rouge[_\-]?\w*|map|ndcg(?:@\d+)?|recall@\d+|top[_\-]?\d|latency(?:[_ ]ms)?|"
     r"throughput|loss|perplexity|ppl|iou|miou|dice|wer|cer|em|exact[_ ]match)$", re.I)
+_STD = re.compile(r"^(?:(?P<a>.+)_(?:std|sd|stdev|std_dev)|(?:std|sd|stdev)_(?P<b>.+))$")
 
 
 def norm_header(name: str) -> str:
@@ -129,10 +131,12 @@ def guess_mapping(headers: list[str], rows: list[list[str]] | None = None) -> tu
     else:
         metrics = {}
         for h, n in zip(headers, normed):
-            if h not in used and _METRIC_HEADERS.match(n):
+            m = _STD.match(n)          # "f1_std": the spread of f1
+            if h not in used and _METRIC_HEADERS.match((m.group("a") or m.group("b")) if m else n):
                 metrics[n] = h
                 used.add(h)
         columns.pop("value", None)
+        used.discard(columns.pop("std", ""))
         if not metrics:
             numeric = _numeric_columns(headers, rows or [])
             metrics = {norm_header(h): h for h in numeric if h not in used}

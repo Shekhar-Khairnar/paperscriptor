@@ -75,13 +75,13 @@ def _dims(mapping: Mapping, get) -> dict:
     """Dimensions of one record. get(column) returns the cell text or None when the column is missing."""
     dims = {}
     for role, col in mapping.columns.items():
-        if role in ("value", "unit"):
+        if role in ("value", "unit", "std"):
             continue
         cell = get(col)
         cell = "" if cell is None else str(cell).strip()
         dims[role] = (cell.lower() if role == "metric" else cell) if cell else UNKNOWN
     for role, value in mapping.constants.items():
-        if role not in dims and role not in ("value", "unit"):
+        if role not in dims and role not in ("value", "unit", "std"):
             dims[role] = str(value).lower() if role == "metric" else str(value)
     for role in mapping.inapplicable:
         dims[role] = INAPPLICABLE
@@ -120,7 +120,14 @@ def _records(mapping: Mapping, get, where, errors) -> list:
         if err:
             errors.append(_error(where(col), err))
             return out
-        out.append(_obs({k: v for k, v in dims.items() if k != "metric"}, metric, raw, unit, **where(col)))
+        ident = {k: v for k, v in dims.items() if k != "metric"}
+        out.append(_obs(ident, metric, raw, unit, **where(col)))
+        std = mapping.columns.get("std")
+        if std and (get(std) or "").strip():     # kept as the result "<metric>_std"
+            if err := parse_number(get(std))[2]:
+                errors.append(_error(where(std), err))
+            else:
+                out.append(_obs(ident, f"{metric}_std", get(std), unit, **where(std)))
     else:
         for metric, col in sorted(mapping.metrics.items()):
             raw = get(col)
