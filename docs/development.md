@@ -55,7 +55,13 @@ python tests/run_all.py                    # offline: fake model, fake LaTeX, no
 python tests/smoke_package.py --install    # builds the wheel and starts it from a new environment
 python tests/smoke_latex.py                # compiles a tiny document with your LaTeX engine
 python tests/smoke_latex.py --tectonic     # the same with Tectonic, plus every font in paperscriptor/fonts
+python tests/strict_latex.py               # venue formats and papers broken on purpose (--tectonic for Tectonic)
 ```
+
+`strict_latex.py` measures the PDFs. A draft that breaks a venue's format must come out letter by letter like the
+untouched template, with the font, sizes, margins, columns and line spacing of the venue's rules. Then it compiles
+papers with one fault each (a figure too wide for its column, a missing font, a damaged picture) and checks that the
+app names the fault. Faults that the app doesn't name yet are listed in `GAPS`; take one off when you fix it.
 
 GitHub Actions runs the tests on Linux, Windows and macOS with Python 3.10 and 3.13, plus pyflakes, and Ruff and
 mypy on the newer modules (`.github/workflows/ci.yml`).
