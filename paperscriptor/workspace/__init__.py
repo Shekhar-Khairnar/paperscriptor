@@ -5,6 +5,7 @@
 - chat.py: chat editing, multi-file edit blocks, verified citations, live status
 - issues.py: what keeps the paper from being submitted (setup, LaTeX, the venue's rules), and the fixes
 - live.py: figures and tables made from the results
+- gaps.py: experiments the paper still needs, and a plan of the runs
 - reviews.py: reviewer comments, the reply to each, and whether the reply is true
 - sources.py: whether the cited papers support the sentences that cite them, and were not retracted
 - build.py: compiling, missing-figure placeholders, SyncTeX jumps, .zip export
@@ -14,7 +15,7 @@ from .build import build_zip, compile_run, missing_figures, sync_forward, sync_i
 from .issues import fix, issues as list_issues, set_guidelines, set_version, review as review_rules
 from .live import options as live_options, preview as live_preview, save as live_save
 from .preview import preview_file
-from . import reviews, sources
+from . import gaps, reviews, sources
 from .chat import (EDITOR_SYSTEM_PROMPT, apply_edits, chat, chat_status, parse_edits, stop,
                    _parse_find, _reply_text, _same_title)
 from .project import (PID_RE, WorkspaceError, accept_changes, add_comment, clear_chat, compare_versions, copy_file, delete_file, doc_info,
@@ -23,7 +24,7 @@ from .project import (PID_RE, WorkspaceError, accept_changes, add_comment, clear
                       save_file, save_state, set_main, summary, title_of, undo_change, upload, _busy)
 
 __all__ = [
-    "reviews", "sources", "preview_file", "live_options", "live_preview", "live_save",
+    "gaps", "reviews", "sources", "preview_file", "live_options", "live_preview", "live_save",
     "build_zip", "compile_run", "fix", "list_issues", "review_rules", "set_guidelines", "set_version", "missing_figures", "sync_forward", "sync_inverse", "_make_placeholders",
     "EDITOR_SYSTEM_PROMPT", "apply_edits", "chat", "chat_status", "parse_edits", "stop",
     "_parse_find", "_reply_text", "_same_title",

@@ -789,7 +789,7 @@ a.btn-sm { display: inline-flex; align-items: center; text-decoration: none; col
 .rv-warn { margin: 0; padding-left: 10px; border-left: 2px solid var(--warn); line-height: 1.45; }
 .rv-left { margin: 8px 14px; font-size: .78rem; }
 .rv-left summary { min-height: 30px; align-content: center; color: var(--muted); cursor: pointer; }
-.rv-left ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.rv-left ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
 .rv-left li { display: grid; gap: 4px; justify-items: start; padding: 6px 0; border-top: 1px solid var(--border); line-height: 1.45; overflow-wrap: anywhere; }
 .is-guide { margin: 0 14px; padding-top: 12px; border-top: 1px solid var(--border); display: grid; gap: 6px; font-size: .8rem; }
 .is-guide label { font-weight: 600; }

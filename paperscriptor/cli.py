@@ -354,7 +354,7 @@ def with_progress(run, job):
             st = workspace.chat_status(run)
             if st.get("busy") and st.get("stage") != last_stage:
                 last_stage = st["stage"]
-                print(f"  {last_stage}")
+                print(f"  {last_stage}", file=sys.stderr)
             time.sleep(0.4)
     except KeyboardInterrupt:
         print("Stopping...")
@@ -426,6 +426,28 @@ def cmd_sources(args):
     print(f"{len(d['places'])} citations: " + (f"{n['supports']} supported by the abstract, {n['unclear']} not settled by it, " if model else "")
           + f"{n['no_abstract']} without an abstract. {len(found)} to look at." + (f" Cost ${d['cost']:.4f}." if d["cost"] else ""))
     return 1 if any(i["level"] == "must" for i in found) else 0
+
+
+def cmd_gaps(args):
+    run, model = resolve(args.project), "" if args.no_model else args.model or config.DEFAULT_WRITER
+    d = with_progress(run, lambda: workspace.gaps.check(run, model, need_key(args, model), args.reasoning)) if model else workspace.gaps.view(run)
+    if args.json:
+        print(json.dumps(d, indent=2, ensure_ascii=False))
+    else:
+        for g in d["gaps"]:
+            if g["status"] != "skipped":
+                at = f"{g['file']}, line {g['line']}: \"{g['claim']}\"\n    " if g["file"] else ""
+                print(f"- {at}{g['what']}\n    {'You have these results now: put them in the paper.' if g['status'] == 'have' else g['do']}")
+        print(f"{d['open']} missing." + ("" if d["results"] else " Add your results to check them too: paperscriptor evidence PROJECT import results.csv")
+              + (f" Cost ${d['cost']:.4f}." if d.get("cost") else ""))
+    if args.plan:
+        os.makedirs(args.plan, exist_ok=True)
+        for f in workspace.gaps.plan(run):
+            path = os.path.join(args.plan, f["name"])
+            with open(path, "w", encoding="utf-8", newline="") as out:
+                out.write(f["text"])
+            print(f"Wrote {path} ({f['rows']} rows)", file=sys.stderr)
+    return 0
 
 
 def cmd_ask(args):
@@ -933,6 +955,15 @@ def build_parser() -> argparse.ArgumentParser:
     so.add_argument("--model", help=f"model to use (default {config.DEFAULT_WRITER}); ollama/<model> runs locally")
     so.add_argument("--reasoning", choices=EFFORT_CHOICES, default="default", help=EFFORT_HELP)
     so.set_defaults(func=cmd_sources)
+
+    ga = sub.add_parser("gaps", help="find experiments the paper still needs, and write a plan of the runs")
+    ga.add_argument("project")
+    ga.add_argument("--no-model", action="store_true", help="look at the results only: missing runs, seeds and measures (free)")
+    ga.add_argument("--plan", metavar="FOLDER", help="write the runs to do as rows for your results file, with empty values")
+    ga.add_argument("--json", action="store_true", help="print the list as JSON")
+    ga.add_argument("--model", help=f"model to use (default {config.DEFAULT_WRITER}); ollama/<model> runs locally")
+    ga.add_argument("--reasoning", choices=EFFORT_CHOICES, default="default", help=EFFORT_HELP)
+    ga.set_defaults(func=cmd_gaps)
 
     c = sub.add_parser("compile", help="compile the paper to PDF")
     c.add_argument("project")

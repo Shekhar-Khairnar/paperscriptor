@@ -1016,9 +1016,9 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   const rawUrl = (p) => `/api/projects/${ed.id}/raw?path=${encodeURIComponent(p)}&t=${Date.now()}`;
   const smooth = () => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
 
-  async function api(path, body) {
-    const opts = body === undefined ? { method: "POST" } :
-      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  async function api(path, body, method = "POST") {
+    const opts = body === undefined ? { method } :
+      { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
     const r = await fetch(`/api/projects/${ed.id}${path}`, opts);
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw Object.assign(new Error(typeof d.detail === "string" ? d.detail : "Something went wrong."), { status: r.status });
@@ -1208,18 +1208,18 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     b.hidden = !n; b.textContent = n || ""; b.title = n ? `${n} to fix before submission` : "";
     $("isTabSr").textContent = n ? `, ${n} to fix` : "";
     const busy = !!is.busy;
-    for (const x of ["isFixAll", "isReview", "isSources", "isGuideSave", "isCompile"]) $(x).disabled = busy;
+    for (const x of ["isFixAll", "isReview", "isSources", "isGaps", "isPlan", "isGuideSave", "isCompile"]) $(x).disabled = busy;
     $("isVersion").querySelectorAll("button").forEach(x => { x.disabled = busy; x.setAttribute("aria-pressed", String(d?.version === x.dataset.version)); });
     const list = $("isList"); list.innerHTML = "";
     if (busy) $("isSummary").textContent = is.busy;
-    if (!d) { for (const x of ["isVersion", "isStale", "isGuide", "isFixAll", "isReview", "isSources", "isSrc"]) $(x).hidden = true; $("isVenue").textContent = ""; return; }
+    if (!d) { for (const x of ["isVersion", "isStale", "isGuide", "isFixAll", "isReview", "isSources", "isSrc", "isGaps", "isGap"]) $(x).hidden = true; $("isVenue").textContent = ""; return; }
     $("isVenue").textContent = d.venue || "No venue rules yet";
     $("isVersion").hidden = !d.version;
     $("isStale").hidden = d.compiled || !ed.data?.latex.engine;
     $("isFixAll").hidden = !d.fixable; $("isFixAll").textContent = `Fix ${d.fixable} automatically`;
     $("isReview").hidden = !d.guidelines; $("isReview").textContent = d.reviewed ? "Check the writing again" : "Check the writing";
     $("isGuide").hidden = d.builtin;
-    isRenderSources(d.sources);
+    isRenderSources(d.sources); isRenderGaps(d.gaps);
     $("isGuideNote").textContent = d.guidelines ? "Saved. Paste new text to replace them."
       : "PaperScriptor has no rules for this venue. With its guidelines, Check the writing reads the rules from them.";
     if (!busy) {
@@ -1250,6 +1250,34 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       ul.appendChild(li);
     }
   }
+  const GAP_EFFORT = { analysis: "from what you have", evaluation: "an evaluation run", training: "a training run" };
+  const GAP_TELL = { claim: "Reword the claim", unnamed: "Report them", have: "Put them in the paper" };
+  function isRenderGaps(g) {
+    $("isGaps").hidden = !g; $("isGaps").textContent = g?.checked ? "Look for missing experiments again" : "Find missing experiments";
+    const box = $("isGap"), was = !box.hidden; box.hidden = !g?.gaps.length && !g?.checked; if (box.hidden) return;
+    if (!was) box.open = g.open > 0 && g.open < 6;
+    const skipped = g.gaps.length - g.open;
+    $("isGapSum").textContent = `Missing experiments: ${g.open || "none found"}` + (skipped ? `, ${skipped} not needed` : "");
+    $("isGapNote").textContent = g.results ? "" : "Add your results in the Evidence tab, and missing runs, seeds and measures are listed here too.";
+    $("isPlan").hidden = !g.rows; $("isPlan").textContent = `Plan of the runs (${isPlural(g.rows, "row")})`;
+    const ul = $("isGapList"), el = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; };
+    ul.innerHTML = "";
+    for (const x of g.gaps) {
+      const li = el("li"), row = el("div", "", "is-buttons");
+      if (x.status === "skipped") {
+        li.append(el("span", x.what, "ev-note")); row.append(makeBtn("Needed after all", () => isSkip(x, false))); li.append(row); ul.append(li); continue;
+      }
+      const top = el("span"); top.append(el("b", x.status === "have" ? "Results are in" : x.what));
+      if (GAP_EFFORT[x.effort] && x.status === "open") top.append(` · ${GAP_EFFORT[x.effort]}`);
+      if (x.file) { const go = makeBtn(`${x.file}:${x.line}`, () => openFile(x.file, { line: x.line, quiet: isSmall() })); go.className = "ev-rf-where"; top.append(" ", go); }
+      li.append(top);
+      if (x.claim) li.append(el("blockquote", x.claim, "is-rule"));
+      li.append(el("span", x.status === "have" ? "Your results now have what this passage needs. Put them in the paper." : x.do));
+      row.append(makeBtn(GAP_TELL[x.status === "have" ? "have" : x.kind] || "Name it as a limitation", () => { if (is.busy) return; send(x.tell); }), makeBtn("Not needed", () => isSkip(x, true)));
+      li.append(row); ul.append(li);
+    }
+  }
+  const isSkip = (g, skip) => isRun("Saving…", () => api(`/gaps/${g.id}`, { skip }, "PUT"));
   function isItem(i) {
     const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; if (text != null) e.textContent = text; return e; };
     const li = el("li", `ev-item is-${i.level}`), b = el("button", "ev-row"), open = is.open === i.id;
@@ -1296,6 +1324,17 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       const d = await api("/sources", { model: $("edModel").value.trim(), reasoning: $("edReasoning").value, api_key: $("api_key").value.trim() || store.get("api_key") || "" });
       if (d.cost) { ed.data.cost += d.cost; renderEditor(); }
     } finally { clearInterval(tick); }
+  }));
+  $("isGaps").addEventListener("click", () => isRun("Reading the paper as a reviewer would…", async () => {
+    const d = await api("/gaps", { model: $("edModel").value.trim(), reasoning: $("edReasoning").value, api_key: $("api_key").value.trim() || store.get("api_key") || "" });
+    if (d.cost) { ed.data.cost += d.cost; renderEditor(); }
+    $("isGap").open = true;
+  }));
+  $("isPlan").addEventListener("click", () => isRun("Writing the plan…", async () => {
+    for (const f of (await apiGet("/gaps/plan")).files) {
+      const a = document.createElement("a"); a.download = f.name; a.href = URL.createObjectURL(new Blob([f.text], { type: "text/csv" }));
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    }
   }));
   $("isGuide").addEventListener("submit", e => {
     e.preventDefault();

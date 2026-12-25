@@ -451,12 +451,17 @@
             <button type="button" class="btn-sm btn-solid" id="isFixAll" hidden></button>
             <button type="button" class="btn-sm" id="isReview" title="Asks the chat's model to read the paper against the author guidelines. Uses credits unless the model is local.">Check the writing</button>
             <button type="button" class="btn-sm" id="isSources" title="Looks up every cited paper: was it retracted, and does its abstract say what your sentence says? The chat's model compares them; it uses credits unless it is local.">Check the sources</button>
+            <button type="button" class="btn-sm" id="isGaps" title="Asks the chat's model which claims no experiment backs up. Uses credits unless the model is local. Missing runs in your results are listed without it.">Find missing experiments</button>
           </div>
         </div>
         <div class="ev-stale" id="isStale" role="status" hidden>
           <span>Pages, fonts and layout are checked in the PDF, and it is older than the text.</span> <button type="button" class="btn-sm" id="isCompile">Compile</button>
         </div>
         <ul class="ev-list" id="isList" aria-label="Issues"></ul>
+        <details class="rv-left" id="isGap" hidden><summary id="isGapSum"></summary>
+          <p class="ev-note" id="isGapNote"></p>
+          <button type="button" class="btn-sm" id="isPlan" title="A table with your results file's columns and an empty value in each row. Fill it in and add its rows to your file."></button>
+          <ul id="isGapList"></ul></details>
         <details class="rv-left" id="isSrc" hidden><summary id="isSrcSum"></summary><ul id="isSrcList"></ul></details>
         <form class="is-guide" id="isGuide" hidden>
           <label for="isGuideText">Author guidelines</label>

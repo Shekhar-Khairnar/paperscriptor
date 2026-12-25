@@ -16,6 +16,7 @@ from ..evidence.mapping import INAPPLICABLE, UNKNOWN
 
 REPEATS = ("seed", "fold", "run")
 LEVEL = 0.05
+MANY = 40         # more runs than this are no advice
 _SPREAD_WORDS = r"std|sd|stdev|std_?dev|standard_deviation"
 _IS_SPREAD = re.compile(rf"^(?:{_SPREAD_WORDS})$", re.I)
 SPREAD_NAME = re.compile(rf"^(?:(?P<a>.+?)[_ \-](?:{_SPREAD_WORDS})|(?:{_SPREAD_WORDS})[_ \-](?P<b>.+))$", re.I)
@@ -170,6 +171,16 @@ def within_spread(diff: float, a: float, b: float) -> Verdict | None:
                           "chance. Say that the two are close, or test it over the single runs.")
 
 
+def _enough(variance: float, diff: float) -> int | None:
+    """Runs per model that show a difference of this size in 4 of 5 studies (5% level). variance: of one run's difference."""
+    if not diff or variance <= 0:
+        return None
+    n = 2
+    while n <= MANY and n * diff * diff < variance * (critical(n - 1.0) + 0.84) ** 2:
+        n += 1
+    return n if n <= MANY else None
+
+
 def _test(a: list[dict], b: list[dict]) -> Verdict:
     paired = None
     for dims in (("seed", "fold"), REPEATS):
@@ -181,12 +192,13 @@ def _test(a: list[dict], b: list[dict]) -> Verdict:
     if paired:
         n, diff = len(paired), sum(paired) / len(paired)
         error = math.sqrt(sum((d - diff) ** 2 for d in paired) / (n - 1) / n)
-        df, name = float(n - 1), "paired t-test"
+        df, name, each = float(n - 1), "paired t-test", n * error * error
     else:
         xs, ys = ([float(o["decimal_value"]) for o in runs] for runs in (a, b))
         ma, mb = sum(xs) / len(xs), sum(ys) / len(ys)
         va, vb = sum((x - ma) ** 2 for x in xs) / (len(xs) - 1) / len(xs), sum((y - mb) ** 2 for y in ys) / (len(ys) - 1) / len(ys)
         diff, error, name = ma - mb, math.sqrt(va + vb), "Welch's t-test"
+        each = va * len(xs) + vb * len(ys)
         df = (va + vb) ** 2 / ((va ** 2 / (len(xs) - 1)) + (vb ** 2 / (len(ys) - 1))) if va + vb else 1.0
     count = repeats_word(a) if len(a) == len(b) else f"{repeats_word(a)} and {repeats_word(b)}"
     if error < 1e-12 * max(1.0, abs(diff)):        # every pair of runs differs by the same amount
@@ -200,5 +212,9 @@ def _test(a: list[dict], b: list[dict]) -> Verdict:
     calculation = f"mean difference {_plain(abs(diff))} over {count}, 95% interval {_plain(low)} to {_plain(high)} ({name}, {shown})"
     if p < LEVEL:
         return Verdict(True, f"Your results support this comparison: {calculation}.", calculation)
+    most, enough = max(len(a), len(b)), _enough(each, diff)
+    folds = all(_has(o, "fold") and not _has(o, "seed") for o in [*a, *b])
+    more = "." if folds else f", or add runs: about {enough} for each model would show a difference of this size." if enough and enough > most else \
+        ", or add runs." if enough else f". A difference this small would need more than {MANY} runs for each model."
     return Verdict(False, f"The runs don't settle this: {calculation}. An interval that includes 0 can mean no difference. "
-                          "Say that the two are close, or add runs.", calculation)
+                          f"Say that the two are close{more}", calculation)

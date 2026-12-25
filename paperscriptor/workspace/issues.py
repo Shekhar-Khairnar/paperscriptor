@@ -442,7 +442,7 @@ def issues(run: str) -> dict:
             line = texts[i["file"]][:texts[i["file"]].index(i["text"])].count("\n") + 1
             found.append(_issue("writing", i["why"] or f"This passage breaks a rule: \"{i['text'][:120]}\"", i["fix"], {"file": i["file"], "line": line},
                                 {"quote": i["rule"], "level": "should"}, name=i["text"], text=i["text"], by_model=True))
-    from . import sources      # it uses this module
+    from . import gaps, sources      # they use this module
     src = Source(texts, main)
     found += _results(run) + live.issues(run, texts) + sources.issues(run, src)
     unique: dict[str, dict] = {}
@@ -453,7 +453,7 @@ def issues(run: str) -> dict:
     return {"venue": label, "builtin": bool(name), "rules": len(rules), "guidelines": bool(guidelines(run, texts.get(main, ""))),
             "version": venues.version_of(texts.get(main, "")), "compiled": fresh, "issues": done, "must": must, "should": len(done) - must,
             "fixable": sum(bool(p["auto"]) for p in done), "verdict": diagnosis.verdict(c.get("problems") or []) if fresh else "", **info,
-            "reviewed": bool(_saved(run).get("reviewed")), "sources": sources.view(run, src)}
+            "reviewed": bool(_saved(run).get("reviewed")), "sources": sources.view(run, src), "gaps": gaps.view(run, src)}
 
 
 def _results(run: str) -> list[dict]:

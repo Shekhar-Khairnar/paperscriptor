@@ -1281,6 +1281,27 @@ def project_sources(pid: str, body: SourcesBody):
     return _ws(workspace.sources.check, _run(pid), model if body.ask else "", key, reasoning)
 
 
+@app.post("/api/projects/{pid}/gaps")
+def project_gaps(pid: str, body: ReviewBody):
+    """Ask a model which claims of the paper no experiment backs up."""
+    return _ws(workspace.gaps.check, _run(pid), *_asked(body))
+
+
+@app.get("/api/projects/{pid}/gaps/plan")
+def project_gaps_plan(pid: str):
+    """The runs to do, as rows for the author's results files."""
+    return {"files": _ws(workspace.gaps.plan, _run(pid))}
+
+
+class GapBody(BaseModel):
+    skip: bool = True
+
+
+@app.put("/api/projects/{pid}/gaps/{gap}")
+def project_gaps_skip(pid: str, gap: str, body: GapBody):
+    return _ws(workspace.gaps.skip, _run(pid), gap, body.skip)
+
+
 class ReviewsBody(ReviewBody):
     text: str = ""
     note: str = ""           # what the author wants the reply to say
