@@ -73,11 +73,13 @@ def _starred(block: str, env: str) -> str:
     return block.replace(f"\\begin{{{env}}}", f"\\begin{{{env}*}}").replace(f"\\end{{{env}}}", f"\\end{{{env}*}}")
 
 
-def _table(block: str, env: str, problem: dict, two: bool) -> str:
+def _table(block: str, env: str, problem: dict, two: bool, noted: bool) -> str:
+    """noted: the table is inside threeparttable, which breaks in \\resizebox unless a varwidth box holds it."""
     if two and env == "table" and problem["by"] > 25:
         return _starred(block, env)
     if re.search(r"\\(?:resizebox|scalebox)|\\begin\{adjustbox\}", block):
         return block
+    before, after = ("\\begin{varwidth}{3\\linewidth}%\n", "\\end{varwidth}") if noted else ("", "")
     start = re.search(r"\\begin\{(tabular[*x]?)\}", block)
     if not start or start.group(1) == "tabularx":
         return block
@@ -85,7 +87,7 @@ def _table(block: str, env: str, problem: dict, two: bool) -> str:
     if end < 0:
         return block
     end += len(f"\\end{{{start.group(1)}}}")
-    return block[:start.start()] + "\\resizebox{\\linewidth}{!}{%\n" + block[start.start():end] + "}" + block[end:]
+    return block[:start.start()] + "\\resizebox{\\linewidth}{!}{%\n" + before + block[start.start():end] + after + "}" + block[end:]
 
 
 def _one_caption(text: str) -> str:
@@ -109,15 +111,27 @@ def _breakable(block: str) -> str:
     return re.sub(r"\\texttt\{((?:[^{}\\]|\\_)*(?:[/.:-]|\\_)(?:[^{}\\]|\\_)*)\}", lambda m: one(m) if len(m.group(1)) >= 20 else m.group(0), block)
 
 
+def with_package(tex: str, package: str, options: str = "") -> str:
+    """The main file with a package loaded at the end of its preamble; unchanged when it is there."""
+    head = re.sub(r"(?<!\\)%.*", "", tex.split("\\begin{document}")[0])
+    if any(package in m.group(1).replace(" ", "").split(",") for m in re.finditer(r"\\usepackage\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}", head)):
+        return tex
+    return tex.replace("\\begin{document}", f"\\usepackage{f'[{options}]' if options else ''}{{{package}}}\n\\begin{{document}}", 1)
+
+
 def can_fix(problems: list[dict]) -> int:
     return sum(bool(p.get("auto")) for p in problems)
 
 
-def apply(texts: dict[str, str], problems: list[dict], main: str, folder: str) -> tuple[dict[str, str], list[str]]:
-    """({path: new text} for the files that change, [what was done]). texts: the project's text files."""
+def apply(texts: dict[str, str], problems: list[dict], main: str, folder: str, only=None, span: bool = True) -> tuple[dict[str, str], list[str]]:
+    """({path: new text} for the files that change, [what was done]). texts: the project's text files; only: the ids of
+    the problems to fix (None: all); span: whether a figure or table may take both columns, which needs more space."""
+    problems = [p for p in problems if only is None or p["id"] in only]
     new = dict(texts)
     done: list[str] = []
-    two = two_columns(texts.get(main, ""))
+    needs_varwidth = False
+    two = span and two_columns(texts.get(main, ""))
+    notes_class = bool(re.search(r"\\documentclass\s*(?:\[[^\]]*\])?\s*\{sn-jnl\}", texts.get(main, "")))
     places = [p for p in problems if p.get("auto") and p["kind"] in ("wide", "tall") and p.get("file") in new]
     for p in sorted(places, key=lambda p: -p["line"]):     # from the end, so line numbers above stay right
         rows = new[p["file"]].split("\n")
@@ -131,7 +145,8 @@ def apply(texts: dict[str, str], problems: list[dict], main: str, folder: str) -
         if kind == "figure":
             fixed = _figure(block, env, p, two, folder)
         elif kind == "table":
-            fixed = _table(block, env, p, two)
+            fixed = _table(block, env, p, two, notes_class or "{threeparttable}" in block)
+            needs_varwidth |= "{varwidth}" in fixed
         else:
             fixed = block if env else _breakable(block)
         if fixed != block:
@@ -141,6 +156,11 @@ def apply(texts: dict[str, str], problems: list[dict], main: str, folder: str) -
             how = "placed across both columns" if fixed.count("*}") > block.count("*}") else \
                 "allowed to break over lines" if not kind else "made to fit"
             done.append(f"{what} ({p['file']}, line {p['line']}) {how}")
+    if needs_varwidth:
+        new[main] = with_package(new[main], "varwidth")
+    if "\\resizebox" in "".join(new.values()) and "\\resizebox" not in "".join(texts.values()) and \
+            "\\includegraphics" not in re.sub(r"(?<!\\)%.*", "", new.get(main, "")):
+        new[main] = with_package(new.get(main, ""), "graphicx")
     if any(p["kind"] == "caption" for p in problems):
         for rel, text in new.items():
             if rel.endswith(".tex") and (fixed := _one_caption(text)) != text:
@@ -167,7 +187,8 @@ def improves(before: dict, after: dict) -> bool:
     return errors > 0 or bool(after["pdf"] and not before["pdf"]) or _weight(after["problems"]) < _weight(before["problems"])
 
 
-def settle(texts: dict[str, str], main: str, folder: str, first: dict, compile_with) -> tuple[dict[str, str], dict, list[str]]:
+def settle(texts: dict[str, str], main: str, folder: str, first: dict, compile_with, only=None,
+           span: bool = True) -> tuple[dict[str, str], dict, list[str]]:
     """Fix, compile and look again, at most ROUNDS times. compile_with(texts) -> compile result. Returns (the texts that
     changed, the last good result, what was done). Changes that don't make the paper better are dropped."""
     start, best, now = texts, first, texts
@@ -175,7 +196,7 @@ def settle(texts: dict[str, str], main: str, folder: str, first: dict, compile_w
     trial, last = texts, first
     pending: list[str] = []
     for _ in range(ROUNDS):
-        changes, what = apply(trial, last["problems"], main, folder)
+        changes, what = apply(trial, last["problems"], main, folder, only, span)
         if not changes:
             break
         trial = {**trial, **changes}

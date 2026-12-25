@@ -1220,10 +1220,50 @@ def project_compile(pid: str):
     return _ws(workspace.compile_run, _run(pid))
 
 
+class FixBody(BaseModel):
+    ids: list[str] | None = None   # None: every issue that needs no model
+
+
+class VersionBody(BaseModel):
+    version: str                   # review or final
+
+
+class GuidelinesBody(BaseModel):
+    text: str = ""
+
+
+class ReviewBody(BaseModel):
+    model: str = ""
+    reasoning: str = ""
+    api_key: str = ""
+
+
+@app.get("/api/projects/{pid}/issues")
+def project_issues(pid: str):
+    return _ws(workspace.list_issues, _run(pid))
+
+
 @app.post("/api/projects/{pid}/fix")
-def project_fix(pid: str):
-    """Fix what the last compile found and needs no model (figures and tables that don't fit), as one new version."""
-    return _ws(workspace.fix_layout, _run(pid))
+def project_fix(pid: str, body: FixBody | None = None):
+    """Fix issues that need no model, as one new version."""
+    return _ws(workspace.fix, _run(pid), body.ids if body else None)
+
+
+@app.post("/api/projects/{pid}/paper-version")
+def project_paper_version(pid: str, body: VersionBody):
+    """The review version (anonymous) or the camera-ready one."""
+    return _ws(workspace.set_version, _run(pid), body.version)
+
+
+@app.post("/api/projects/{pid}/guidelines")
+def project_guidelines(pid: str, body: GuidelinesBody):
+    return _ws(workspace.set_guidelines, _run(pid), body.text)
+
+
+@app.post("/api/projects/{pid}/issues/review")
+def project_review_rules(pid: str, body: ReviewBody):
+    key = body.api_key.strip() or os.environ.get("OPENROUTER_API_KEY", "")
+    return _ws(workspace.review_rules, _run(pid), body.model.strip() or DEFAULT_WRITER, key, body.reasoning)
 
 
 @app.get("/api/projects/{pid}/pdf")

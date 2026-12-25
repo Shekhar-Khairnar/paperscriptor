@@ -1,11 +1,14 @@
 """What a PDF really shows, measured from its drawing commands: every piece of text with its font, size and place, and
-every picture with its box. For the real-LaTeX tests (not a test itself). Units are PostScript points (72 per inch),
+every picture with its box. Units are PostScript points (72 per inch),
 measured from the top left corner of the page."""
+import logging
 import re
 from dataclasses import dataclass
 
 from pypdf import PdfReader
 from pypdf.generic import ContentStream
+
+logging.getLogger("pypdf").setLevel(logging.CRITICAL)     # its remarks on odd but readable PDFs
 
 
 @dataclass

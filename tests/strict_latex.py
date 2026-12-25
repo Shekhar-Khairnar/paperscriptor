@@ -9,7 +9,9 @@ Not part of run_all.py (it needs pdflatex or Tectonic). Run: python tests/strict
    the app has to name that fault and no other, with its cause (this computer or the paper) and its line. GAPS lists
    faults the app doesn't name yet: a gap that gets fixed fails this test until it is taken off the list. A paper
    without a fault must stay quiet.
-3. Fixes. The app repairs the faults it says it can repair, and the PDF is measured again: everything fits."""
+3. Fixes. The app repairs the faults it says it can repair, and the PDF is measured again: everything fits.
+4. Venue rules. The Issues list of papers that break one rule each (too long, changed margins or font, an equation that
+   CVPR's own style hides from LaTeX's log) names that rule, and says nothing about papers that keep them."""
 import os
 import re
 import shutil
@@ -21,8 +23,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import pdfmeasure  # noqa: E402
-from paperscriptor import config, fit, frontmatter, latex, pipeline  # noqa: E402
+from paperscriptor import config, fit, frontmatter, latex, pdfmeasure, pipeline, workspace  # noqa: E402
 
 IN = 72.0
 # From each venue's author guidelines (templates/<venue>/guidelines.md). Styles: (family, bold, size in TeX points).
@@ -330,6 +331,59 @@ def fault_problem(name: str, res: dict) -> tuple[str, str]:
     return ("" if gap else misplaced(name, res["problems"])), line
 
 
+# --------------------------------------------------------------------------- #
+# 4. Venue rules: the Issues list
+# --------------------------------------------------------------------------- #
+LONG = "".join(f"\\subsection{{Part {i}}}\n" + (FILL * 3 + "\n\n") * 6 for i in range(12))
+BIT_WIDE = r"""\begin{equation}
+L = \sum_{i=1}^{n} \log p(y_i \mid x_i, \theta) + \lambda_1 \|W_1\|_2^2 + \lambda_2 \|W\|_2^2 + abc + defghijk
+\end{equation}
+"""
+SAMPLE = {"authors"}       # the drafts keep the template's sample author, which the list has to mention
+RULES = {                  # name: (venue, the paper, the kinds of issues it must have besides SAMPLE)
+    "cvpr2025 as it should be": ("cvpr2025", lambda: drafted("cvpr2025", body()), set()),
+    "iclr2025 as it should be": ("iclr2025", lambda: drafted("iclr2025", body()), set()),
+    "nature as it should be": ("nature", lambda: drafted("nature", body(table="").replace("Experiments}", "Results}").replace(
+        "\\section{Conclusion}", "\\section{Discussion}").replace("Table~\\ref{tab:main} and ", "")).replace(
+        "\\bibliography{", "\\bmhead{Code availability}\nThe code is public.\n\\bibliography{"), set()),
+    "a CVPR paper of more than 8 pages": ("cvpr2025", lambda: drafted("cvpr2025", body(LONG)), {"pages"}),
+    "an ICLR paper of more than 10 pages": ("iclr2025", lambda: drafted("iclr2025", body(LONG)), {"pages"}),
+    "an equation CVPR's style keeps quiet about": ("cvpr2025", lambda: drafted("cvpr2025", body(BIT_WIDE)), {"wide"}),
+    "an ICLR paper in Helvetica": ("iclr2025", lambda: drafted("iclr2025", body()).replace("\\begin{document}",
+        "\\usepackage{helvet}\n\\renewcommand{\\familydefault}{\\sfdefault}\n\\begin{document}"), {"layout", "font"}),
+    "an ICLR paper with other margins": ("iclr2025", lambda: drafted("iclr2025", body()).replace("\\begin{document}",
+        "\\usepackage[margin=1in]{geometry}\n\\begin{document}"), {"layout"}),
+}
+
+
+def listed(root: str, name: str) -> str:
+    """What is wrong with the Issues list of one paper."""
+    venue, tex, wanted = RULES[name]
+    run = os.path.join(root, re.sub(r"\W+", "-", name))
+    paper = os.path.join(run, "paper")
+    shutil.copytree(os.path.join(config.TEMPLATES_DIR, venue), paper)
+    os.makedirs(os.path.join(paper, "figures"))
+    for path, data in (("figures/plot.png", _png(600, 360)), ("figures/wide.png", _png(1400, 400)), ("references.bib", BIB.encode()),
+                       ("main.tex", tex().replace("\\section{Method}", "\\section{Method}\nFigure~\\ref{fig:wide} shows it.").encode())):
+        with open(os.path.join(paper, *path.split("/")), "wb") as f:
+            f.write(data)
+    workspace.load_state(run, "main.tex")
+    workspace.compile_run(run)
+    found = workspace.list_issues(run)
+    kinds = {p["kind"] for p in found["issues"]} - SAMPLE
+    if kinds != wanted:
+        return f"the list has {sorted(kinds) or 'nothing'}, not {sorted(wanted) or 'nothing'}: {[p['what'] for p in found['issues']]}"
+    if found["limit"]:      # the page of the reference list, found another way
+        texts = pdfmeasure.measure(os.path.join(paper, "main.pdf"))[2]
+        rows: dict = {}
+        for t in texts:
+            rows[(t.page, t.x0 > 300, round(t.y))] = rows.get((t.page, t.x0 > 300, round(t.y)), "") + t.text.strip()
+        page = next((p for (p, _, _), text in rows.items() if text.lower() == "references"), 0)
+        if not page - 1 <= found["pages"] <= page:
+            return f"it counts {found['pages']} pages, but the references are on page {page}"
+    return ""
+
+
 def main() -> int:
     if "--tectonic" in sys.argv:
         if not (shutil.which("tectonic") or os.path.exists(latex.TECTONIC_EXE)):
@@ -348,6 +402,7 @@ def main() -> int:
             jobs = {name: ex.submit(compiled, root, f"p{i}", v, tex) for i, (name, (v, tex)) in enumerate(papers.items())}
             res = {name: job.result()[0] for name, job in jobs.items()}
             print(f"Compiled {len(jobs)} papers.")
+            rules = {name: ex.submit(listed, root, name) for name in RULES}
             repairs = {name: ex.submit(fix_problem, name, jobs[name].result()[1], res[name]) for name in REPAIRED}
         print(f"Engine: {latex.engine()}\n\nFormat")
         for v in VENUES:
@@ -366,6 +421,10 @@ def main() -> int:
         print(f"\n{len(FAULTS) - gaps} of {len(FAULTS)} faults are named by the app; {gaps} known gaps.")
         print("\nFixes")
         for name, job in repairs.items():
+            failed += bool(job.result())
+            print(f"  {'FAIL' if job.result() else 'ok  '}  {name}" + (f"\n        {job.result()}" if job.result() else ""))
+        print("\nVenue rules")
+        for name, job in rules.items():
             failed += bool(job.result())
             print(f"  {'FAIL' if job.result() else 'ok  '}  {name}" + (f"\n        {job.result()}" if job.result() else ""))
         if "--keep" in sys.argv:

@@ -3,10 +3,12 @@
 - project.py: projects on disk, files, versions, listing and changes made by hand
 - preview.py: read-only views of documents and data
 - chat.py: chat editing, multi-file edit blocks, verified citations, live status
-- build.py: compiling, layout fixes, missing-figure placeholders, SyncTeX jumps, .zip export
+- issues.py: what keeps the paper from being submitted (setup, LaTeX, the venue's rules), and the fixes
+- build.py: compiling, missing-figure placeholders, SyncTeX jumps, .zip export
 """
 
-from .build import build_zip, compile_run, fix_layout, missing_figures, sync_forward, sync_inverse, _make_placeholders
+from .build import build_zip, compile_run, missing_figures, sync_forward, sync_inverse, _make_placeholders
+from .issues import fix, issues as list_issues, set_guidelines, set_version, review as review_rules
 from .preview import preview_file
 from .chat import (EDITOR_SYSTEM_PROMPT, apply_edits, chat, chat_status, parse_edits, stop,
                    _parse_find, _reply_text, _same_title)
@@ -17,7 +19,7 @@ from .project import (PID_RE, WorkspaceError, accept_changes, add_comment, clear
 
 __all__ = [
     "preview_file",
-    "build_zip", "compile_run", "fix_layout", "missing_figures", "sync_forward", "sync_inverse", "_make_placeholders",
+    "build_zip", "compile_run", "fix", "list_issues", "review_rules", "set_guidelines", "set_version", "missing_figures", "sync_forward", "sync_inverse", "_make_placeholders",
     "EDITOR_SYSTEM_PROMPT", "apply_edits", "chat", "chat_status", "parse_edits", "stop",
     "_parse_find", "_reply_text", "_same_title",
     "PID_RE", "WorkspaceError", "accept_changes", "add_comment", "clear_chat", "compare_versions", "copy_file", "delete_file", "doc_info",

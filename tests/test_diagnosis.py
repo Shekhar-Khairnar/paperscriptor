@@ -200,7 +200,7 @@ assert before == paper(FIGURE + TABLE)                     # compiling never cha
 r = client.post(f"/api/projects/{pid}/fix")
 d = r.json()
 assert r.status_code == 200 and len(d["fixed"]) == 2 and d["compile"]["problems"] == [], d
-assert d["version"] == 2 and "Layout" in d["versions"][-1]["note"] and "Layout fixed" in d["messages"][-1]["text"]
+assert d["version"] == 2 and "tab:b" in d["versions"][-1]["note"] and "fig:a" in d["messages"][-1]["text"], d["versions"]
 after = open(main_path, encoding="utf-8").read()
 assert "\\begin{table*}" in after and "width=\\linewidth" in after
 r = client.post(f"/api/projects/{pid}/fix")                # nothing left: says so, writes nothing

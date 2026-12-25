@@ -394,11 +394,37 @@ def cmd_compile(args):
     return 0
 
 
+def cmd_check(args):
+    run = resolve(args.project)
+    if latex.engine() and not args.no_compile and not workspace.list_issues(run)["compiled"]:
+        if not args.json:
+            print("Compiling...")
+        workspace.compile_run(run)
+    d = workspace.list_issues(run)
+    if args.json:
+        print(json.dumps(d, indent=2, ensure_ascii=False))
+        return 1 if d["must"] else 0
+    print(f"Venue: {d['venue'] or 'unknown (only general checks)'}"
+          + ({"review": ", review version", "final": ", camera-ready version"}.get(d["version"], ""))
+          + (f"; {d['pages']} of {d['limit']} pages" if d["pages"] else ""))
+    for p in d["issues"]:
+        where = f"{p['file']}, line {p['line']}: " if p.get("file") and p.get("line") else ""
+        print(f"  {'MUST  ' if p['level'] == 'must' else 'should'} [{diagnosis.CAUSES[p['cause']]}] {where}{p['what']}\n         {p['fix']}"
+              + (f"\n         Rule: {p['rule']}" if p["rule"] else ""))
+    if d["verdict"]:
+        print(f"  {d['verdict']}")
+    if not d["compiled"]:
+        print("  The PDF wasn't built, so pages, fonts and fit were not checked.")
+    print(f"{d['must']} to fix before you submit, {d['should']} to look at."
+          + (f" PaperScriptor can fix {d['fixable']}: paperscriptor fix {os.path.basename(run)}" if d["fixable"] else ""))
+    return 1 if d["must"] else 0
+
+
 def cmd_fix(args):
     if not latex.engine():
         raise CliError("No LaTeX engine yet. Run `paperscriptor setup-latex` (or install MiKTeX / TeX Live).")
     print("Trying the fixes on a copy...")
-    d = workspace.fix_layout(resolve(args.project))
+    d = workspace.fix(resolve(args.project))
     for line in d["fixed"]:
         print(f"  fixed: {line}")
     print(f"Saved as version {d['version']}. Undo with: paperscriptor undo {d['id']}")
@@ -824,7 +850,13 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--main", help="compile this .tex file instead (it becomes the main file)")
     c.set_defaults(func=cmd_compile)
 
-    fx = sub.add_parser("fix", help="make figures and tables that are too wide or too tall fit the page (no model)")
+    ck = sub.add_parser("check", help="list what keeps the paper from being submitted: setup, LaTeX, the venue's rules")
+    ck.add_argument("project")
+    ck.add_argument("--json", action="store_true", help="print the issues as JSON")
+    ck.add_argument("--no-compile", action="store_true", help="check the text only, without building the PDF first")
+    ck.set_defaults(func=cmd_check)
+
+    fx = sub.add_parser("fix", help="fix the issues that need no model: things that don't fit the page, venue rules")
     fx.add_argument("project")
     fx.set_defaults(func=cmd_fix)
 

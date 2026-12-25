@@ -10,19 +10,15 @@ import shutil
 import time
 import zipfile
 
-from .. import fit, latex, locking
+from .. import latex, locking
 from .project import (
     MAX_TEXT,
     WorkspaceError,
     _abs,
     _all_files,
-    _all_or_nothing,
-    _commit,
-    _event,
     _hidden,
     _paper,
     _pdf_for,
-    _put_files,
     _read,
     _snapshot,
     is_text,
@@ -384,31 +380,6 @@ def compile_run(run: str) -> dict:
                 state["pdf_version"] = version
             save_state(run, state)
     return summary(run)
-
-
-FIX_DIR = "fix"
-
-
-def fix_layout(run: str) -> dict:
-    """Fix what LaTeX measured and needs no model: figures and tables wider than their column or taller than the page,
-    long names that can't break, invisible characters, doubled captions. Tries it on a copy, keeps only what makes the
-    PDF better, and saves it as one new version. Returns the project summary with "fixed", what was done."""
-    main, texts = load_state(run)["main"], _snapshot(run)
-    first = compile_staged(run, main, {}, name=FIX_DIR)
-    changes, _, done = fit.settle(texts, main, _paper(run), first, lambda new: compile_staged(
-        run, main, {rel: text for rel, text in new.items() if text != texts[rel]}, name=FIX_DIR))
-    if not changes:
-        raise WorkspaceError("Nothing here can be fixed automatically. Each problem says what to change.", 409)
-    with locking.project_lock(run):
-        if _snapshot(run) != texts:
-            raise WorkspaceError("The paper changed while the fixes were tried, so nothing was written. Try again.", 409)
-        state = load_state(run)
-        with _all_or_nothing(run, "fix the layout", list(changes)):
-            _put_files(run, changes)
-            n = _commit(run, state, f"Layout: {done[0]}" + (f" and {len(done) - 1} more" if len(done) > 1 else ""))
-            _event(state, f"Layout fixed (version {n}): {'; '.join(done)}.", n)
-            save_state(run, state)
-    return {**compile_run(run), "fixed": done}
 
 
 def build_zip(run: str) -> str:

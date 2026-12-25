@@ -7,10 +7,15 @@ A problem is {"cause", "kind", "what", "fix", "file", "line", "auto"}:
 - auto: PaperScriptor can fix it without a model (see fit.py).
 LaTeX says most of this only in its log: a figure that covers the next column is not an error for LaTeX."""
 
+import hashlib
 import os
 import re
 
 INVISIBLE = "\u00ad\u200b\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2060\u2066\u2067\u2068\u2069\ufeff"
+PACKAGE_OF = (("booktabs", r"\\(?:top|mid|bottom|cmid)rule\s"), ("graphicx", r"\\includegraphics\s"), ("multirow", r"\\multirow\s"),
+              ("amsmath", r"\\(?:text|eqref|operatorname|dfrac|tfrac|boldsymbol)\s"), ("amssymb", r"\\(?:mathbb|geqslant|leqslant|checkmark)\s"),
+              ("hyperref", r"\\(?:href|autoref)\s"), ("url", r"\\url\s"), ("xcolor", r"\\(?:textcolor|color|definecolor)\s"),
+              ("cleveref", r"\\[cC]ref\s"), ("subcaption", r"\\(?:subcaption|subfloat)\s"), ("siunitx", r"\\(?:SI|qty|num|si)\s"))
 TWO_CAPTIONS = re.compile(r"\\caption\s*(?:\[[^\]]*\])?\{\s*\\caption\s*(?:\[[^\]]*\])?\{")
 WIDE_PT = 5.0     # smaller overhangs (under 2 mm) are normal in LaTeX and can't be seen
 _FILE = re.compile(r"[^\s()<>{}\[\]\"]+\.(?:tex|bbl|bib|sty|cls|def|cfg|clo|aux|out|toc|fd|ldf|lof|lot|ltx|dfu|mkii|brf|code)\b|"
@@ -81,12 +86,21 @@ def _named(env: str, block: str) -> str:
     return f"The {word}" + (f" \"{label.group(1)}\"" if label else "")
 
 
+def _about(block: str) -> str:
+    """What tells a float from the others: its label, else its caption or its first words."""
+    m = re.search(r"\\label\{([^}]+)\}", block) or re.search(r"\\caption(?:\[[^\]]*\])?\{(.{1,60})", block)
+    return m.group(1) if m else " ".join(re.sub(r"\\begin\{[^}]*\}(?:\[[^\]]*\])?", "", block).split())[:60]
+
+
 def _mm(points: str) -> str:
     return f"{max(1, round(float(points) * 0.3515))} mm"
 
 
-def problem(cause, kind, what, fix, file=None, line=None, auto=False, **more) -> dict:
-    return {"cause": cause, "kind": kind, "what": what, "fix": fix, "file": file, "line": line, "auto": auto, **more}
+def problem(cause, kind, what, fix, file=None, line=None, auto=False, name="", **more) -> dict:
+    """name: what the problem is about (a label, a key), so that it is the same problem after the text around it moved."""
+    key = "|".join((cause, "wide" if kind == "tall" else kind, file or "", name or what))
+    return {"id": hashlib.sha256(key.encode()).hexdigest()[:10], "cause": cause, "kind": kind, "what": what, "fix": fix,
+            "file": file, "line": line, "auto": auto, **more}
 
 
 def _too_big(log: str, main: str, read) -> list[dict]:
@@ -143,7 +157,7 @@ def _too_big(log: str, main: str, read) -> list[dict]:
                 fix = ("Let the long name break over two lines." if auto else
                        "Reword it, or put a long web address or file path in \\url{...} or \\path{...}.")
         out.append(problem("paper", "tall" if tall else "wide", what, fix, rel, first if env else at, auto, by=by,
-                           place=[rel, first, last]))
+                           place=[rel, first, last], name=_about(block)))
     return out
 
 
@@ -176,6 +190,10 @@ def _of_error(e: dict, engine: str | None) -> dict:
         return problem("paper", "command", f"LaTeX doesn't know the environment {m.group(1)}.",
                        "The package that defines it isn't loaded at the top of the main file, or the name is wrong.", **where)
     if "Undefined control sequence" in msg:
+        known = next((q for q, rx in PACKAGE_OF if re.search(rx, near + " ")), "")
+        if known:
+            return problem("paper", "command", f"The paper uses a command of the package {known} without loading it.",
+                           f"Add \\usepackage{{{known}}} at the top of the main file.", auto=True, name="package " + known, **where)
         names = re.findall(r"\\[A-Za-z@]+", near)
         return problem("paper", "command", "LaTeX doesn't know the command" + (f" {names[-1]}" if names else " used here") + ".",
                        "The package that defines it isn't loaded at the top of the main file, or the name is wrong.", **where)
@@ -183,7 +201,12 @@ def _of_error(e: dict, engine: str | None) -> dict:
         return problem("setup", "font", f"A font can't be loaded: {msg[:200]}", get, **where)
     if "xdvipdfmx" in msg:
         return problem("setup", "engine", msg[:500], "The text above names the file or font that stopped the PDF.", **where)
-    plain = {"Missing $ inserted": "Math is used outside $...$, or a _ or ^ in normal text needs a backslash.",
+    m = re.search(r"Command (\\\S+) unavailable in encoding", msg)
+    if m:
+        return problem("paper", "command", f"The accent {m.group(1)} can't be printed with this font encoding.",
+                       "Add \\usepackage[T1]{fontenc} at the top of the main file.", auto=True, name="package fontenc", **where)
+    plain = {"Missing \\begin{document}": "There is text before \\begin{document}: move it below or delete it.",
+             "Missing $ inserted": "Math is used outside $...$, or a _ or ^ in normal text needs a backslash.",
              "Extra }": "There is a } too many, or a { is missing before it.",
              "Missing }": "A { is never closed.", "Runaway argument": "A { is never closed.",
              "Misplaced alignment tab": "An & in normal text needs a backslash: \\&.",
@@ -269,10 +292,16 @@ def of_compile(res: dict, log: str, paper_dir: str, main: str) -> list[dict]:
     log = unwrapped(log)
     used = {m.group(1) for m in re.finditer(r"\((?:\./)?([\w./-]+\.tex)\b", log)} | {main}
     texts = {rel: text for rel in sorted(used, key=lambda r: r != main) if (text := read(rel)) is not None}
+
+    def bibs() -> dict[str, str]:
+        names = [n for n in sorted(os.listdir(paper_dir)) if n.lower().endswith(".bib")] if os.path.isdir(paper_dir) else []
+        return {n: t for n in names if (t := read(n)) is not None}
     out = _of_errors(res["errors"], engine, texts, lambda rel: os.path.isfile(os.path.join(paper_dir, *rel.split("/"))))
     done = {p["what"] for p in out if p["kind"] == "character"}
-    for ch in dict.fromkeys(m.group(1) for m in _LOST_CHAR.finditer(log)):
+    for ch in dict.fromkeys(m.group(1) for m in _LOST_CHAR.finditer(re.sub(r"(?m)^Missing character: .*nullfont.*$", "", log))):
         where = _find(ch, texts)
+        if not where["file"]:
+            where = _find(ch, bibs())
         if where["file"] and (p := _bad_char(ch, where))["what"] not in done:   # characters of packages don't matter
             out.append(p)
     fonts = res.get("fonts") or []
@@ -303,6 +332,13 @@ def of_compile(res: dict, log: str, paper_dir: str, main: str) -> list[dict]:
     for p in out:
         if p["line"] and not p["file"]:     # Tectonic names no file for the main one
             p["file"] = main
+        if (p["file"] or "").endswith(".bbl"):     # BibTeX writes that file: the place to change is in the .bib
+            ch = re.search(r"\(U\+([0-9A-F]+)\)", p["what"])
+            p.update(_find(chr(int(ch.group(1), 16)), bibs()) if ch else {"file": None, "line": None})
+            if not p["file"]:
+                p["what"] = "In the reference list: " + p["what"]
+    if len(out) > 1:                        # LaTeX's last words after an error say nothing new
+        out = [p for p in out if not re.search(r"^Emergency stop|Fatal error occurred", p["what"])] or out[:1]
     if not res["pdf"] and not out:
         out.append(problem("setup", "engine", f"No PDF was made. The engine's last message: {res['message']}",
                            "Compile again. If it stays, reinstall the LaTeX engine."))
@@ -340,7 +376,7 @@ def explained(message: str) -> str:
     return f"{message} (Cause: {CAUSES[p['cause']]}. {p['fix']})" if p else message
 
 
-CAUSES = {"setup": "Your setup", "paper": "Paper", "model": "AI model", "service": "Online service", "app": "PaperScriptor"}
+CAUSES = {"setup": "Your setup", "paper": "Paper", "venue": "Venue rule", "model": "AI model", "service": "Online service", "app": "PaperScriptor"}
 
 
 def verdict(problems: list[dict]) -> str:
