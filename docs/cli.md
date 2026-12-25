@@ -20,6 +20,9 @@ paperscriptor import my-overleaf-project.zip
 paperscriptor ask last "Shorten the abstract to 150 words" --diff
 paperscriptor ask last "Add citations for efficient attention" --file sections/intro.tex
 paperscriptor ask last "Address these comments" --attach reviews.pdf
+paperscriptor reviews last add reviews.pdf              # read the reviews, one entry per point
+paperscriptor reviews last answer 3 --say "we disagree, see Table 2"   # without a number: all open points
+paperscriptor reviews last letter -o response.tex       # or .md for OpenReview
 paperscriptor compile last --main supplementary.tex
 paperscriptor check last                 # what is wrong with the paper and its venue's rules; exit code 1 if anything must be fixed
 paperscriptor fix last                   # fix what needs no model: wide figures, hidden characters, missing packages, changed margins

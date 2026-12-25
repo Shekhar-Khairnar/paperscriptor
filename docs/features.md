@@ -155,6 +155,25 @@ how to fix it. It also names the cause: your setup (a missing font), the paper, 
 
 Passing these checks doesn't replace the venue's own submission check.
 
+## Answer the reviewers
+
+Paste the reviews in the **Reviews** tab (or add them from a PDF, Word or text file). Each point becomes one entry, with
+the reviewer's own words, your reply and its status.
+
+- **No sentence gets lost.** The text is split into passages by code; the model only says which passages ask for
+  something. The others are listed under "nothing to answer", and one click makes a point of any of them.
+- **Write the reply** answers one point and, where the point asks for it, changes the paper. The change goes through the
+  chat with all of its checks, so you see it, compile it and undo it there. You can tell the model what to say ("we
+  disagree, see Table 2"), write replies yourself, or let it answer all open points.
+- **Each reply is checked against the project:** a change that isn't in the paper (also when you undo it later), a number
+  that no result gives, a new experiment without new results, a source that isn't in your bibliography.
+- **What only you can give is named.** If a point needs an experiment or a decision, the reply says what is true today
+  and the point is marked "Needs you".
+- **The letter** is saved as Markdown (OpenReview) or LaTeX (journals), with the places that changed. **Copy** takes the
+  answer to one reviewer, with its length in characters.
+
+The reviews are confidential, so they are kept outside the paper's files and never go into the exported `.zip`.
+
 ## Edit in the browser
 
 Works with any LaTeX project, including Overleaf downloads.

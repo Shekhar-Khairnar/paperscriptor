@@ -45,6 +45,7 @@ templates also come from PaperOrchestra. This project is not affiliated with Goo
 | 📊 **Figures and tables from your results** | Drawn at the column's width with 95% intervals over your seeds, and updated together with the text after a rerun. |
 | ✅ **Venue rules checked** | An Issues tab shows which rules of CVPR, ICLR or Nature the paper breaks, where, and how to fix each one. Many are fixed with one click. |
 | 📐 **Follows a writing guide** | Pick a house style and every step keeps to it: structure, citation use, wording, numbers. Built in: a guide adapted from [Zhuang Liu's lab at Princeton](https://github.com/zlab-princeton-internal/writing-guide). Add your own as a `.md` file. |
+| 🗣️ **Answers reviewers** | Each point gets its reply and its change in the paper. A reply that claims a change, a number or an experiment that isn't there is flagged. |
 | 💬 **Edit by chatting** | "Shorten the abstract", "address reviewer 2", "add citations here": it edits several files at once and shows the diff. |
 | 📄 **A full LaTeX editor** | File tree, code editor, live PDF, double-click the PDF to jump to the source, versions and undo. |
 | 🔒 **Private by design** | Runs on `127.0.0.1`. Use local models through Ollama, and **offline mode** keeps your paper, notes and results on this computer (the page still loads its editor scripts and fonts from public servers). Or use cloud models at about **$0.10** per paper. |
