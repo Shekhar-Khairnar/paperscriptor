@@ -138,6 +138,18 @@ def _diagrams(folder: str) -> list[dict]:
     return out
 
 
+def _room(name: str, texts: dict[str, str]) -> str:
+    """The width the paper has for this diagram: a column or the page (figure*) in a two-column paper, else the text. Empty: not placed yet."""
+    papers = [re.sub(r"(?<!\\)%.*", "", t) for p, t in texts.items() if p.endswith(".tex")]
+    if not any(fit.two_columns(t) for t in papers if "\\documentclass" in t):
+        return "text" if any("\\documentclass" in t for t in papers) else ""
+    for t in papers:
+        for m in re.finditer(r"\\begin\{figure(\*?)\}(.*?)\\end\{figure\1\}", t, re.S):
+            if re.search(rf"[{{/]{re.escape(name)}(?:\.pdf)?\s*\}}", m.group(2)):
+                return "full" if m.group(1) else "column"
+    return ""
+
+
 def described(new: dict[str, str], old: dict[str, str]) -> list[str]:
     """Turn the diagrams a model described into .drawio files, in place. Returns notes for the author."""
     notes = []
@@ -145,10 +157,12 @@ def described(new: dict[str, str], old: dict[str, str]) -> list[str]:
         text = new.pop(path)
         target = path[:-len(DESCRIBED)] + DIAGRAM
         try:
-            new[target], width, said = diagrams.make(_spec(text))
+            spec, room = _spec(text), _room(posixpath.basename(target)[:-len(DIAGRAM)], new)
+            if room and not (room == "text" and spec.get("width") == "column"):
+                spec["width"] = room              # the figure it stands in decides, not the model
+            new[target], width, said = diagrams.make(spec)
             notes += said
-            if width == "full" and not any(re.search(r"\\begin\{figure\*\}(?:(?!\\end\{figure).)*" + re.escape(posixpath.basename(target)[:-len(DIAGRAM)]), t, re.S)
-                                           for p, t in new.items() if p.endswith(".tex")):
+            if width == "full" and not room:
                 notes.append(f"{posixpath.basename(target)} is as wide as the page: use figure* in a two-column paper.")
         except charts.SpecError as e:
             notes.append(f"The diagram {target} wasn't made: {e}")

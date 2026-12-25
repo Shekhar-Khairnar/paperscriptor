@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import uuid
@@ -240,4 +241,20 @@ said = ws.call("write_file", {"path": "figures/x.diagram.json", "content": json.
 assert said.startswith("Drew figures/x.drawio") and "figures/x.drawio" in ws.files and "figures/x.diagram.json" not in ws.files, said
 said = ws.call("write_file", {"path": "figures/y.diagram.json", "content": "{\"nodes\": [{\"id\": 1}]}"})
 assert said.startswith("Error: ") and "needs an \"id\" and a \"label\"" in said and "figures/y.drawio" not in ws.files, said
+# ---- the figure a diagram stands in decides its width, also when the model says something else ----
+row = {"nodes": [{"id": str(i), "label": f"Step number {i}"} for i in range(6)], "edges": [{"from": str(i), "to": str(i + 1)} for i in range(5)], "direction": "right"}
+
+
+def width_in(head: str, env: str, **more) -> tuple[str, list]:
+    tex = f"{head}\n\\begin{{document}}\n\\begin{{{env}}}\n\\includegraphics{{figures/m.pdf}}\n\\caption{{x}}\n\\end{{{env}}}\n\\end{{document}}\n" if env else head
+    files = {"main.tex": tex, "figures/m.diagram.json": json.dumps({**row, **more})}
+    notes = live.described(files, {})
+    return re.findall(r'<diagram [^>]*name="(\w+)"', files["figures/m.drawio"])[0], notes
+
+
+TWO, ONE = "\\documentclass[twocolumn]{article}", "\\documentclass{article}"
+assert width_in(TWO, "")[0] == "full" and "use figure*" in width_in(TWO, "")[1][0]          # not placed yet: the author hears about it
+assert width_in(TWO, "figure") == width_in(TWO, "figure", width="full") == ("column", [])
+assert width_in(TWO, "figure*") == width_in(TWO, "figure*", width="column") == ("full", [])
+assert width_in(ONE, "figure") == width_in(ONE, "figure", width="full") == ("text", []) and width_in(ONE, "figure", width="column")[0] == "column"
 print("ALL DIAGRAM TESTS PASSED")
