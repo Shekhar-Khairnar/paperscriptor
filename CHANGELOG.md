@@ -1,6 +1,42 @@
 # Changelog
 
-## Unreleased
+## 2.1.0 (2026-12-25)
+
+This version completes version 2. It looks for the problems that keep a paper from being submitted: format, venue
+rules, figures, sources, missing experiments. It also draws figures from your results and helps you answer reviews.
+
+### Issues and venue rules
+
+- New **Issues** tab: every problem says what is wrong, where, and how to fix it, and names the cause (your setup,
+  the paper, a venue rule or the AI model). Many have a **Fix** button.
+- The rules of CVPR, ICLR and Nature are checked: page limit, margins, fonts, anonymity, required sections and more.
+  Each rule quotes its sentence from the guidelines. Also as `paperscriptor check`.
+- Figures and tables that are too wide or too tall are made to fit before the PDF is built, so they no longer run into
+  the other column.
+
+### Figures, tables and diagrams
+
+- Figures and tables drawn from your results, with 95% intervals over repeated runs. A rerun updates the text, the
+  tables and the figures in one step.
+- Diagrams of a method or a pipeline from a chat request. They are draw.io files: **Edit in draw.io** opens them in
+  the browser, and the paper follows.
+
+### Is the claim true?
+
+- A difference between two results is tested over your seeds, folds or runs, and a claim the runs can't support is
+  listed.
+- **Sources:** retracted and corrected papers are found with Crossref, and each sentence is compared with the abstract
+  of the paper it cites.
+- **Missing experiments:** gaps in the results and claims without an experiment, with a plan of the runs as rows for
+  your results file. Also as `paperscriptor gaps`.
+- A table row that the results file doesn't know is no longer compared with another model's result.
+
+### Reviews
+
+- New **Reviews** tab: paste the reviews, and each point gets its reply and its change in the paper. A reply that
+  claims a change, a number or an experiment that isn't there is flagged.
+
+### Format
 
 - The template's front matter (class, packages, title layout, authors) is kept by code after every writing step, so
   small local models can't break a venue's format. A format check lists what was repaired and what is left to you.

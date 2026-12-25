@@ -134,7 +134,7 @@ If PaperScriptor helps your work, please cite it, and star ⭐ the repo so other
   author  = {Khairnar, Shekhar Madhav},
   title   = {PaperScriptor: a local web app and CLI for writing and editing LaTeX research papers with LLMs},
   year    = {2026},
-  version = {2.0.0}
+  version = {2.1.0}
 }
 ```
 
