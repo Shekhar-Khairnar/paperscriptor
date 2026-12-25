@@ -27,6 +27,7 @@ SERVICES = {
                       "your notes, results, figures, the paper and your chat requests"),
     "literature": ("Reference check", "api.semanticscholar.org and api.openalex.org",
                    "titles of the papers the model suggests (and your API keys for these services)"),
+    "crossref": ("Retraction check", "api.crossref.org", "titles and DOIs of the papers you cite (and CROSSREF_MAILTO, if you set it)"),
     "web_search": ("Web search for papers", "openrouter.ai (web search plugin)", "search queries about your topic"),
     "prices": ("Model price list", "openrouter.ai", "nothing about you or your paper (a public list)"),
     "trackers": ("Experiment trackers", "api.wandb.ai (or the W&B server you are logged in to)",

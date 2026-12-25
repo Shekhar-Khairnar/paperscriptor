@@ -1,7 +1,7 @@
 """Reference checks with fake Semantic Scholar / OpenAlex responses (no network). Run: python tests/test_references.py"""
 import os, sys, tempfile, time, types
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from paperscriptor import llm, references
+from paperscriptor import config, llm, references
 
 references.time = types.SimpleNamespace(sleep=lambda s: None, time=time.time)
 
@@ -24,6 +24,11 @@ OA_LIMITED = {"on": False}
 
 
 def fake_get(url, headers=None, params=None, timeout=None):
+    if "crossref" in url:
+        if params:                              # a search by title
+            return R(200, {"message": {"items": []}})
+        return R(200, {"message": {"DOI": url.split("/works/")[1], "title": ["Withdrawn Result" if "bad" in url else "Long Abstract Paper"],
+                                   "updated-by": [{"type": "retraction", "source": "retraction-watch"}] if "bad" in url else []}})
     if "openalex" in url:
         return R(429, {}) if OA_LIMITED["on"] else R(200, {"results": []})
     hit = S2.get(params["query"])
@@ -32,6 +37,7 @@ def fake_get(url, headers=None, params=None, timeout=None):
 
 
 references.requests.get = fake_get
+config.RUNS_DIR = tempfile.mkdtemp()          # Crossref's answers are kept there
 job = llm.Job("r", tempfile.mkdtemp())
 cfg = {"cutoff": "2026-11", "s2_api_key": "k", "openalex_api_key": ""}
 
@@ -70,6 +76,12 @@ p, src = check("Only A Tldr Here")
 assert references.record(p, src, "k")["abstract_from"] == "Semantic Scholar TLDR"
 p, src = check("No Abstract At All In This Journal")
 assert references.record(p, src, "k")["abstract_from"] is None
+# a retracted paper can't be cited: not by the pipeline, not by the chat
+assert rec["crossref"]["status"] == "none_found"
+S2["Withdrawn Result"] = {"title": "Withdrawn Result", "year": 2020, "abstract": "Strong.", "authors": [], "externalIds": {"DOI": "10.1234/bad"}}
+st = {"s2_down": False, "s2_streak": 0, "oa_down": False}
+assert references.verify_paper("Withdrawn Result", None, cfg, st, job) == (None, None) and st["last"] == "retracted"
+assert references.verify_paper("Withdrawn Result", None, cfg, st, job, notices=False)[0]
 # why a title wasn't verified
 st = {"s2_down": False, "s2_streak": 0, "oa_down": False}
 assert references.verify_paper("A Paper That Does Not Exist", None, cfg, st, job) == (None, None) and st["last"] == "not_found"

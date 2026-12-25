@@ -1208,17 +1208,18 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     b.hidden = !n; b.textContent = n || ""; b.title = n ? `${n} to fix before submission` : "";
     $("isTabSr").textContent = n ? `, ${n} to fix` : "";
     const busy = !!is.busy;
-    for (const x of ["isFixAll", "isReview", "isGuideSave", "isCompile"]) $(x).disabled = busy;
+    for (const x of ["isFixAll", "isReview", "isSources", "isGuideSave", "isCompile"]) $(x).disabled = busy;
     $("isVersion").querySelectorAll("button").forEach(x => { x.disabled = busy; x.setAttribute("aria-pressed", String(d?.version === x.dataset.version)); });
     const list = $("isList"); list.innerHTML = "";
     if (busy) $("isSummary").textContent = is.busy;
-    if (!d) { for (const x of ["isVersion", "isStale", "isGuide", "isFixAll", "isReview"]) $(x).hidden = true; $("isVenue").textContent = ""; return; }
+    if (!d) { for (const x of ["isVersion", "isStale", "isGuide", "isFixAll", "isReview", "isSources", "isSrc"]) $(x).hidden = true; $("isVenue").textContent = ""; return; }
     $("isVenue").textContent = d.venue || "No venue rules yet";
     $("isVersion").hidden = !d.version;
     $("isStale").hidden = d.compiled || !ed.data?.latex.engine;
     $("isFixAll").hidden = !d.fixable; $("isFixAll").textContent = `Fix ${d.fixable} automatically`;
     $("isReview").hidden = !d.guidelines; $("isReview").textContent = d.reviewed ? "Check the writing again" : "Check the writing";
     $("isGuide").hidden = d.builtin;
+    isRenderSources(d.sources);
     $("isGuideNote").textContent = d.guidelines ? "Saved. Paste new text to replace them."
       : "PaperScriptor has no rules for this venue. With its guidelines, Check the writing reads the rules from them.";
     if (!busy) {
@@ -1230,6 +1231,24 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       $("isSummary").textContent = head + pages + (d.verdict ? ` ${d.verdict}` : "");
     }
     for (const i of d.issues) list.appendChild(isItem(i));
+  }
+  // every sentence that cites something, with the words of the source that decide it
+  const SRC_VERDICT = { supports: "Supported", partly: "Says less", contradicts: "Says the opposite", unrelated: "Another topic", unclear: "Not in the abstract", no_abstract: "No abstract", "": "Not checked" };
+  function isRenderSources(s) {
+    const n = s?.counts || {}, all = s?.places.length || 0;
+    $("isSources").hidden = !all; $("isSources").textContent = s?.checked ? "Check the sources again" : "Check the sources";
+    $("isSrc").hidden = !s?.checked; if (!s?.checked) return;
+    const read = (n.unclear || 0) + (n.no_abstract || 0);
+    $("isSrcSum").textContent = `Sources: ${n.supports || 0} of ${isPlural(all, "citation")} supported by the abstract` + (read ? `, ${read} to check in the paper itself` : "") + (n.new ? `, ${n.new} not checked` : "");
+    const ul = $("isSrcList"); ul.innerHTML = "";
+    const order = ["contradicts", "unrelated", "partly", "unclear", "no_abstract", "", "supports"];
+    for (const p of [...s.places].sort((a, b) => order.indexOf(a.verdict) - order.indexOf(b.verdict))) {
+      const li = document.createElement("li"), top = document.createElement("span"), what = document.createElement("b"), go = makeBtn(`${p.file}:${p.line}`, () => openFile(p.file, { line: p.line, quiet: isSmall() }));
+      what.textContent = SRC_VERDICT[p.verdict]; go.className = "ev-rf-where"; top.append(what, ` · ${p.key} `, go); li.appendChild(top);
+      const t = document.createElement("span"); t.textContent = p.text; li.appendChild(t);
+      if (p.quote) { const q = document.createElement("blockquote"); q.className = "is-rule"; q.textContent = p.quote; li.appendChild(q); }
+      ul.appendChild(li);
+    }
   }
   function isItem(i) {
     const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -1267,6 +1286,16 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   $("isReview").addEventListener("click", () => isRun("The model is reading the paper against the guidelines…", async () => {
     const d = await api("/issues/review", { model: $("edModel").value.trim(), reasoning: $("edReasoning").value, api_key: $("api_key").value.trim() || store.get("api_key") || "" });
     if (d.cost) { ed.data.cost += d.cost; renderEditor(); }
+  }));
+  $("isSources").addEventListener("click", () => isRun("Looking up the cited papers…", async id => {
+    const tick = setInterval(async () => {      // what it is doing: a long list takes a minute or two
+      const s = await apiGet("/chat/status").catch(() => ({}));
+      if (is.busy && ed.id === id && s.busy) $("isSummary").textContent = is.busy = s.stage;
+    }, 1200);
+    try {
+      const d = await api("/sources", { model: $("edModel").value.trim(), reasoning: $("edReasoning").value, api_key: $("api_key").value.trim() || store.get("api_key") || "" });
+      if (d.cost) { ed.data.cost += d.cost; renderEditor(); }
+    } finally { clearInterval(tick); }
   }));
   $("isGuide").addEventListener("submit", e => {
     e.preventDefault();

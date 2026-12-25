@@ -1266,6 +1266,21 @@ def project_review_rules(pid: str, body: ReviewBody):
     return _ws(workspace.review_rules, _run(pid), body.model.strip() or DEFAULT_WRITER, key, body.reasoning)
 
 
+def _asked(body: ReviewBody) -> tuple[str, str, str]:
+    return body.model.strip() or DEFAULT_WRITER, body.api_key.strip() or os.environ.get("OPENROUTER_API_KEY", ""), body.reasoning
+
+
+class SourcesBody(ReviewBody):
+    ask: bool = True         # compare the sentences with the abstracts (needs a model)
+
+
+@app.post("/api/projects/{pid}/sources")
+def project_sources(pid: str, body: SourcesBody):
+    """Look up the cited papers: retracted? does each support the sentence that cites it?"""
+    model, key, reasoning = _asked(body)
+    return _ws(workspace.sources.check, _run(pid), model if body.ask else "", key, reasoning)
+
+
 class ReviewsBody(ReviewBody):
     text: str = ""
     note: str = ""           # what the author wants the reply to say
@@ -1276,10 +1291,6 @@ class PointBody(BaseModel):
     reply: str | None = None
     ask: str | None = None
     done: bool | None = None
-
-
-def _asked(body: ReviewBody) -> tuple[str, str, str]:
-    return body.model.strip() or DEFAULT_WRITER, body.api_key.strip() or os.environ.get("OPENROUTER_API_KEY", ""), body.reasoning
 
 
 @app.get("/api/projects/{pid}/reviews")

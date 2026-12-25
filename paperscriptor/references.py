@@ -10,7 +10,7 @@ import time
 
 import requests
 
-from . import net
+from . import crossref, journal, net
 from .llm import Cancelled
 
 
@@ -174,7 +174,28 @@ def _strong_title(asked: str, found: str) -> bool:
     return difflib.SequenceMatcher(None, _norm(asked), _norm(found)).ratio() >= 0.9
 
 
-def verify_paper(title, year_hint, cfg, state, job):
+def verify_paper(title, year_hint, cfg, state, job, notices=True):
+    """(paper, source_name) of the paper with this title, or (None, None) with the reason in state["last"]. With notices,
+    a paper that Crossref lists as retracted is refused, so it can't be cited."""
+    paper, source = _find_paper(title, year_hint, cfg, state, job)
+    doi = _doi((paper.get("externalIds") or {}).get("DOI")) if paper else ""
+    if paper and notices and net.allows("crossref"):
+        about = {"title": paper["title"], "year": paper.get("year"), "doi": doi, "authors": [a["name"] for a in paper.get("authors") or [] if a.get("name")]}
+        try:
+            block = crossref.check_record(about, state.setdefault("crossref", crossref.Client(job)), sure=False)
+        except Cancelled:
+            raise
+        except Exception:        # an odd answer must not end a run: the paper stays, unchecked
+            return paper, source
+        if block["status"] == "retracted":
+            state["last"] = "retracted"
+            job.log(f"  Not used, because it was retracted: {paper['title']}")
+            return None, None
+        paper = {**paper, "crossref": block}
+    return paper, source
+
+
+def _find_paper(title, year_hint, cfg, state, job):
     """Semantic Scholar first; OpenAlex when S2 finds nothing, lacks an abstract, or is rate-limiting.
     A paper found without any abstract is still kept when its title matches almost exactly (it exists;
     the writer just gets less context). Returns (paper, source_name) or (None, None).
@@ -231,6 +252,7 @@ WHY_UNRESOLVED = {
     "unavailable": "Semantic Scholar and OpenAlex were unavailable",
     "weak_title": "only a paper with a different title and no abstract was found",
     "title_mismatch": "the paper found has a different title",
+    "retracted": "the paper was retracted",
 }
 
 
@@ -258,7 +280,7 @@ def record(paper: dict, source: str, key: str, asked: str = "", year_hint=None) 
         "abstract": abstract,
         "abstract_from": (paper.get("abstract_from") or source) if abstract else None,
         "citation_count": paper.get("citationCount") or 0,
-        "source": source, "retrieved": datetime.date.today().isoformat(),
+        "source": source, "retrieved": datetime.date.today().isoformat(), "crossref": paper.get("crossref"),
     }
 
 
@@ -290,7 +312,7 @@ def save_library(run: str, papers=(), unresolved=()) -> dict:
     tmp = os.path.join(run, LIBRARY_FILE + ".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(lib, f, indent=1, ensure_ascii=False)
-    os.replace(tmp, os.path.join(run, LIBRARY_FILE))
+    journal.patiently(os.replace, tmp, os.path.join(run, LIBRARY_FILE))
     return lib
 
 

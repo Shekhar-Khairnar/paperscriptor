@@ -645,7 +645,7 @@ def chat_status(run: str) -> dict:
     job = _busy.get(os.path.basename(run))
     if not job:
         return {"busy": False}
-    text = job.partial or ""
+    text = getattr(job, "partial", "")      # only a chat shows the reply while it is written
     stage = job.stage
     if stage.startswith("Writing") and "<<<<<<< FIND" in text:
         stage = "Choosing papers to look up…"

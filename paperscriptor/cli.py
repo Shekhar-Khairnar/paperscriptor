@@ -414,6 +414,20 @@ def cmd_reviews(args):
     return 0
 
 
+def cmd_sources(args):
+    run, model = resolve(args.project), "" if args.no_model else args.model or config.DEFAULT_WRITER
+    d = with_progress(run, lambda: workspace.sources.check(run, model, need_key(args, model) if model else "", args.reasoning))
+    if args.json:
+        print(json.dumps(d, indent=2, ensure_ascii=False))
+        return 0
+    n, found = d["counts"], [i for i in workspace.list_issues(run)["issues"] if i["kind"] in ("retracted", "source", "support")]
+    for i in found:
+        print(f"  {'MUST  ' if i['level'] == 'must' else 'should'} {i['file']}, line {i['line']}: {i['what']}\n         {i['fix']}")
+    print(f"{len(d['places'])} citations: " + (f"{n['supports']} supported by the abstract, {n['unclear']} not settled by it, " if model else "")
+          + f"{n['no_abstract']} without an abstract. {len(found)} to look at." + (f" Cost ${d['cost']:.4f}." if d["cost"] else ""))
+    return 1 if any(i["level"] == "must" for i in found) else 0
+
+
 def cmd_ask(args):
     run = resolve(args.project)
     attachments = [{"name": os.path.basename(p), "text": read_doc(p)} for p in args.attach or []]
@@ -911,6 +925,14 @@ def build_parser() -> argparse.ArgumentParser:
     rv.add_argument("--model", help=f"model to use (default {config.DEFAULT_WRITER}); ollama/<model> runs locally")
     rv.add_argument("--reasoning", choices=EFFORT_CHOICES, default="default", help=EFFORT_HELP)
     rv.set_defaults(func=cmd_reviews)
+
+    so = sub.add_parser("sources", help="check the cited papers: retracted? does the abstract say what your sentence says?")
+    so.add_argument("project")
+    so.add_argument("--no-model", action="store_true", help="look for retractions and wrong DOIs only")
+    so.add_argument("--json", action="store_true", help="print every citation with its verdict as JSON")
+    so.add_argument("--model", help=f"model to use (default {config.DEFAULT_WRITER}); ollama/<model> runs locally")
+    so.add_argument("--reasoning", choices=EFFORT_CHOICES, default="default", help=EFFORT_HELP)
+    so.set_defaults(func=cmd_sources)
 
     c = sub.add_parser("compile", help="compile the paper to PDF")
     c.add_argument("project")
