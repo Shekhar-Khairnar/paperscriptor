@@ -2128,7 +2128,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     return "";
   }
   function evEl(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
-  function evJump(a) {
+  function evPlaceBtn(a) {
     const b = evEl("button", "ev-rf-where", `${a.path}, line ${a.line}`); b.type = "button";
     b.title = "Show it in the source";
     b.addEventListener("click", () => openFile(a.path, { line: a.line }));
@@ -2189,7 +2189,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
         const lab = document.createElement("label"); lab.htmlFor = id; lab.className = "ev-rf-label";
         lab.append(evEl("span", "ev-rf-change", `${it.patch.old} → ${it.patch.new}`));
         if (it.related?.length) lab.append(evEl("span", "ev-rf-rel", " · same sentence as a statement to rewrite"));
-        const body = evEl("div", "ev-rf-body"); body.append(lab, evSentence(it.anchor, it.patch), evJump(it.anchor));
+        const body = evEl("div", "ev-rf-body"); body.append(lab, evSentence(it.anchor, it.patch), evPlaceBtn(it.anchor));
         row.append(c, body); fs.appendChild(row);
       }
       box.appendChild(fs);
@@ -2204,7 +2204,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       for (const x of checks) {
         const row = evEl("div", "ev-rf-item ev-rf-check");
         const body = evEl("div", "ev-rf-body");
-        body.append(evEl("span", "ev-rf-kind", x.kind), evSentence(x.anchor, null), evEl("p", "ev-note", x.why), evJump(x.anchor));
+        body.append(evEl("span", "ev-rf-kind", x.kind), evSentence(x.anchor, null), evEl("p", "ev-note", x.why), evPlaceBtn(x.anchor));
         row.appendChild(body); sec.appendChild(row);
       }
       box.appendChild(sec);
@@ -2231,7 +2231,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
         for (const e of rf.compileErrors) {
           const li = evEl("li", "");
           li.appendChild(evEl("span", "", e.message));
-          if (e.file && e.line) li.appendChild(evJump({ path: e.file, line: e.line }));
+          if (e.file && e.line) li.appendChild(evPlaceBtn({ path: e.file, line: e.line }));
           list.appendChild(li);
         }
         if (rf.compileErrors.length) st.appendChild(list);

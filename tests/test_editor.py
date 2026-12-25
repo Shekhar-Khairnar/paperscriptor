@@ -1,5 +1,5 @@
 """Editor tests (multi-file) with a mocked model and a mocked LaTeX engine (no network, no credits)."""
-import io, os, sys, shutil, tempfile, zipfile, json
+import io, os, re, sys, shutil, tempfile, zipfile, json
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ["OPENROUTER_API_KEY"] = "sk-or-test"
 from paperscriptor import config, latex, llm, pipeline, references, server, workspace
@@ -316,6 +316,11 @@ assert "image file" in latex._pdf_step_detail("error: something bad happened ins
 assert latex._pdf_step_detail("error: Undefined control sequence\n") == ""              # other failures: no change
 errs = latex._errors("", "warning: xdvipdfmx: Could not find font \"SourceSerif\".\nerror: something bad happened inside xdvipdfmx\n")
 assert "font it can't use" in errs[0]["message"], errs
+
+# two functions of the page with the same name: the second silently replaces the first
+with open(os.path.join(config.STATIC_DIR, "js", "app.js"), encoding="utf-8") as f:
+    names = re.findall(r"^  (?:async )?function (\w+)", f.read(), re.M)
+assert len(names) > 100 and len(names) == len(set(names)), sorted({n for n in names if names.count(n) > 1})
 
 shutil.rmtree(TMP, ignore_errors=True)
 print("\nALL EDITOR TESTS PASSED")
