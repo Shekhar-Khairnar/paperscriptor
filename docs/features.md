@@ -70,6 +70,11 @@ No model is used for these checks.
   precision shown. It finds swapped metrics, wrong signs and counts, validation values reported as test, wrong
   differences ("4%" vs "4 percentage points") and comparisons the results don't support ("outperforms"). When the
   context is unclear, it asks for review instead of guessing.
+- **Is this difference real?** Results with one row per seed, fold or run are read as repeats of one experiment.
+  "Outperforms" and "significantly" are then tested over the runs (a t-test, paired when both models have the same
+  seeds) and the finding shows the difference, its 95% interval and the p-value. A difference that can be chance goes
+  to review. A number that is the best run and not the mean is pointed out. With only a mean and a standard deviation
+  (a `std` or `f1_std` column, or "81.5 ± 1.2" in the paper's own table), a difference below the spread is flagged.
 - The same check refuses automatic fixes that would contradict your results, warns on chat edits that do, and runs
   on every finished paper (findings go to `TODO.md`).
 - **Check the paper against itself**, even without a results file. Numbers in the abstract and text are compared with
