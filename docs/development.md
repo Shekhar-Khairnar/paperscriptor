@@ -39,6 +39,7 @@ paperscriptor/
 ├── pagecheck.py       pages, fonts and overhangs in the PDF (pdfmeasure.py reads it)
 ├── charts.py          figures from the results: Vega-Lite, drawn by vl-convert
 ├── tables.py          LaTeX tables from the results
+├── diagrams.py        diagrams: layout, draw.io files and their drawing
 ├── net.py             network modes (offline, hybrid, cloud)
 ├── evidence/          results snapshots (SQLite per project): parsing, mappings, diffs
 ├── verification/      claims in the LaTeX source checked against the evidence and each other; results refresh

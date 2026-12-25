@@ -136,6 +136,20 @@ If you edit `tables/main.tex` by hand, the app leaves your version alone and say
 `order`, `names` (labels), `percent`, `decimals`, `width`, `height`, `colors`, `labels`, `style`, and `vega` for
 anything else that [Vega-Lite](https://vega.github.io/vega-lite/docs/) can do. Drawing works offline.
 
+## Diagrams
+
+Ask the chat for a drawing of your method, a pipeline or an architecture ("draw a diagram of our method and put it in
+the method section"). The model only names the boxes, groups and arrows. The app places them, so boxes don't overlap
+and arrows go around them, in the paper's column width and text size.
+
+- **It is a draw.io file.** The diagram is saved as `figures/NAME.drawio`, and the paper includes `figures/NAME.pdf`,
+  a vector drawing that the app makes before each compile.
+- **Edit in draw.io** opens draw.io's own editor in a window. **Save & Exit** saves a new version and compiles the
+  paper. The editor runs in your browser and is loaded from embed.diagrams.net, so it needs the internet. Offline,
+  download the file, change it in the draw.io desktop app and upload it again.
+- **Your own draw.io files** work too: upload one to the project and include its PDF. Shapes that the app can't draw
+  are named in the preview. If you export the PDF from draw.io yourself, the app leaves your PDF alone.
+
 ## Venue rules and issues
 
 The **Issues** tab lists what stands between the paper and its submission. Each issue says what is wrong, where, and

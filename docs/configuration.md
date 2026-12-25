@@ -60,14 +60,14 @@ and DOIs to Semantic Scholar, OpenAlex and Crossref. API keys are never written 
 
 **Local models and offline mode are not the same thing.** A local model keeps the writing on your computer, but the
 app can still use outside services: the reference check (Semantic Scholar, OpenAlex), the retraction check (Crossref), web search, the model price
-list, reading runs from W&B and downloads. **Offline mode** turns all of them off and allows only models on this computer
+list, reading runs from W&B, the draw.io editor and downloads. **Offline mode** turns all of them off and allows only models on this computer
 (`OLLAMA_URL` must point to `127.0.0.1` or `localhost`).
 
 | Network mode | What is allowed |
 |---|---|
 | `cloud` (default) | Everything above, as in earlier versions |
-| `hybrid` | Models on this computer, plus the services you name: `remote_models`, `literature`, `crossref` (retractions), `web_search`, `prices`, `trackers` (W&B), `downloads` |
-| `offline` | Only models on this computer. No reference check, web search, price list, W&B, or downloads of models, tools or LaTeX packages (Tectonic uses only packages it downloaded before) |
+| `hybrid` | Models on this computer, plus the services you name: `remote_models`, `literature`, `crossref` (retractions), `web_search`, `prices`, `trackers` (W&B), `drawio` (the diagram editor), `downloads` |
+| `offline` | Only models on this computer. No reference check, web search, price list, W&B, draw.io editor, or downloads of models, tools or LaTeX packages (Tectonic uses only packages it downloaded before) |
 
 Choose the mode under Settings > Network, with `paperscriptor --offline ...` or `--network hybrid --allow
 literature`, or with `PAPERSCRIPTOR_NETWORK` in `.env`. Settings that need an outside service are refused with an
@@ -134,7 +134,7 @@ Set in `.env` (copy `.env.example`):
 | `CROSSREF_MAILTO` | Optional: your email address, for Crossref's faster queue. It is sent only to Crossref, and only when you set it |
 | `OLLAMA_URL` | Local Ollama server (default `http://127.0.0.1:11434`) |
 | `PAPERSCRIPTOR_NETWORK` | `offline`, `hybrid` or `cloud` (default `cloud`) |
-| `PAPERSCRIPTOR_ALLOW` | Hybrid mode: the services to allow, comma-separated (`remote_models,literature,crossref,web_search,prices,trackers,downloads`) |
+| `PAPERSCRIPTOR_ALLOW` | Hybrid mode: the services to allow, comma-separated (`remote_models,literature,crossref,web_search,prices,trackers,drawio,downloads`) |
 | `OLLAMA_NUM_CTX` | Context window of local models in tokens: the prompt, the model's thinking and its answer must all fit. Default: 65536 on a GPU with 40 GB or more, else 32768. If a thinking model (Inkling 2 Mini, Qwen 4) fills it while thinking, the app asks once more with thinking off, then explains the error |
 | `OLLAMA_NUM_PREDICT` | Longest reply of a local model in tokens, thinking included. Defaults to 8192 per chat turn and 16384 while writing a paper. |
 | `WHISPER_MODEL` | Voice requests: a faster-whisper model folder or name (default: found next to the app, else `large-v3`) |
