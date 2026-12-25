@@ -405,6 +405,13 @@ NUDGE = ("You described a change to the files, but your reply had no edit block 
          "nothing changed. Make the change now: send only the edit blocks or the MOVE/COPY/DELETE lines that do it. "
          "To make a file with the same content as an existing one, write COPY old/path.tex -> new/path.tex instead of "
          "retyping it. If no change is needed after all, say so in one sentence.")
+# the part of a message that answers a reviewer (see reviews.py)
+KEEP_RE = re.compile(r"^\W*REPLY TO (?:THE )?REVIEWER\W*$\n?(.*?)(?:^\W*END OF REPLY\W*$|(?=^\W*NEEDED FROM THE AUTHOR\b)|\Z)", re.M | re.S | re.I)
+
+
+def nudge(ask: str, said: str) -> str:
+    """A second request for the edits. What the first message said for the reviewer must not get lost."""
+    return ask + (" Send the REPLY TO REVIEWER part again too, up to END OF REPLY; correct it if no change is made." if KEEP_RE.search(said) else "")
 
 
 def _edit_requested(message: str) -> bool:
@@ -599,9 +606,10 @@ def _history(state: dict) -> list[dict]:
 
 
 def chat(run: str, message: str, selection: str, open_path: str, model: str, api_key: str,
-         attachments: list | None = None, reasoning: str = "", selection_span: dict | None = None) -> dict:
+         attachments: list | None = None, reasoning: str = "", selection_span: dict | None = None, label: str = "") -> dict:
     """One chat request. selection_span: where the selected passage is, {path, start, end, text} with offsets in
-    code points of the saved file; an edit then changes that occurrence of a repeated passage."""
+    code points of the saved file; an edit then changes that occurrence of a repeated passage. label: what the chat and
+    the version list show instead of a message that the app wrote."""
     pid = os.path.basename(run)
     message = (message or "").strip()
     if not message:
@@ -620,7 +628,7 @@ def chat(run: str, message: str, selection: str, open_path: str, model: str, api
         _busy[pid] = job
     try:
         return _chat(run, job, message, (selection or "").strip(), open_path, model, api_key, attachments or [],
-                     reasoning, selection_span)
+                     reasoning, selection_span, label or message)
     finally:
         with _busy_guard:
             _busy.pop(pid, None)
@@ -1023,7 +1031,7 @@ def _locate(old: dict, sel: dict | None) -> tuple[list | None, str]:
                   + (f", and it now appears {n} times" if n else "") + ", so nothing was sent. Select it again.")
 
 
-def _chat(run, job, message, selection, open_path, model, api_key, attachments, reasoning="", selection_span=None):
+def _chat(run, job, message, selection, open_path, model, api_key, attachments, reasoning, selection_span, label):
     journal.recover(run)
     state = load_state(run)
     old = _snapshot(run)
@@ -1035,14 +1043,14 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
     if stale:   # a stale selection: a clear conflict, before any model call or cost
         with locking.project_lock(run):
             fresh = load_state(run)
-            fresh["messages"] += [{"role": "user", "text": message, "time": time.time(), "selection": selection[:4000]},
+            fresh["messages"] += [{"role": "user", "text": label, "time": time.time(), "selection": selection[:4000]},
                                   {"role": "assistant", "text": stale, "error": True, "time": time.time()}]
             save_state(run, fresh)
         return summary(run)
     if span:
         open_path = span[0]
     history = _history(state)
-    user_msg = {"role": "user", "text": message, "time": time.time()}
+    user_msg = {"role": "user", "text": label, "time": time.time()}
     if selection:
         user_msg["selection"] = selection[:4000]
         if open_path:
@@ -1162,7 +1170,7 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
             if announced and not retrying_as_text:
                 said = _reply_text(text)
                 hist_n = last_hist + [{"role": "user", "content": last_prompt}, {"role": "assistant", "content": text}]
-                last_prompt, last_hist = NUDGE, hist_n
+                last_prompt, last_hist = nudge(NUDGE, text), hist_n
                 if formatting or not ANNOUNCE_RE.search(said):
                     last_prompt = ("No edits have been applied. Use small SEARCH/REPLACE blocks for the actual "
                                    "project files to carry out the request now. If this is only a question, already "
@@ -1251,7 +1259,7 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
         if given_up:
             writes, removed, copies, moves, main_now = {}, [], {}, {}, state["main"]
         if writes or removed or copies or main_now != state["main"]:
-            commit = message
+            commit = label
             reply_msg["diff"] = _file_ops_diff(old, new, list(writes), removed, moves, copies)
         if by_tools and not given_up and work.done_line():
             notes.insert(0, work.done_line())
@@ -1278,6 +1286,9 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
         added = sorted(set(support).intersection(writes))
         if added:
             notes.append("Added template files " + ", ".join(added) + ".")
+        if KEEP_RE.search(reply):
+            reply_msg["said"] = reply
+            reply = KEEP_RE.sub(lambda m: f"Reply to the reviewer:\n{m.group(1).strip()}\n", reply).strip()
         reply_msg["text"] = "\n\n".join(x for x in [reply or ("Done." if writes or removed or copies else
                                                              "" if notes else "(The model sent an empty reply.)")] + notes)
         job.check()   # the last moment to stop: nothing has been written so far

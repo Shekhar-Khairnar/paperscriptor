@@ -27,11 +27,20 @@ class Table:
     note: str                               # what to say in the caption
 
 
-def _tex(text: str) -> str:
-    out = "".join({"\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_", "{": r"\{", "}": r"\}",
-                   "~": r"\textasciitilde{}", "^": r"\textasciicircum{}", "±": r"$\pm$", "↑": r"$\uparrow$", "↓": r"$\downarrow$",
-                   "²": "$^2$"}.get(c, c) for c in text)
-    return out
+_CHARS = {"\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_", "{": r"\{", "}": r"\}",
+          "~": r"\textasciitilde{}", "^": r"\textasciicircum{}", "²": "$^2$", "³": "$^3$", "\u200b": "", "\ufeff": "", "\u00ad": "", "\u2011": "-",
+          "\u2212": "$-$", "✓": r"$\surd$", "ο": "o", "Σ": r"$\Sigma$"}
+_CHARS |= {c: f"$\\{name}$" for c, name in zip("±×÷·≤≥≠≈∼≪≫∞∈∉⊂⊆∪∩∀∃∂∇√∑∏∫→←↔⇒⇔↑↓↦∝⊕⊗⋅ℓ", (
+    "pm times div cdot leq geq neq approx sim ll gg infty in notin subset subseteq cup cap forall exists partial nabla surd sum prod int "
+    "rightarrow leftarrow leftrightarrow Rightarrow Leftrightarrow uparrow downarrow mapsto propto oplus otimes cdot ell").split())}
+_CHARS |= {c: f"$\\{name}$" for c, name in zip("αβγδεζηθικλμµνξπρστυφχψωΓΔΘΛΞΠΦΨΩ", (
+    "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu mu nu xi pi rho sigma tau upsilon phi chi psi omega "
+    "Gamma Delta Theta Lambda Xi Pi Phi Psi Omega").split())}
+
+
+def escape(text: str) -> str:
+    """Plain text as LaTeX, with the symbols that text fonts lack in math."""
+    return "".join(_CHARS.get(c, c) for c in text)
 
 
 def make(spec: dict, observations: list[dict]) -> Table:
@@ -100,7 +109,7 @@ def _winners(column: dict[str, Row], measure: str) -> set[str]:
 def _note(data: list[Row], measures: list[str], name_measure: bool, head, best: bool, spread: bool) -> str:
     parts = []
     if name_measure:
-        parts.append(f"{_tex(re.sub(' [↑↓]$', '', head(measures[0])))}, {'lower' if measures[0] in LOWER_IS_BETTER else 'higher'} is better.")
+        parts.append(f"{escape(re.sub(' [↑↓]$', '', head(measures[0])))}, {'lower' if measures[0] in LOWER_IS_BETTER else 'higher'} is better.")
     runs = sorted({len(r.values) for r in data if len(r.values) > 1})
     if spread and any(r.spread is not None for r in data):
         kinds = {variation.repeats_word(r.pool.runs).split()[-1] for r in data if r.pool and len(r.values) > 1}
@@ -116,7 +125,7 @@ def latex(table: Table, source: str) -> str:
     n = len(table.rows[0]) if table.rows else 1
     lines = [f"\\begin{{tabular}}{{l{'c' * (n - 1)}}}", "\\toprule"]
     for k, row in enumerate(table.heads):
-        lines.append(" & ".join(f"\\multicolumn{{{span}}}{{c}}{{{_tex(text)}}}" if span > 1 else _tex(text) for text, span in row) + " \\\\")
+        lines.append(" & ".join(f"\\multicolumn{{{span}}}{{c}}{{{escape(text)}}}" if span > 1 else escape(text) for text, span in row) + " \\\\")
         if k < len(table.heads) - 1:
             at, rules = 1, []
             for text, span in row:
@@ -125,7 +134,7 @@ def latex(table: Table, source: str) -> str:
             lines.append("".join(rules))
     lines.append("\\midrule")
     for cells in table.rows:
-        lines.append(" & ".join(f"\\textbf{{{_tex(c['text'])}}}" if c["best"] else _tex(c["text"]).replace("–", "--") for c in cells) + " \\\\")
+        lines.append(" & ".join(f"\\textbf{{{escape(c['text'])}}}" if c["best"] else escape(c["text"]).replace("–", "--") for c in cells) + " \\\\")
     body = "\n".join([*lines, "\\bottomrule", "\\end{tabular}"]) + "\n"
     return f"% Written by PaperScriptor from {source} ({_mark(body)}). Change that file, not this one.\n" + body
 

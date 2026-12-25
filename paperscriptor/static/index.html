@@ -385,6 +385,7 @@
           <button type="button" role="tab" data-left="outline" aria-selected="false">Outline</button>
           <button type="button" role="tab" data-left="evidence" aria-selected="false" title="Check the paper's numbers against your results">Evidence<span class="sr-only" id="evTabSr"></span><span class="ev-badge" id="evBadge" aria-hidden="true" hidden></span></button>
           <button type="button" role="tab" data-left="issues" aria-selected="false" title="What stands between this paper and its submission">Issues<span class="sr-only" id="isTabSr"></span><span class="ev-badge" id="isBadge" aria-hidden="true" hidden></span></button>
+          <button type="button" role="tab" data-left="reviews" aria-selected="false" title="Answer the reviewers, point by point">Reviews<span class="sr-only" id="rvTabSr"></span><span class="ev-badge" id="rvBadge" aria-hidden="true" hidden></span></button>
         </div>
         <span class="spacer"></span>
         <div class="pane-actions">
@@ -460,6 +461,30 @@
           <p class="ev-note" id="isGuideNote"></p>
           <textarea id="isGuideText" rows="6" placeholder="Paste the text of the venue's author guidelines"></textarea>
           <button type="submit" class="btn-sm" id="isGuideSave">Save guidelines</button>
+        </form>
+      </div>
+      <div class="evidence" id="reviewsPane" hidden>
+        <div class="ev-head">
+          <p class="ev-summary" id="rvSummary" role="status" aria-live="polite"></p>
+          <div class="ev-actions-row" id="rvActions" hidden>
+            <button type="button" class="btn-sm btn-solid" id="rvAll" title="Asks the chat's model once per point. Uses credits unless the model is local."></button>
+            <button type="button" class="btn-sm" id="rvMd" title="Text for OpenReview and other web forms">Letter (.md)</button>
+            <button type="button" class="btn-sm" id="rvTex" title="A LaTeX letter for a journal">Letter (.tex)</button>
+          </div>
+          <label class="ev-map-check" id="rvEditRow" hidden><input type="checkbox" id="rvEdit" checked><span>The paper may be changed where a point asks for it</span></label>
+        </div>
+        <div id="rvList"></div>
+        <details class="rv-left" id="rvLeft" hidden><summary id="rvLeftSum"></summary><ul id="rvLeftList"></ul></details>
+        <form class="is-guide" id="rvForm">
+          <label for="rvText">Reviews</label>
+          <p class="ev-note" id="rvFormNote"></p>
+          <textarea id="rvText" rows="8" placeholder="Paste the reviews, all reviewers at once"></textarea>
+          <div class="is-buttons">
+            <button type="submit" class="btn-sm" id="rvAdd">Read the reviews</button>
+            <button type="button" class="btn-sm" id="rvFile">From a file</button>
+            <button type="button" class="btn-sm" id="rvClear" hidden>Remove all</button>
+          </div>
+          <input type="file" id="rvFileInput" accept=".pdf,.docx,.txt,.md,.tex" hidden>
         </form>
       </div>
       <p class="files-foot" id="filesFoot">The file marked <b>MAIN</b> is the one that gets compiled. Right-click a file or folder for more; drag to move, or drop files here to upload.</p>

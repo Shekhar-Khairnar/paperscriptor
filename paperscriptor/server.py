@@ -14,7 +14,7 @@ import webbrowser
 import requests
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -1264,6 +1264,69 @@ def project_guidelines(pid: str, body: GuidelinesBody):
 def project_review_rules(pid: str, body: ReviewBody):
     key = body.api_key.strip() or os.environ.get("OPENROUTER_API_KEY", "")
     return _ws(workspace.review_rules, _run(pid), body.model.strip() or DEFAULT_WRITER, key, body.reasoning)
+
+
+class ReviewsBody(ReviewBody):
+    text: str = ""
+    note: str = ""           # what the author wants the reply to say
+    edit: bool = True        # may the paper change too?
+
+
+class PointBody(BaseModel):
+    reply: str | None = None
+    ask: str | None = None
+    done: bool | None = None
+
+
+def _asked(body: ReviewBody) -> tuple[str, str, str]:
+    return body.model.strip() or DEFAULT_WRITER, body.api_key.strip() or os.environ.get("OPENROUTER_API_KEY", ""), body.reasoning
+
+
+@app.get("/api/projects/{pid}/reviews")
+def project_reviews(pid: str):
+    """The reviewers' points, the reply to each, and what in a reply isn't true of the paper."""
+    return _ws(workspace.reviews.view, _run(pid))
+
+
+@app.post("/api/projects/{pid}/reviews")
+def project_reviews_add(pid: str, body: ReviewsBody):
+    return _ws(workspace.reviews.add, _run(pid), body.text, *_asked(body))
+
+
+@app.delete("/api/projects/{pid}/reviews")
+def project_reviews_clear(pid: str):
+    return _ws(workspace.reviews.clear, _run(pid))
+
+
+@app.post("/api/projects/{pid}/reviews/{point}/answer")
+def project_reviews_answer(pid: str, point: int, body: ReviewsBody):
+    """Write the reply to one point and make the change it needs (through the chat)."""
+    run = _run(pid)
+    seen = _ws(workspace.reviews.answer, run, point, *_asked(body), body.note, body.edit)
+    return {**workspace.summary(run), "reviews": seen}
+
+
+@app.put("/api/projects/{pid}/reviews/{point}")
+def project_reviews_change(pid: str, point: int, body: PointBody):
+    return _ws(lambda: workspace.reviews.change(_run(pid), point, reply=body.reply, ask=body.ask, done=body.done))
+
+
+@app.delete("/api/projects/{pid}/reviews/{point}")
+def project_reviews_drop(pid: str, point: int):
+    return _ws(lambda: workspace.reviews.change(_run(pid), point, delete=True))
+
+
+@app.post("/api/projects/{pid}/reviews/passages/{passage}")
+def project_reviews_point(pid: str, passage: int):
+    """Answer a passage that was not taken for a point."""
+    return _ws(workspace.reviews.make_point, _run(pid), passage)
+
+
+@app.get("/api/projects/{pid}/reviews/letter")
+def project_reviews_letter(pid: str, fmt: str = "md"):
+    text = _ws(workspace.reviews.letter, _run(pid), fmt)
+    return Response(text, media_type="text/plain; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="response-to-reviews.{fmt}"',
+                                                                         "Cache-Control": "no-store"})
 
 
 class LiveBody(BaseModel):

@@ -1104,12 +1104,13 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     document.querySelectorAll("#leftSeg [data-left]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.left === which)));
     $("tree").hidden = which !== "files"; $("filesFoot").hidden = which !== "files";
     $("outline").hidden = which !== "outline";
-    $("evidencePane").hidden = which !== "evidence"; $("issuesPane").hidden = which !== "issues";
+    $("evidencePane").hidden = which !== "evidence"; $("issuesPane").hidden = which !== "issues"; $("reviewsPane").hidden = which !== "reviews";
     $("edGrid").dataset.left = which;
     $("newFileBtn").hidden = $("newFolderBtn").hidden = $("uploadBtn").hidden = $("refreshFilesBtn").hidden = which !== "files";
     if (which === "outline") loadOutline();
     if (which === "evidence") loadEvidence();
     if (which === "issues") loadIssues();
+    if (which === "reviews") loadReviews();
   }
   document.querySelectorAll("#leftSeg [data-left]").forEach(b => b.addEventListener("click", () => setLeft(b.dataset.left)));
   async function loadOutline() {
@@ -1273,6 +1274,139 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (!text.trim() && !(is.data?.guidelines && confirm("Remove the saved guidelines?"))) return;
     isRun("Saving…", async () => { await api("/guidelines", { text }); $("isGuideText").value = ""; });
   });
+
+  // ----- Reviews: one point of a reviewer at a time, with its reply and its change (workspace/reviews.py) -----
+  const rv = { data: null, open: null, seq: 0, version: null, busy: "", stop: false };
+  const RV_STATUS = { open: "Open", yours: "Needs you", check: "Check the reply", answered: "Answered", done: "Done" };
+  const RV_ICON = { open: "", yours: "!", check: "?", answered: "✓", done: "✓" };
+  function rvReset() { Object.assign(rv, { data: null, open: null, version: null, busy: "" }); rv.seq++; $("rvText").value = ""; renderReviews(); }
+  // the replies are compared with the paper, so a new version can make one untrue
+  function rvAfterChange() {
+    if (ed.data.version === rv.version) return;
+    rv.version = ed.data.version;
+    if (!rv.busy) loadReviews();
+  }
+  async function loadReviews() {
+    if (!ed.id || rv.busy) return;
+    const seq = ++rv.seq;
+    try { const d = await apiGet("/reviews"); if (seq === rv.seq) { rv.data = d; renderReviews(); } }
+    catch (err) { if (seq === rv.seq) $("rvSummary").textContent = netMessage(err); }
+  }
+  async function rvCall(method, path, body) {
+    const r = await fetch(`/api/projects/${ed.id}/reviews${path}`, { method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "Something went wrong.");
+    return d;
+  }
+  async function rvDo(label, job) {      // one change to the list; what fails is said above it
+    if (rv.busy) return;
+    const id = ed.id, focus = document.activeElement?.id;
+    rv.busy = label; rv.seq++; renderReviews();
+    let failed = "";
+    try { const d = await job(); if (ed.id === id && d) rv.data = d; } catch (err) { failed = netMessage(err); }
+    if (ed.id !== id) return;
+    rv.busy = ""; renderReviews();
+    if (focus) $(focus)?.focus();
+    if (failed) $("rvSummary").textContent = failed;
+  }
+  async function rvAnswer(points, note) {
+    if (rv.busy || ed.busy || ed.compiling) { flashPill("Wait until the current step is done."); return; }
+    const id = ed.id;
+    rv.stop = false;
+    for (const [n, p] of points.entries()) {
+      rv.busy = points.length > 1 ? `Answering point ${n + 1} of ${points.length}…` : "Writing the reply…"; rv.open = p.id; renderReviews();
+      const d = await send(`Answer ${p.label}: ${p.ask}${note ? `\n\n${note}` : ""}`, { path: `/reviews/${p.id}/answer`, body: { note, edit: $("rvEdit").checked } });
+      if (ed.id !== id) return;
+      if (d?.reviews) rv.data = d.reviews;
+      if (!d || rv.stop) break;
+    }
+    rv.busy = ""; await loadReviews();
+  }
+  function renderReviews() {
+    const d = rv.data, busy = !!rv.busy, n = d?.points.length || 0, c = d?.counts || {}, todo = (c.open || 0) + (c.yours || 0) + (c.check || 0), b = $("rvBadge");
+    b.hidden = !todo; b.textContent = todo || ""; b.title = todo ? `${isPlural(todo, "point")} to answer` : "";
+    $("rvTabSr").textContent = todo ? `, ${todo} to answer` : "";
+    $("rvActions").hidden = $("rvEditRow").hidden = $("rvClear").hidden = !n;
+    for (const x of ["rvAll", "rvMd", "rvTex", "rvAdd", "rvFile", "rvClear"]) $(x).disabled = busy;
+    $("rvAll").hidden = !c.open; $("rvAll").textContent = `Answer ${isPlural(c.open || 0, "open point")}`;
+    $("rvFormNote").textContent = n ? "More reviews are added to the list." : "Each point becomes one entry. The reviews stay on this computer, outside the paper's files; the chat's model reads them to find the points.";
+    $("rvSummary").textContent = busy ? rv.busy : !n ? "Paste the reviews to answer them point by point."
+      : todo ? `${(c.answered || 0) + (c.done || 0)} of ${isPlural(n, "point")} answered.` + (c.yours ? ` ${c.yours} ${c.yours === 1 ? "needs" : "need"} something from you.` : "") + (c.check ? ` ${isPlural(c.check, "reply", "replies")} to check.` : "")
+      : `All ${isPlural(n, "point")} answered. Read the replies once more before you send them.`;
+    const list = $("rvList"), scroll = $("reviewsPane").scrollTop; list.innerHTML = "";
+    let ul = null, who = "";
+    for (const p of d?.points || []) {
+      if (p.reviewer !== who) {
+        who = p.reviewer;
+        const h = document.createElement("h3"), t = document.createElement("span"), len = document.createElement("span"), mine = d.points.filter(x => x.reviewer === who);
+        h.className = "rv-who"; t.textContent = who; len.className = "ev-where"; len.textContent = `${mine.reduce((a, x) => a + x.reply.length, 0).toLocaleString()} characters`;
+        const copy = makeBtn("Copy", () => navigator.clipboard.writeText(rvText(mine)).then(() => flashPill(`The answer to ${mine[0].reviewer} is copied.`)));
+        copy.className = "btn-sm"; copy.setAttribute("aria-label", `Copy the answer to ${who}`); copy.disabled = !mine.some(x => x.reply);
+        h.append(t, len, copy); ul = document.createElement("ul"); ul.className = "ev-list"; ul.setAttribute("aria-label", who); list.append(h, ul);
+      }
+      ul.appendChild(rvItem(p));
+    }
+    const left = d?.left || [];
+    $("rvLeft").hidden = !left.length; $("rvLeftSum").textContent = `${isPlural(left.length, "passage")} with nothing to answer`;
+    $("rvLeftList").innerHTML = "";
+    for (const p of left) {
+      const li = document.createElement("li"), t = document.createElement("span"), add = makeBtn("Answer this too", () => rvDo("Adding…", () => rvCall("POST", `/passages/${p.n}`)));
+      t.textContent = `${p.reviewer}${p.part ? `, ${p.part.toLowerCase()}` : ""}: ${p.text}`; add.className = "btn-sm"; add.disabled = busy; li.append(t, add); $("rvLeftList").appendChild(li);
+    }
+    $("reviewsPane").scrollTop = scroll;
+  }
+  const rvText = points => points.map((p, i) => `**Point ${i + 1}.** ${p.ask}\n\n${p.reply || "(No reply yet.)"}${p.places.length ? `\n\n*Changed in: ${p.places.join("; ")}.*` : ""}`).join("\n\n");
+  function rvItem(p) {
+    const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; if (text != null) e.textContent = text; return e; };
+    const li = el("li", `ev-item rv-${p.status}`), b = el("button", "ev-row"), open = rv.open === p.id;
+    b.type = "button"; b.id = `rv-${p.id}`; b.setAttribute("aria-expanded", String(open));
+    const icon = el("span", "ev-icon", RV_ICON[p.status]); icon.setAttribute("aria-hidden", "true");
+    const main = el("span", "ev-main"), top = el("span", "ev-top");
+    top.append(el("span", "ev-status", RV_STATUS[p.status]), el("span", "ev-where", p.kind === "other" ? "" : p.kind));
+    main.append(top, el("span", "is-what", p.ask)); b.append(icon, main); li.appendChild(b);
+    b.addEventListener("click", () => { rv.open = open ? null : p.id; renderReviews(); $(`rv-${p.id}`)?.focus(); });
+    if (!open) return li;
+    const box = el("div", "ev-detail"), busy = !!rv.busy;
+    box.append(el("blockquote", "is-rule rv-quote", p.quote));
+    if (p.needs) box.append(el("p", "rv-warn", `Only you can give this: ${p.needs}`));
+    const rf = el("div", "rv-field"), rl = el("label", "", "Your reply"), t = el("textarea", ""); rl.htmlFor = t.id = `rvReply-${p.id}`; t.value = p.reply; t.disabled = busy; t.rows = 3;
+    t.placeholder = "Write it yourself, or let the model write it";
+    t.addEventListener("change", () => rvDo("Saving…", () => rvCall("PUT", `/${p.id}`, { reply: t.value })));
+    rf.append(rl, t); box.append(rf);
+    for (const x of p.problems) box.append(el("p", "rv-warn", `${x.what} ${x.fix}`));
+    if (p.places.length) box.append(el("p", "ev-note", `Changed in: ${p.places.join("; ")}`));
+    const f = el("div", "rv-field"), l = el("label", "", "What should the reply say? (optional)"), note = el("input", ""); l.htmlFor = note.id = `rvNote-${p.id}`; note.type = "text"; note.disabled = busy;
+    note.placeholder = "For example: we disagree, see Table 2";
+    note.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); rvAnswer([p], note.value.trim()); } });
+    f.append(l, note); box.append(f);
+    const row = el("div", "is-buttons");
+    const add = (text, run, solid) => { const x = makeBtn(text, run); x.className = `btn-sm${solid ? " btn-solid" : ""}`; x.disabled = busy; row.appendChild(x); };
+    add(p.reply ? "Write it again" : "Write the reply", () => rvAnswer([p], note.value.trim()), !p.reply);
+    if (p.reply && p.status !== "done") add("Done", () => rvDo("Saving…", () => rvCall("PUT", `/${p.id}`, { done: true })), true);
+    if (p.status === "done") add("Not done", () => rvDo("Saving…", () => rvCall("PUT", `/${p.id}`, { done: false })));
+    add("Nothing to answer", () => { if (!p.reply || confirm("Remove this point and its reply?")) rvDo("Removing…", () => rvCall("DELETE", `/${p.id}`)); });
+    box.appendChild(row); li.appendChild(box);
+    return li;
+  }
+  $("rvAll").addEventListener("click", () => {
+    const open = rv.data.points.filter(p => p.status === "open");
+    if (open.length < 2 || confirm(`Answer ${open.length} points? The model is asked once for each. You can stop in the chat.`)) rvAnswer(open, "");
+  });
+  for (const [id, fmt] of [["rvMd", "md"], ["rvTex", "tex"]]) $(id).addEventListener("click", () => { location.href = `/api/projects/${ed.id}/reviews/letter?fmt=${fmt}`; });
+  $("rvForm").addEventListener("submit", e => {
+    e.preventDefault();
+    if (!$("rvText").value.trim()) { $("rvText").focus(); return; }
+    rvDo("Reading the reviews…", async () => {
+      const d = await rvCall("POST", "", { text: $("rvText").value, model: $("edModel").value.trim(), reasoning: $("edReasoning").value, api_key: $("api_key").value.trim() || store.get("api_key") || "" });
+      $("rvText").value = ""; if (d.cost) { ed.data.cost += d.cost; renderEditor(); }
+      return d;
+    });
+  });
+  $("rvFile").addEventListener("click", () => { $("rvFileInput").value = ""; $("rvFileInput").click(); });
+  $("rvFileInput").addEventListener("change", e => rvDo("Reading the file…", async () => {
+    const d = await extractFile(e.target.files[0]); $("rvText").value = [$("rvText").value.trim(), d.text].filter(Boolean).join("\n\n");
+  }));
+  $("rvClear").addEventListener("click", () => { if (confirm("Remove all reviews and replies of this project? Changes to the paper stay.")) rvDo("Removing…", () => rvCall("DELETE", "")); });
 
   // ----- figures and tables made from the results (workspace/live.py): pick what to show, see it, add it -----
   const fig = { have: null, kind: "figure", path: "", spec: null, caption: "", seq: 0, timer: null, busy: false, touched: false };
@@ -2801,7 +2935,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       ed.pdf = { doc: null, scale: "fit", pages: [], token: 0, url: null, failed: false };
       ed.collapsed.clear();
       $("panePdf").innerHTML = ""; editor.set(""); $("msgs").innerHTML = ""; $("tree").innerHTML = "";
-      renderAttachments(); evReset(); isReset();
+      renderAttachments(); evReset(); isReset(); rvReset();
     }
     $("edModel").value = store.get("editor_model") || store.get("writer_model") || defaultModel;
     $("edReasoning").value = store.get("editor_reasoning") ?? "";
@@ -2865,7 +2999,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
 
   function renderEditor() {
     const d = ed.data; if (!d) return;
-    evAfterChange(); isAfterChange();
+    evAfterChange(); isAfterChange(); rvAfterChange();
     $("edTitle").textContent = d.title;
     document.title = `${d.title} · PaperScriptor`;
     const tk = d.tokens || {};
@@ -4117,28 +4251,32 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     return { path: file, start, end: start + codePoints(selection), text: selection };
   }
 
-  async function send(text) {
+  // job: a request the app words itself, {path, body}, instead of what is typed in the chat
+  async function send(text, job) {
     if (ed.busy || !ed.data) return;
     if (ed.attachments.some(a => a.status === "reading")) { alert("Wait until the attached files have been read."); return; }
     if (ed.dirty && !(await saveFile(false))) return;
-    const id = ed.id, selection = ed.selection, selFile = ed.selFile, before = ed.data.version, startedOn = ed.open;
+    const id = ed.id, selection = job ? "" : ed.selection, selFile = job ? null : ed.selFile, before = ed.data.version, startedOn = ed.open;
     const selectionSpan = selectionSpanFor(selection, selFile, ed.selRange);
-    const atts = ed.attachments.filter(a => a.status === "ready").map(a => ({ name: a.name, text: a.text }));
+    const atts = job ? [] : ed.attachments.filter(a => a.status === "ready").map(a => ({ name: a.name, text: a.text }));
     ed.data.messages.push({ role: "user", text, selection: selection || undefined, selection_file: selFile || undefined,
                             attachments: atts.length ? atts.map(a => a.name) : undefined });
-    $("prompt").value = ""; autoGrow(); setSelection(""); ed.attachments = []; renderAttachments();
+    if (!job) { $("prompt").value = ""; autoGrow(); setSelection(""); ed.attachments = []; renderAttachments(); }
     setBusy(true); ed.waitingReply = true; renderMessages(); pollLive();
     if (isSmall()) setPane("chat");
+    let d = null;
     try {
-      const d = await api("/chat", {
-        message: text, selection, selection_span: selectionSpan, open_path: selFile || ed.open || "", attachments: atts,
+      d = await api(job ? job.path : "/chat", {
+        ...(job ? job.body : { message: text, selection, selection_span: selectionSpan, open_path: selFile || ed.open || "", attachments: atts }),
         model: $("edModel").value.trim(),
         reasoning: $("edReasoning").value,
         api_key: $("api_key").value.trim() || store.get("api_key") || "",
       });
       if (ed.id === id) ed.data = d;
     } catch (err) {
-      if (ed.id === id) ed.data.messages.push({ role: "assistant", text: netMessage(err), error: true });
+      const now = job && ed.id === id ? await apiGet("").catch(() => null) : null;     // it may have changed the paper all the same
+      if (ed.id === id && now) ed.data = now;
+      if (ed.id === id && ed.data.messages.at(-1)?.text !== err.message) ed.data.messages.push({ role: "assistant", text: netMessage(err), error: true });
     }
     ed.waitingReply = false;
     clearTimeout(liveTimer);
@@ -4155,9 +4293,11 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       await refreshOpen();
     }
     const c = ed.data.compile;  // the chat compiles to check its edit; recompile only if that didn't happen
-    if (ed.data.version !== before && ed.data.latex.engine && (!c || c.version !== ed.data.version || c.main !== ed.data.main)) compile();
+    if (ed.data.version !== before && ed.data.latex.engine && (!c || c.version !== ed.data.version || c.main !== ed.data.main)) await compile();
+    return d;
   }
   async function stopChat() {
+    rv.stop = true;
     $("sendBtn").disabled = true;
     await api("/stop").catch(() => {});
     $("sendBtn").disabled = false;

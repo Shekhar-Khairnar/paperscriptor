@@ -336,16 +336,13 @@ def cmd_files(args):
     return 0
 
 
-def cmd_ask(args):
-    run = resolve(args.project)
-    attachments = [{"name": os.path.basename(p), "text": read_doc(p)} for p in args.attach or []]
-    model = args.model or config.DEFAULT_WRITER
+def with_progress(run, job):
+    """job(), a request to the model, with what it is doing printed meanwhile. Ctrl+C stops it."""
     result, error = {}, {}
 
     def work():
         try:
-            result["d"] = workspace.chat(run, args.message, args.selection or "", args.file or "", model,
-                                         need_key(args, model), attachments, args.reasoning)
+            result["d"] = job()
         except (workspace.WorkspaceError, CliError) as e:
             error["e"] = str(e)
 
@@ -365,7 +362,63 @@ def cmd_ask(args):
         t.join()
     if error:
         raise CliError(error["e"])
-    d = result["d"]
+    return result["d"]
+
+
+def cmd_reviews(args):
+    run, reviews = resolve(args.project), workspace.reviews
+    model, name = args.model or config.DEFAULT_WRITER, os.path.basename(run)
+    if args.action == "add":
+        if not args.what:
+            raise CliError("Which file holds the reviews? For example: paperscriptor reviews last add reviews.txt")
+        reviews.add(run, "\n\n".join(read_doc(p) for p in args.what), "" if args.no_model else model, "" if args.no_model else need_key(args, model), args.reasoning)
+    d = reviews.view(run)
+    if args.action == "letter":
+        text = reviews.letter(run, "tex" if (args.output or "").lower().endswith(".tex") else "md")
+        if not args.output:
+            print(text)
+            return 0
+        with open(args.output, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        print(f"Saved {args.output}." + (f" {d['counts']['open']} points have no reply yet." if d["counts"]["open"] else ""))
+        return 0
+    if args.action == "answer":
+        numbers = {str(n): p for n, p in enumerate(d["points"], 1)}
+        unknown = [w for w in args.what if w not in numbers]
+        if unknown:
+            raise CliError(f"No point {', '.join(unknown)}. `paperscriptor reviews {name}` lists them.")
+        chosen = [numbers[w] for w in args.what] or [p for p in d["points"] if p["status"] == "open"]
+        for p in chosen:
+            print(f"{p['label']}: {p['ask']}")
+            d = with_progress(run, lambda p=p: reviews.answer(run, p["id"], model, need_key(args, model), args.reasoning, args.say or "", not args.reply_only))
+    if args.json:
+        print(json.dumps(d, indent=2, ensure_ascii=False))
+        return 0
+    if not d["points"]:
+        print(f"No reviews yet. Add them: paperscriptor reviews {name} add reviews.txt")
+        return 0
+    words = {"open": "open", "yours": "NEEDS YOU", "check": "CHECK", "answered": "answered", "done": "done"}
+    for n, p in enumerate(d["points"], 1):
+        print(f"\n{n}. [{words[p['status']]}] {p['label']}: {p['ask']}")
+        if p["reply"]:
+            print("   " + p["reply"].replace("\n", "\n   "))
+        for x in p["problems"]:
+            print(f"   ! {x['what']} {x['fix']}")
+        if p["needs"]:
+            print(f"   ! Only you can give this: {p['needs']}")
+        if p["places"]:
+            print(f"   Changed in: {'; '.join(p['places'])}")
+    c = d["counts"]
+    print(f"\n{c['answered'] + c['done']} of {len(d['points'])} answered, {c['open']} open, {c['check']} to check, {c['yours']} need something from you."
+          + (f" {len(d['left'])} passages had nothing to answer (--json lists them)." if d["left"] else ""))
+    return 0
+
+
+def cmd_ask(args):
+    run = resolve(args.project)
+    attachments = [{"name": os.path.basename(p), "text": read_doc(p)} for p in args.attach or []]
+    model = args.model or config.DEFAULT_WRITER
+    d = with_progress(run, lambda: workspace.chat(run, args.message, args.selection or "", args.file or "", model, need_key(args, model), attachments, args.reasoning))
     m = d["messages"][-1]
     print("\n" + m["text"])
     if m.get("version"):
@@ -844,6 +897,20 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--diff", action="store_true", help="print the exact changes")
     a.add_argument("--no-compile", action="store_true", help="don't recompile after a change")
     a.set_defaults(func=cmd_ask)
+
+    rv = sub.add_parser("reviews", help="answer the reviewers point by point, and check that each reply is true")
+    rv.add_argument("project")
+    rv.add_argument("action", nargs="?", choices=["list", "add", "answer", "letter"], default="list",
+                    help="list the points (default), add reviews from files, answer points, or write the letter")
+    rv.add_argument("what", nargs="*", help="add: the files with the reviews; answer: the numbers of the points (all open ones without)")
+    rv.add_argument("--say", help="what the reply should say, for example: we disagree, see Table 2")
+    rv.add_argument("--reply-only", action="store_true", help="write the reply and leave the paper as it is")
+    rv.add_argument("--no-model", action="store_true", help="add: make a point of every passage, without asking a model")
+    rv.add_argument("-o", "--output", metavar="FILE", help="letter: save as .md or .tex instead of printing it")
+    rv.add_argument("--json", action="store_true", help="print the points as JSON")
+    rv.add_argument("--model", help=f"model to use (default {config.DEFAULT_WRITER}); ollama/<model> runs locally")
+    rv.add_argument("--reasoning", choices=EFFORT_CHOICES, default="default", help=EFFORT_HELP)
+    rv.set_defaults(func=cmd_reviews)
 
     c = sub.add_parser("compile", help="compile the paper to PDF")
     c.add_argument("project")

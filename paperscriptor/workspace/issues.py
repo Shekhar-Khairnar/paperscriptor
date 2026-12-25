@@ -8,8 +8,9 @@ import json
 import os
 import posixpath
 import re
+from typing import Any, Callable
 
-from .. import citations, config, diagnosis, fit, frontmatter, latex, llm, locking, net, pagecheck, pdfmeasure, venues
+from .. import citations, config, diagnosis, fit, frontmatter, journal, latex, llm, locking, net, pagecheck, pdfmeasure, venues
 from . import live, venue
 from .build import compile_run, compile_staged, inputs_hash, sync_inverse
 from .chat import INPUT_RE
@@ -384,7 +385,7 @@ def _save(run: str, data: dict) -> None:
     tmp = _rules_path(run) + ".part"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=1)
-    os.replace(tmp, _rules_path(run))
+    journal.patiently(os.replace, tmp, _rules_path(run))
 
 
 def guidelines(run: str, main_text: str) -> str:
@@ -634,29 +635,16 @@ def set_guidelines(run: str, text: str) -> dict:
     return issues(run)
 
 
-def review(run: str, model: str, api_key: str, reasoning: str = "") -> dict:
-    """Ask a model for the venue's rules (once, when they aren't built in) and for passages that break the rules about
-    writing. Everything it says is checked against the guidelines and the paper word for word."""
+def ask_model(run: str, model: str, api_key: str, reasoning: str, work: Callable[[llm.LLM], Any]) -> tuple[Any, float]:
+    """(what work(client) returns, its cost). The cost is added to the project, also when the work fails."""
     problem = net.check_model(model, llm.is_local(model))
     if problem:
         raise WorkspaceError(problem)
     if not api_key and not llm.is_local(model):
         raise WorkspaceError("Add your OpenRouter API key on the main page or in the .env file, or use a local model (ollama/<model>).")
-    state, texts = load_state(run), _snapshot(run)
-    main = state["main"]
-    text = guidelines(run, texts.get(main, ""))
-    if not text.strip():
-        raise WorkspaceError("Add the venue's author guidelines first.", 409)
     job = llm.Job(os.path.basename(run), run)
-    client = llm.LLM(api_key, job, reasoning)
-    src = Source(texts, main)
-    used = {rel: texts[rel] for rel in dict.fromkeys(rel for rel, _ in src.rows)}
     try:
-        found = {}
-        if not _venue(run, texts.get(main, ""))[0] and not _saved(run).get("rules"):
-            name, rules = venues.read(text, client, model)
-            found = {"venue": name, "rules": rules}
-        found |= {"review": venues.review(text, used, client, model), "reviewed": True}
+        return work(llm.LLM(api_key, job, reasoning)), round(job.cost, 5)
     except llm.LLMError as e:
         raise WorkspaceError(diagnosis.explained(str(e)), 502)
     finally:
@@ -665,6 +653,26 @@ def review(run: str, model: str, api_key: str, reasoning: str = "") -> dict:
                 state = load_state(run)
                 state["cost"] = state.get("cost", 0.0) + job.cost
                 save_state(run, state)
+
+
+def review(run: str, model: str, api_key: str, reasoning: str = "") -> dict:
+    """Ask a model for the venue's rules (once, when they aren't built in) and for passages that break the rules about
+    writing. Everything it says is checked against the guidelines and the paper word for word."""
+    state, texts = load_state(run), _snapshot(run)
+    main = state["main"]
+    text = guidelines(run, texts.get(main, ""))
+    if not text.strip():
+        raise WorkspaceError("Add the venue's author guidelines first.", 409)
+    src = Source(texts, main)
+    used = {rel: texts[rel] for rel in dict.fromkeys(rel for rel, _ in src.rows)}
+
+    def work(client: llm.LLM) -> dict:
+        found: dict = {}
+        if not _venue(run, texts.get(main, ""))[0] and not _saved(run).get("rules"):
+            name, rules = venues.read(text, client, model)
+            found = {"venue": name, "rules": rules}
+        return found | {"review": venues.review(text, used, client, model), "reviewed": True}
+    found, cost = ask_model(run, model, api_key, reasoning, work)
     with locking.project_lock(run):
         _save(run, {**_saved(run), **found})
-    return {**issues(run), "cost": round(job.cost, 5)}
+    return {**issues(run), "cost": cost}

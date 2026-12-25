@@ -23,6 +23,7 @@ from .chat import (
     _parse_find,
     apply_edits,
     caused_errors,
+    nudge,
     parse_file_ops,
     plan_file_ops,
 )
@@ -560,7 +561,7 @@ def run(client, model: str, history: list, prompt: str, ws: Workspace) -> str:
                 continue
         if not nudged and (ANNOUNCE_RE.search(text) or ws.edit_requested) and (not ws.changed() or _PROMISE_RE.search(text)):
             nudged = True
-            messages.append({"role": "user", "content": NUDGE_TOOLS if ANNOUNCE_RE.search(text) else
+            messages.append({"role": "user", "content": nudge(NUDGE_TOOLS, text) if ANNOUNCE_RE.search(text) else
                              "No edits were applied. Carry out the requested edits using tools now. If the request "
                              "only asks for information, needs clarification or is already satisfied, explain why."})
             continue
