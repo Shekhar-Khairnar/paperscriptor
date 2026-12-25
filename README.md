@@ -53,7 +53,7 @@ templates also come from PaperOrchestra. This project is not affiliated with Goo
 | 🔒 **Private by design** | Runs on `127.0.0.1`. Use local models through Ollama, and **offline mode** keeps your paper, notes and results on this computer (the page still loads its editor scripts and fonts from public servers). Or use cloud models at about **$0.10** per paper. |
 
 <details>
-<summary><b>Screenshots</b> (home page, editor, evidence check, chat edit)</summary>
+<summary><b>Screenshots</b> (home page, editor, issues, evidence, figures, diagrams, chat edit)</summary>
 <br>
 
 **Write a paper.** Local models are recommended on a fresh install; progress shows on the right.
@@ -67,6 +67,18 @@ templates also come from PaperOrchestra. This project is not affiliated with Goo
 **Evidence.** After a results refresh: numbers updated, one contradicted claim and one unclear value listed for review.
 
 ![The Evidence tab after a results refresh](docs/screenshots/evidence.png)
+
+**Issues.** What keeps the paper from being submitted, with the cause and the fix, and the experiments that are missing.
+
+![The Issues tab: a figure that covers the other column, and a missing experiment](docs/screenshots/issues.png)
+
+**A figure from the results.** Drawn from the checked numbers, with 95% intervals over five seeds.
+
+![A bar chart of F1 per model and dataset, ready to add to the paper](docs/screenshots/figure.png)
+
+**A diagram.** A draw.io file on the left, the same drawing in the paper on the right.
+
+![A diagram of a method in the editor and in the PDF](docs/screenshots/diagram.png)
 
 **Chat edit.** It found two real papers, added them to the bibliography and cited them.
 
