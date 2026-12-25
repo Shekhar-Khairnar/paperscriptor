@@ -1,0 +1,243 @@
+"""Diagrams: from a description to a draw.io file, and from a draw.io file to a PDF. Fake model, fake LaTeX. Offline.
+Run: python tests/test_diagrams.py"""
+import base64
+import io
+import json
+import os
+import sys
+import tempfile
+import uuid
+import zlib
+from urllib.parse import quote
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from fastapi.testclient import TestClient  # noqa: E402
+from pypdf import PdfReader  # noqa: E402
+
+from paperscriptor import config, diagrams, latex, llm, net, server, workspace  # noqa: E402
+from paperscriptor.charts import SpecError  # noqa: E402
+from paperscriptor.workspace import live  # noqa: E402
+
+config.RUNS_DIR = tempfile.mkdtemp()
+latex.engine = lambda: None
+c = TestClient(server.app)
+
+
+def box(name, **more):
+    return {"id": name, "label": name.title(), **more}
+
+
+def arrows(*pairs):
+    return [{"from": p.split(">")[0], "to": p.split(">")[1]} for p in pairs]
+
+
+def refused(make, *args):
+    try:
+        make(*args)
+    except SpecError as e:
+        return str(e)
+    raise AssertionError("accepted")
+
+
+def layout(spec, right=True):
+    return diagrams.Layout(spec, right, 110)
+
+
+def crosses(made):
+    """Arrows that run through a box they don't belong to."""
+    out = []
+    for e in made.edges:
+        for (x0, y0), (x1, y1) in zip(e.points, e.points[1:]):
+            assert abs(x0 - x1) < 1.01 or abs(y0 - y1) < 1.01, f"a slanted arrow {e.a}>{e.b}: {e.points}"
+            for n in made.nodes.values():
+                x, y, w, h = made.rect(n)
+                if n.id not in (e.a, e.b) and not n.dummy and min(x0, x1) < x + w - 1 and max(x0, x1) > x + 1 and min(y0, y1) < y + h - 1 and max(y0, y1) > y + 1:
+                    out.append((e.a, e.b, n.id))
+    return out
+
+
+SPECS = {
+    "chain": {"nodes": [box(x) for x in "abcd"], "edges": arrows("a>b", "b>c", "c>d")},
+    "skip": {"nodes": [box(x) for x in "abcd"], "edges": arrows("a>b", "b>c", "c>d", "a>d", "a>c")},
+    "loop": {"nodes": [box(x) for x in "abcd"], "edges": arrows("a>b", "b>c", "c>b", "c>d")},
+    "two streams": {"nodes": [box("in", kind="input"), box("s1", group="s"), box("s2", group="s"), box("t1", group="t"), box("t2", group="t"), box("loss", kind="decision"), box("out", kind="output")],
+                    "edges": arrows("in>s1", "in>t1", "s1>s2", "t1>t2", "s2>loss", "t2>loss", "s2>out", "loss>s1"), "groups": [{"id": "s", "label": "Student"}, {"id": "t", "label": "Teacher"}]},
+    "mixed groups": {"nodes": [box("a", group="x"), box("b"), box("c", group="x"), box("d", group="y"), box("e", group="y"), box("f")],
+                     "edges": arrows("a>b", "b>c", "c>d", "a>e", "f>e", "d>e")},
+    "alone": {"nodes": [box("a"), box("b", kind="note")]},
+}
+for name, spec in SPECS.items():
+    for right in (True, False):
+        made = layout(spec, right)
+        assert not crosses(made), (name, right, crosses(made))
+        assert not made._collide(), (name, right)
+        rects = [made.rect(n) for n in made.nodes.values() if not n.dummy]
+        assert not any(diagrams._meet(a, b) for i, a in enumerate(rects) for b in rects[i + 1:]), (name, right, "boxes overlap")
+made = layout(SPECS["chain"])
+assert len({n.v for n in made.nodes.values()}) == 1 and all(len(e.points) == 2 for e in made.edges), "a chain is a straight line"
+
+# ---- the file: every box and arrow, sound XML, the author's part marked ----
+spec = {**SPECS["two streams"], "highlight": "s2"}
+spec["edges"][0]["label"] = "x < 3 & \"y\""
+xml, width, notes = diagrams.make(spec)
+cells = diagrams._cells(diagrams._model(xml)[0])
+assert width in ("column", "full") and notes == [] and sum(x.edge for x in cells.values()) == 8 and sum(x.vertex for x in cells.values()) == 9
+assert next(x for x in cells.values() if x.value == "S2").style["fillColor"] == diagrams.OURS[0]
+assert diagrams.make({**spec, "width": "full"})[1] == "full"
+assert diagrams.make(spec) == diagrams.make(json.loads(json.dumps(spec))), "the same description gives the same file"
+
+# ---- drawing: text stays text, the size fits the column ----
+pdf, notes = diagrams.draw(xml)
+page = PdfReader(io.BytesIO(pdf)).pages[0]
+assert notes == [] and float(page.mediabox.width) <= diagrams.WIDTHS[width] + 0.6 and "Student" in page.extract_text(), page.extract_text()
+svg = diagrams.draw(xml, "svg")[0].decode()
+assert "x &lt; 3 &amp;" in svg and svg.count("<polygon") == 9                              # 8 arrow heads, 1 decision
+wide = {"width": "column", "nodes": [box(f"long name {i} {k}") for i in range(7) for k in range(7)], "edges": [{"from": f"long name {i} {k}", "to": f"long name {i + 1} {k}"} for i in range(6) for k in range(7)]}
+xml, _, notes = diagrams.make(wide)
+assert "is small" in notes[0] and "too small to read" in diagrams.draw(xml)[1][0]
+assert float(PdfReader(io.BytesIO(diagrams.draw(xml)[0])).pages[0].mediabox.width) <= 234.6
+
+# ---- a description that can't be drawn says why ----
+assert "needs \"nodes\"" in refused(diagrams.make, {}) and "needs \"nodes\"" in refused(diagrams.make, [1])
+assert "no box with this id" in refused(diagrams.make, {"nodes": [box("a")], "edges": arrows("a>z")})
+assert "isn't a kind" in refused(diagrams.make, {"nodes": [box("a", kind="cloud")]})
+assert "Two boxes" in refused(diagrams.make, {"nodes": [box("a"), box("a")]})
+assert "isn't a width" in refused(diagrams.make, {"nodes": [box("a")], "width": "huge"})
+assert "too many" in refused(diagrams.make, {"nodes": [box(f"n{i}") for i in range(61)]})
+
+
+# ---- files that draw.io itself saved ----
+def page_of(cells, name="Page-1"):
+    return f'<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel>', name
+
+
+def file_of(*pages, packed=False):
+    out = ""
+    for model, name in pages:
+        if packed:
+            z = zlib.compressobj(9, zlib.DEFLATED, -15)
+            model = base64.b64encode(z.compress(quote(model).encode()) + z.flush()).decode()
+        out += f'<diagram name="{name}">{model}</diagram>'
+    return f'<mxfile host="app.diagrams.net">{out}</mxfile>'
+
+
+def vertex(i, x, y, w=100, h=40, style="rounded=0;whiteSpace=wrap;html=1;", value="", parent="1"):
+    return f'<mxCell id="{i}" value="{value or i}" style="{style}" vertex="1" parent="{parent}"><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/></mxCell>'
+
+
+def edge(i, a, b, style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;", inner="", value=""):
+    return f'<mxCell id="{i}" value="{value}" style="{style}" edge="1" parent="1" source="{a}" target="{b}"><mxGeometry relative="1" as="geometry">{inner}</mxGeometry></mxCell>'
+
+
+hand = page_of(vertex("A", 0, 0) + vertex("B", 200, 120) + edge("e", "A", "B") + vertex("G", 300, 0, 200, 100, "swimlane;startSize=23;html=1;", "Group") + vertex("C", 20, 40, parent="G")
+               + vertex("D", 0, 200, style="ellipse;html=1;", value="&lt;b&gt;Bold&lt;/b&gt;&lt;br&gt;second &lt;i&gt;line&lt;/i&gt;") + edge("f", "D", "B", "html=1;dashed=1;endArrow=open;", value="yes")
+               + '<mxCell id="lab" value="later" style="edgeLabel;html=1;" vertex="1" connectable="0" parent="e"><mxGeometry x="0.5" relative="1" as="geometry"><mxPoint as="offset"/></mxGeometry></mxCell>')
+for packed in (False, True):
+    drawing = diagrams.Drawing(file_of(hand, packed=packed))
+    way = drawing.lines["e"]
+    assert way[0] == (100, 20) and way[-1] == (200, 140) and len(way) == 4, way                 # out on the right, in on the left, a step between
+    assert drawing.places["C"][:2] == (320, 40), "a box in a group stands relative to it"
+    assert not drawing.notes and "later" in drawing.svg()[0] and 'stroke-dasharray="3 3"' in drawing.svg()[0]
+    assert "Bold" in PdfReader(io.BytesIO(diagrams.draw(file_of(hand, packed=packed))[0])).pages[0].extract_text()
+straight = diagrams.Drawing(file_of(page_of(vertex("A", 0, 0) + vertex("B", 200, 10) + edge("e", "A", "B"))))
+assert straight.lines["e"] == [(100, 25), (200, 25)], straight.lines                             # level where both boxes reach
+turned = diagrams.Drawing(file_of(page_of(vertex("A", 0, 0) + vertex("B", 20, 200) + edge("e", "A", "B", inner='<Array as="points"><mxPoint x="150" y="20"/><mxPoint x="150" y="220"/></Array>'))))
+assert turned.lines["e"][0] == (100, 20) and turned.lines["e"][-1] == (120, 220), turned.lines
+odd = diagrams.Drawing(file_of(page_of(vertex("A", 0, 0, style="shape=mxgraph.aws4.lambda;html=1;")), page_of("")))
+assert "2 pages" in odd.notes[0] and "aws4.lambda" in odd.notes[1] and "export" in odd.notes[1]
+assert "empty" in refused(diagrams.draw, diagrams.EMPTY)
+for bad in ("", "hello", "<svg/>", "<mxfile><diagram>###</diagram></mxfile>", '<!DOCTYPE x [<!ENTITY a "b">]><mxfile>&a;</mxfile>'):
+    assert refused(diagrams.draw, bad)
+evil = diagrams.draw(file_of(page_of(vertex("A", 0, 0, style='fillColor=url(http://x/);strokeColor=#000\' onload;html=1;', value="&lt;image href=&#39;file:///c:/x&#39;/&gt;hi"))), "svg")[0].decode()
+assert "http://x" not in evil and "onload" not in evil and "<image" not in evil and "hi" in evil
+
+# ---- in a project: the chat describes, the app draws ----
+TEX = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\section{Method}\nWe fuse.\n\\end{document}\n"
+pid = f"20990110-{uuid.uuid4().int % 1000000:06d}-{uuid.uuid4().hex[:8]}"
+run = os.path.join(config.RUNS_DIR, pid)
+os.makedirs(os.path.join(run, "paper", "figures"))
+with open(os.path.join(run, "paper", "main.tex"), "w", encoding="utf-8", newline="\n") as f:
+    f.write(TEX)
+workspace.load_state(run, "main.tex")
+SEEN: list[str] = []
+FIG = "\\begin{figure}[t]\n\\centering\n\\includegraphics{figures/method.pdf}\n\\caption{Our method.}\n\\label{fig:method}\n\\end{figure}"
+
+
+def reply(text):
+    def stream(self, model, system, prompt, *a, **k):
+        SEEN.append(prompt)
+        return text
+    llm.LLM.stream_chat = stream
+
+
+def ask(message):
+    r = c.post(f"/api/projects/{pid}/chat", json={"message": message, "model": "ollama/fake:1b"})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+llm.supports_tools = lambda model: False
+reply("Here it is.\n\nfigures/method.diagram.json\n<<<<<<< SEARCH\n=======\n" + json.dumps(SPECS["chain"]) + "\n>>>>>>> REPLACE\n\nmain.tex\n<<<<<<< SEARCH\nWe fuse.\n=======\nWe fuse.\n"
+      + FIG + "\n>>>>>>> REPLACE\n")
+d = ask("Draw a diagram of our method")
+paths = [f["path"] for f in d["files"]]
+assert "figures/method.drawio" in paths and "figures/method.diagram.json" not in paths, paths
+assert "mxCell" not in d["messages"][-1]["diff"]["text"] and "figures/method.drawio (new file)" in d["messages"][-1]["diff"]["text"]
+assert "--- DIAGRAMS ---" in SEEN[0] and d["messages"][-1]["version"] == d["version"]
+drawio, pdf = (os.path.join(run, "paper", "figures", f"method.{x}") for x in ("drawio", "pdf"))
+assert live.draw(run) == [] and live.is_drawn(pdf)
+
+
+def data_of(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+first = os.path.getmtime(pdf), data_of(pdf)
+assert live.draw(run) == [] and os.path.getmtime(pdf) == first[0], "drawn once"
+assert "A" in PdfReader(pdf).pages[0].extract_text()
+
+# another request doesn't carry the XML; one about the diagram does, and can change a label in place
+reply("Fixed.\n\nfigures/method.drawio\n<<<<<<< SEARCH\nvalue=\"B\"\n=======\nvalue=\"Fuse\"\n>>>>>>> REPLACE\n")
+ask("Fix the grammar of the introduction")
+assert "mxGraphModel" not in SEEN[-1] and "--- DIAGRAMS ---" not in SEEN[-1]
+reply("Nothing.")
+ask("What does the diagram show?")
+assert "mxGraphModel" in SEEN[-1]
+assert live.draw(run) == [] and "Fuse" in PdfReader(pdf).pages[0].extract_text() and data_of(pdf) != first[1]
+# a description that can't be drawn changes nothing and says why
+reply("Here.\n\nfigures/bad.diagram.json\n<<<<<<< SEARCH\n=======\n{\"nodes\": []}\n>>>>>>> REPLACE\n")
+d = ask("Draw a diagram of nothing")
+assert "wasn't made" in d["messages"][-1]["text"] and not any("bad" in f["path"] for f in d["files"]), d["messages"][-1]["text"]
+
+# the author's own PDF, exported from draw.io, is left alone; a broken file is a problem with its name
+with open(pdf, "wb") as f:
+    f.write(b"%PDF-1.4 mine")
+assert live.draw(run) == [] and data_of(pdf) == b"%PDF-1.4 mine"
+assert c.post(f"/api/projects/{pid}/new", json={"path": "figures/broken.drawio"}).status_code == 200
+with open(os.path.join(run, "paper", "figures", "broken.drawio"), encoding="utf-8") as f:
+    assert f.read() == diagrams.EMPTY
+with open(os.path.join(run, "paper", "figures", "broken.drawio"), "w") as f:
+    f.write("<mxfile>")
+[p] = live.draw(run)
+assert "broken.drawio can't be drawn" in p["what"] and p["file"] == "figures/broken.drawio"
+
+# ---- the file view ----
+view = c.post(f"/api/projects/{pid}/preview", json={"path": "figures/method.drawio"}).json()
+assert view["kind"] == "diagram" and base64.b64decode(view["png"]).startswith(b"\x89PNG") and view["edit"] and view["notes"] == []
+view = c.post(f"/api/projects/{pid}/preview", json={"path": "figures/method.drawio", "text": " "}).json()
+assert view["png"] == "" and "empty" in view["notes"][0] and view["xml"] == diagrams.EMPTY
+net.set_mode("offline")
+assert c.post(f"/api/projects/{pid}/preview", json={"path": "figures/method.drawio"}).json()["edit"] is False
+net.set_mode("cloud")
+
+# ---- a model that works with tools gets the answer at once ----
+from paperscriptor.workspace import agent  # noqa: E402
+
+state = workspace.load_state(run)
+ws = agent.Workspace(run, state, {"main.tex": TEX}, None, llm.Job("t", run))
+said = ws.call("write_file", {"path": "figures/x.diagram.json", "content": json.dumps(SPECS["loop"])})
+assert said.startswith("Drew figures/x.drawio") and "figures/x.drawio" in ws.files and "figures/x.diagram.json" not in ws.files, said
+said = ws.call("write_file", {"path": "figures/y.diagram.json", "content": "{\"nodes\": [{\"id\": 1}]}"})
+assert said.startswith("Error: ") and "needs an \"id\" and a \"label\"" in said and "figures/y.drawio" not in ws.files, said
+print("ALL DIAGRAM TESTS PASSED")

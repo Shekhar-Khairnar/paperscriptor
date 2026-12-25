@@ -803,6 +803,13 @@ a.btn-sm { display: inline-flex; align-items: center; text-decoration: none; col
 .ev-mark.ev-m-direct, .ev-mark.ev-m-derived { text-decoration: underline dotted var(--border-strong); text-underline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) { .ev-row { transition: none; } }
 /* compare versions */
+.drawio { width: calc(100vw - 32px); max-width: none; height: calc(100vh - 32px); max-height: none; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--fg); overflow: hidden; }
+.drawio[open] { display: flex; flex-direction: column; }
+.drawio::backdrop { background: rgba(0, 0, 0, .45); }
+.drawio h2 { font-size: .9rem; }
+.drawio-frame { flex: 1; min-height: 0; }
+.drawio-frame iframe { display: block; width: 100%; height: 100%; border: 0; }
+.diagram { display: block; max-width: min(100% - 32px, 760px); height: auto; margin: 24px auto; border-radius: 6px; }
 .compare { width: min(880px, calc(100vw - 32px)); max-height: calc(100vh - 64px); padding: 0; border: 1px solid var(--border);
            border-radius: var(--radius); background: var(--card); color: var(--fg); }
 .compare::backdrop { background: rgba(0, 0, 0, .35); }

@@ -1009,6 +1009,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     "Fix grammar, typos and awkward sentences in every file",
     "Add citations for the main claims in the introduction",
     "Make the supplementary material consistent with the main paper",
+    "Draw a diagram of our method and put it in the method section",
   ];
   const isSmall = () => matchMedia("(max-width: 899px)").matches;
   const isWide = () => matchMedia("(min-width: 1280px)").matches;
@@ -3319,7 +3320,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   });
 
   // ----- source pane -----
-  const hasDataView = (path) => /\.(csv|tsv|json)$/i.test(path);
+  const hasDataView = (path) => /\.(csv|tsv|json|drawio)$/i.test(path);
   let viewRequest = 0;
   async function displayFile(preview, sheet = 0) {
     const path = ed.open, info = fileInfo(path), id = ed.id, token = ++viewRequest;
@@ -3351,10 +3352,50 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
         const data = dataFile && /\.json$/i.test(path)
           ? window.PSPreview.json(editor.get())
           : await api("/preview", { path, sheet, text: dataFile ? editor.get() : null });
-        if (current()) window.PSPreview.render(viewer, data, index => displayFile(true, index));
+        if (current() && data.kind === "diagram") showDiagram(viewer, data, path);
+        else if (current()) window.PSPreview.render(viewer, data, index => displayFile(true, index));
       } catch (err) { if (current()) viewer.textContent = err.message; }
     }
   }
+  // ----- diagrams: a .drawio file as it is in the paper, and draw.io's own editor in a window -----
+  const DRAWIO = "https://embed.diagrams.net", dio = { frame: null, path: "", xml: "", timer: null };
+  function showDiagram(viewer, d, path) {
+    const box = document.createElement("div"), bar = document.createElement("div"); box.className = "file-preview"; bar.className = "file-preview-bar";
+    const edit = makeBtn("Edit in draw.io", () => dioOpen(path, d.xml)); edit.className = "btn-sm btn-solid"; edit.disabled = !d.edit;
+    const says = document.createElement("span"); says.setAttribute("role", "status");
+    says.textContent = d.edit ? d.notes.join(" ") : "The draw.io editor needs the internet, which your network mode doesn't allow. The draw.io desktop app can open this file: download it, change it and upload it again.";
+    bar.append(edit, says); box.append(bar);
+    if (d.png) { const i = document.createElement("img"); i.className = "diagram"; i.src = `data:image/png;base64,${d.png}`; i.alt = `Diagram ${path}`; box.append(i); }
+    viewer.replaceChildren(box);
+  }
+  function dioOpen(path, xml) {
+    Object.assign(dio, { path, xml, frame: document.createElement("iframe") });
+    $("drawioTitle").textContent = path; $("drawioNote").textContent = "Loading draw.io…";
+    dio.frame.title = "draw.io editor"; dio.frame.src = `${DRAWIO}/?embed=1&proto=json&spin=1&libraries=1&saveAndExit=1&dark=${matchMedia("(prefers-color-scheme: dark)").matches ? 1 : 0}`;
+    $("drawioFrame").replaceChildren(dio.frame); $("drawioDlg").showModal();
+    dio.timer = setTimeout(() => { $("drawioNote").textContent = "draw.io doesn't answer. Check your internet connection, or open the file in the draw.io desktop app."; }, 20000);
+  }
+  function dioClose() { clearTimeout(dio.timer); dio.frame = null; $("drawioFrame").replaceChildren(); if ($("drawioDlg").open) $("drawioDlg").close(); }
+  async function dioSave(xml) {
+    if (ed.open !== dio.path || !xml) return false;
+    editor.set(xml, true); ed.dirty = editor.get() !== ed.openText;
+    if (!(await saveFile(true))) return false;
+    dio.xml = xml; displayFile(true);
+    return true;
+  }
+  window.addEventListener("message", async e => {
+    if (e.origin !== DRAWIO || !dio.frame || e.source !== dio.frame.contentWindow) return;
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    const tell = x => dio.frame?.contentWindow.postMessage(JSON.stringify(x), DRAWIO);
+    if (m.event === "init") { clearTimeout(dio.timer); $("drawioNote").textContent = ""; tell({ action: "load", xml: dio.xml, title: dio.path.split("/").pop(), autosave: 0 }); }
+    else if (m.event === "save") {
+      const ok = await dioSave(m.xml);
+      if (ok) tell({ action: "status", message: "Saved", modified: false });
+      if (ok && m.exit) dioClose();
+    } else if (m.event === "exit" && (!m.modified || confirm("Close draw.io without saving the last changes?"))) dioClose();
+  });
+  $("drawioClose").addEventListener("click", () => { if (confirm("Close draw.io? Changes you didn't save there are lost.")) dioClose(); });
+  $("drawioDlg").addEventListener("cancel", e => { e.preventDefault(); $("drawioClose").click(); });
   $("dataPreview").addEventListener("click", () => displayFile(true));
   $("dataSource").addEventListener("click", () => displayFile(false));
 
@@ -3776,8 +3817,10 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       }
       row.appendChild(head);
       if (c.why) { const w = document.createElement("div"); w.className = "change-why"; w.textContent = c.why; row.appendChild(w); }
-      if (c.old && !c.created && !c.moved_from) { const o = document.createElement("div"); o.className = "change-old"; o.textContent = c.old.slice(0, 600); row.appendChild(o); }
-      if (c.new && !c.moved_from) { const n = document.createElement("div"); n.className = "change-new"; n.textContent = c.new.slice(0, 600); row.appendChild(n); }
+      if (c.old && !c.created && !c.moved_from && !/\.drawio$/i.test(c.file)) { const o = document.createElement("div"); o.className = "change-old"; o.textContent = c.old.slice(0, 600); row.appendChild(o); }
+      const drawing = /\.drawio$/i.test(c.file);
+      if (drawing) { const n = document.createElement("div"); n.className = "change-new"; n.textContent = "The diagram was drawn. Open it to see or edit it."; row.appendChild(n); }
+      if (c.new && !c.moved_from && !drawing) { const n = document.createElement("div"); n.className = "change-new"; n.textContent = c.new.slice(0, 600); row.appendChild(n); }
       if (c.numbers?.length) {
         const w = document.createElement("div"); w.className = "change-warn";
         w.textContent = `Check: ${c.numbers.join(", ")} (not in your notes or results)`;

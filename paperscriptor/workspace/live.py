@@ -1,8 +1,11 @@
-"""Figures and tables that follow the results (charts.py, tables.py), inside a project.
+"""Figures and tables that follow the results (charts.py, tables.py), and diagrams (diagrams.py), inside a project.
 
 figures/x.figure.json is drawn as figures/x.pdf before every compile, whenever the results or the file changed.
 tables/x.table.json is written as tables/x.tex, a text file: that happens when it is saved, in a results refresh and
-from the Issues tab. A written table that someone changed by hand is left alone."""
+from the Issues tab. A written table that someone changed by hand is left alone.
+
+figures/x.drawio is drawn as figures/x.pdf when it changed. A PDF that isn't ours (exported from draw.io) stays. A model
+describes a diagram in figures/x.diagram.json, and the app turns that into the .drawio file."""
 
 import base64
 import hashlib
@@ -11,11 +14,13 @@ import os
 import posixpath
 import re
 
-from .. import charts, diagnosis, evidence, fit, journal, locking, tables
+from .. import charts, diagnosis, diagrams, evidence, fit, journal, locking, tables
 from .project import (WorkspaceError, _abs, _commit, _event, _paper, _put_files, _read, _snapshot, _all_or_nothing, load_state,
                       safe_rel, save_state)
 
 SUFFIX = {"figure": ".figure.json", "table": ".table.json"}
+DIAGRAM, DESCRIBED = ".drawio", ".diagram.json"
+MARK = b"%PaperScriptor diagram "      # the last line of a PDF drawn from a .drawio file, with what it was drawn from
 VERSION = 1      # of the drawings: a new look draws every figure again
 
 
@@ -61,10 +66,11 @@ def draw(run: str, folder: str | None = None) -> list[dict]:
     """Draw the figures of a project, or of a copy of it in folder, that are missing or out of date. Returns the problems.
     A project without results (another computer) keeps the pictures it has."""
     folder = folder or _paper(run)
+    wrong = _diagrams(folder)
     specs = [os.path.join(d, f) for d, _, files in os.walk(folder) for f in files if f.endswith(SUFFIX["figure"])]
     if not specs:
-        return []
-    results, out = Results(run), []
+        return wrong
+    results, out = Results(run), wrong
     cache = os.path.join(run, "build", "figures")
     os.makedirs(cache, exist_ok=True)
     for full in sorted(specs):
@@ -93,6 +99,60 @@ def draw(run: str, folder: str | None = None) -> list[dict]:
         except OSError as e:
             out.append(_wrong(rel, f"its picture can't be saved ({e.strerror})."))
     return out
+
+
+def is_drawn(path: str) -> bool:
+    """A picture this module drew from a .drawio file."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, os.path.getsize(path) - 120))
+            return MARK in f.read()
+    except OSError:
+        return False
+
+
+def _diagrams(folder: str) -> list[dict]:
+    """Draw each .drawio file that changed as the PDF beside it. A PDF that came from somewhere else is left alone."""
+    out = []
+    for full in sorted(os.path.join(d, f) for d, _, files in os.walk(folder) for f in files if f.lower().endswith(DIAGRAM)):
+        rel, target = os.path.relpath(full, folder).replace("\\", "/"), full[:-len(DIAGRAM)] + ".pdf"
+        try:
+            with open(full, "rb") as f:
+                text = f.read().decode("utf-8", "replace")
+            mark = MARK + hashlib.sha256(f"{VERSION}|{text}".encode()).hexdigest()[:24].encode() + b"\n"
+            if os.path.exists(target):
+                with open(target, "rb") as f:
+                    f.seek(max(0, os.path.getsize(target) - 120))
+                    end = f.read()
+                if MARK not in end or end.endswith(mark):
+                    continue
+            data, _ = diagrams.draw(text)
+            with open(target + ".part", "wb") as f:
+                f.write(data.rstrip(b"\n") + b"\n" + mark)
+            journal.patiently(os.replace, target + ".part", target)
+        except charts.SpecError as e:
+            out.append(diagnosis.problem("paper", "live", f"The diagram {rel} can't be drawn: {e}", "Open it in draw.io and save it again, or export it there as PDF.",
+                                         rel, None, name=rel, level="must", rule=""))
+        except OSError as e:
+            out.append(diagnosis.problem("paper", "live", f"The picture of {rel} can't be saved ({e.strerror}).", "Close the PDF in other programs.", rel, None, name=rel, level="must", rule=""))
+    return out
+
+
+def described(new: dict[str, str], old: dict[str, str]) -> list[str]:
+    """Turn the diagrams a model described into .drawio files, in place. Returns notes for the author."""
+    notes = []
+    for path in [p for p in new if p.lower().endswith(DESCRIBED) and new[p] != old.get(p)]:
+        text = new.pop(path)
+        target = path[:-len(DESCRIBED)] + DIAGRAM
+        try:
+            new[target], width, said = diagrams.make(_spec(text))
+            notes += said
+            if width == "full" and not any(re.search(r"\\begin\{figure\*\}(?:(?!\\end\{figure).)*" + re.escape(posixpath.basename(target)[:-len(DIAGRAM)]), t, re.S)
+                                           for p, t in new.items() if p.endswith(".tex")):
+                notes.append(f"{posixpath.basename(target)} is as wide as the page: use figure* in a two-column paper.")
+        except charts.SpecError as e:
+            notes.append(f"The diagram {target} wasn't made: {e}")
+    return notes
 
 
 def _table(path: str, text: str, results: Results) -> tuple[str, str]:
@@ -263,6 +323,22 @@ def save(run: str, kind: str, spec: dict, name: str, caption: str = "", path: st
                 _event(state, f"{what} (version {version}).", version)
                 save_state(run, state)
     return {"path": path, "out": out, "label": label, "note": said["note"]}
+
+
+DIAGRAM_GUIDE = """--- DIAGRAMS ---
+To draw a diagram (the method, an architecture, a pipeline), create figures/NAME.diagram.json and use
+\\includegraphics{figures/NAME.pdf} (no width option) in a figure with a caption and a label. Describe what is connected; the
+app places the boxes, draws them and keeps the result as figures/NAME.drawio, which the author can edit in draw.io.
+{"width": "column", "nodes": [{"id": "enc", "label": "Text encoder", "detail": "BERT-base", "kind": "model", "group": "g1"}, {"id": "fuse", "label": "Gated fusion", "kind": "model"}],
+ "edges": [{"from": "enc", "to": "fuse", "label": "text vector", "style": "dashed"}], "groups": [{"id": "g1", "label": "Encoders"}], "highlight": ["fuse"]}
+- kind: step, model (learned), data (a store), input, output, decision, note (text alone). highlight: the paper's own part, one or two boxes.
+- width: "column", "text" (one-column paper) or "full" (figure*). Leave it out to let the app choose. direction: "right" or "down", optional.
+- 4 to 12 boxes, labels of 1 to 4 words, plain text with Unicode for symbols (no LaTeX). Only what the paper says, nothing invented.
+- To change an existing diagram, write its whole description again: the new one replaces the .drawio file. For a new word in a label,
+  edit the text in the .drawio file instead, so the author's own arrangement stays.
+Never draw with TikZ unless the author asks for it.
+"""
+ASKS = re.compile(r"\b(?:diagram|drawio|draw\.io|draw|flow ?chart|architecture|pipeline figure|schematic|block diagram|overview figure|sketch)\b", re.I)
 
 
 GUIDE = """--- FIGURES AND TABLES FROM THE RESULTS ---

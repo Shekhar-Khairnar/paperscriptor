@@ -274,6 +274,10 @@ def _context(run: str, state: dict, files: dict, open_path: str | None, limit: i
         # Surface e.g. sections/results.tex for "rewrite the results", even behind a long main file.
         words = set(re.findall(r"\w+", message.casefold()))
         order.sort(key=lambda p: posixpath.splitext(posixpath.basename(p))[0].casefold() not in words)
+    if live.ASKS.search(message):          # long XML that only matters when the request is about a drawing
+        order += [p for p in files if p.endswith(live.DIAGRAM) and p not in order]
+    else:
+        order = [p for p in order if not p.endswith(live.DIAGRAM) or p in named or p == open_path]
     if named:
         parts.append("--- FILES NAMED IN THE REQUEST ---\n" + "\n".join(named))
         order = named + [p for p in order if p not in named]
@@ -328,6 +332,8 @@ def _context(run: str, state: dict, files: dict, open_path: str | None, limit: i
                 "can't be read: ask for a .docx, .pdf or .txt copy" if f["path"] in unreadable else "not shown")
         listing.append(f"{f['path']}  ({f['kind']}, {f['size']:,} bytes, {note})")
     parts.append("--- PROJECT FILES ---\n" + "\n".join(listing[:400]))
+    if live.ASKS.search(message):
+        parts.append(live.DIAGRAM_GUIDE)
     if about := live.guide(run):
         parts.append(about)
     parts.append("--- FILE CONTENTS ---\n" + "\n\n".join(blocks))
@@ -366,7 +372,7 @@ def _apply_one(text: str, search: str, replace: str, span: list | None = None,
 
 
 # A file path inside a sentence or a decorated line ("**main.tex** (root):", "Create main.tex at the root:")
-PATH_TOKEN_RE = re.compile(r"(?<![\w./-])((?:[\w-]+/)*[\w.-]+\.(?:tex|bib|sty|cls|bst|md|txt|csv|tsv|json|cfg|def|clo))"
+PATH_TOKEN_RE = re.compile(r"(?<![\w./-])((?:[\w-]+/)*[\w.-]+\.(?:tex|bib|sty|cls|bst|md|txt|csv|tsv|json|cfg|def|clo|drawio))"
                            r"(?![\w/-])", re.I)
 _OP_PATH = r"(?:`([^`\n]+)`|\"([^\"\n]+)\"|([^\s`\"]+))"   # `a path`, "a path" or a path without spaces
 FILE_OP_RE = re.compile(r"(?im)^[ \t>*`-]*(?:(MOVE|RENAME|COPY)[ \t]+(?:" + _OP_PATH + r"[ \t]+(?:->|→|=>|to)[ \t]+" + _OP_PATH +
@@ -1234,6 +1240,9 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
         main = main_now
 
         def checked(draft, before):
+            for note in live.described(draft, before):      # a diagram the model described becomes a draw.io file
+                if note not in notes:
+                    notes.append(note)
             return _check_draft(run, job, state, main, draft, before, old, refs, notes, look_up=before is old)
 
         new = checked(new, old)

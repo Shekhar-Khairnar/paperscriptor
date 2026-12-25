@@ -12,13 +12,13 @@ import shutil
 import threading
 import time
 
-from .. import config, evidence, guards, ingest, journal, latex, llm, locking
+from .. import config, diagrams, evidence, guards, ingest, journal, latex, llm, locking
 from .merge import merge3, text_hash
 
 
 PID_RE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{8}$")
 TEXT_EXT = {".tex", ".bib", ".sty", ".cls", ".bst", ".txt", ".md", ".csv", ".tsv", ".json", ".cfg", ".def", ".clo",
-            ".bbx", ".cbx", ".lbx", ".dtx", ".ins", ".ltx", ".tikz", ".yaml", ".yml", ".bbl"}
+            ".bbx", ".cbx", ".lbx", ".dtx", ".ins", ".ltx", ".tikz", ".yaml", ".yml", ".bbl", ".drawio"}
 BUILD_EXT = (".aux", ".log", ".out", ".blg", ".fls", ".fdb_latexmk", ".synctex.gz", ".toc", ".lof", ".lot", ".xdv",
              ".nav", ".snm", ".vrb", ".run.xml", ".bcf", ".tmp")
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"}
@@ -354,6 +354,9 @@ def _diff(old: dict, new: dict) -> dict:
             continue
         changed.append(path)
         label = " (new file)" if a is None else " (deleted)" if b is None else ""
+        if path.lower().endswith(".drawio"):       # XML that says nothing to a reader
+            lines.append(f"### {path}{label or ' (the drawing changed)'}")
+            continue
         body = list(difflib.unified_diff((a or "").splitlines(), (b or "").splitlines(), lineterm="", n=1))[2:]
         added += sum(1 for l in body if l.startswith("+"))
         removed += sum(1 for l in body if l.startswith("-"))
@@ -834,7 +837,7 @@ def new_file(run: str, rel: str) -> dict:
     path = _abs(run, rel)
     if os.path.exists(path):
         raise WorkspaceError(f"'{rel}' already exists.")
-    _write(path, f"% {rel}\n" if rel.endswith(".tex") else "")
+    _write(path, f"% {rel}\n" if rel.endswith(".tex") else diagrams.EMPTY if rel.lower().endswith(".drawio") else "")
     n = _commit(run, state, f"Created {rel}")
     _event(state, f"Created {rel} (version {n}).", n)
     save_state(run, state)

@@ -6,7 +6,7 @@ import io
 import os
 import zipfile
 
-from .. import ingest
+from .. import charts, diagrams, ingest, net
 from .project import MAX_TEXT, MAX_UPLOAD, WorkspaceError, _ext, raw_path
 
 MAX_ROWS, MAX_COLS = 500, 80
@@ -141,6 +141,14 @@ def preview_file(run: str, rel: str, text: str | None = None, sheet: int = 0) ->
         if b"\x00" in data[:8192] and not data.startswith((b"\xff\xfe", b"\xfe\xff")):
             raise WorkspaceError("No preview for this binary format. Download the file to open it.", 415)
         text = ingest._decode(data)
+    if ext == ".drawio":
+        found: dict = {"kind": "diagram", "png": "", "notes": [], "truncated": False, "edit": net.allows("drawio"), "xml": text if text.strip() else diagrams.EMPTY}
+        try:
+            png, found["notes"] = diagrams.draw(found["xml"], "png")
+            found["png"] = base64.b64encode(png).decode("ascii")
+        except charts.SpecError as exc:
+            found["notes"] = [str(exc)]
+        return found
     if ext in (".csv", ".tsv"):
         if len(text) > MAX_TEXT:
             raise WorkspaceError("The table is too large to preview.", 413)

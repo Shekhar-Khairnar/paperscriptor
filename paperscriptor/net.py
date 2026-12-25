@@ -32,6 +32,7 @@ SERVICES = {
     "prices": ("Model price list", "openrouter.ai", "nothing about you or your paper (a public list)"),
     "trackers": ("Experiment trackers", "api.wandb.ai (or the W&B server you are logged in to)",
                  "your W&B login and the names of the project and runs to read"),
+    "drawio": ("draw.io editor", "embed.diagrams.net", "nothing: the editor's program is loaded from there, and your diagram stays in the browser"),
     "downloads": ("Downloads", "huggingface.co, ollama.com, github.com, pypi.org and the Tectonic package server",
                   "names of the models, tools and LaTeX packages to download"),
 }

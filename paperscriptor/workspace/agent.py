@@ -11,7 +11,7 @@ import posixpath
 import re
 
 from .. import guards, latex, llm, references
-from . import venue
+from . import live, venue
 from .chat import (
     ANNOUNCE_RE,
     BLOCK_RE,
@@ -341,6 +341,10 @@ class Workspace:
         self.files[rel] = text if not text or text.endswith("\n") else text + "\n"
         self._touch(rel)
         self._step(f"Writing {rel}…", f"Wrote {rel}")
+        if rel.lower().endswith(live.DESCRIBED):
+            said = live.described(self.files, self.old)
+            made = rel[:-len(live.DESCRIBED)] + live.DIAGRAM
+            return (f"Drew {made} from the description. " if made in self.files and self.files[made] != self.old.get(made) else "Error: ") + " ".join(said)
         return f"{'Replaced the content of' if before is not None else 'Created'} {rel} ({len(text):,} characters)." + self._verified(rel)
 
     def t_append_to_file(self, args) -> str:
