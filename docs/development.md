@@ -36,11 +36,13 @@ paperscriptor/
 ├── fit.py             makes wide or tall figures and tables fit
 ├── venues.py          the venues' rules, each with its sentence from the guidelines
 ├── pagecheck.py       pages, fonts and overhangs in the PDF (pdfmeasure.py reads it)
+├── charts.py          figures from the results: Vega-Lite, drawn by vl-convert
+├── tables.py          LaTeX tables from the results
 ├── net.py             network modes (offline, hybrid, cloud)
 ├── evidence/          results snapshots (SQLite per project): parsing, mappings, diffs
 ├── verification/      claims in the LaTeX source checked against the evidence and each other; results refresh
 ├── prompts.py         PaperOrchestra prompts
-├── workspace/         editor: project.py · chat.py · refcheck.py · build.py · issues.py
+├── workspace/         editor: project.py · chat.py · refcheck.py · build.py · issues.py · live.py
 ├── latex.py           compiling, error parsing, LaTeX setup
 ├── synctex.py         PDF ↔ source jumps
 ├── ingest.py          PDF / Word / zip import

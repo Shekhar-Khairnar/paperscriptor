@@ -67,7 +67,7 @@ No model is used for these checks.
   rerun can refresh the paper like any results file.
 - **Check the paper against the results** (`paperscriptor verify`). Each measured number is matched by its
   context (model, dataset, split, metric) from the sentence, table header or caption, then compared at the
-  precision shown. It finds swapped metrics, wrong signs and counts, validation values reported as test, wrong
+  precision shown; "82.0" under "F1 (%)" is read as 0.820. It finds swapped metrics, wrong signs and counts, validation values reported as test, wrong
   differences ("4%" vs "4 percentage points") and comparisons the results don't support ("outperforms"). When the
   context is unclear, it asks for review instead of guessing.
 - **Is this difference real?** Results with one row per seed, fold or run are read as repeats of one experiment.
@@ -100,6 +100,39 @@ No model is used for these checks.
   - if the paper or any results file changes while the refresh is open, nothing is written: refresh again;
   - one Undo puts back both the text and the old results, also after you reopen the project.
 - **Export** a short report (Markdown or JSON) without file contents or local paths.
+
+## Figures and tables from your results
+
+A figure or table can be drawn straight from the checked results, so its numbers are never typed and a rerun can't
+leave it behind. **New figure** in the Evidence tab shows a preview while you choose; the chat can add them too
+("add a bar chart of F1 per model").
+
+- **Charts:** bars, dots, lines (for example accuracy per epoch), single runs, heatmaps. Repeated seeds, folds or runs
+  give the mean and a 95% confidence interval, and the caption says so. Three styles: clean, journal (serif), mono
+  (grey, for print). The colours can be told apart with the common kinds of colour blindness.
+- **Made for the page:** vector PDF at the exact column width (3.25 in, 5.5 in or 6.875 in), with embedded fonts and
+  text in the paper's size.
+- **Tables:** one or more measures, mean ± spread, the best value in bold. Values that the repeated runs can't tell
+  apart are bold together.
+- **A rerun updates everything.** Refresh a results file, and the text, the tables and the figures change in one step
+  and one Undo.
+
+Each one is a small file in the project, so it has versions and the chat can change it:
+
+```json
+{"chart": "bar", "measure": "f1", "x": "model", "color": "dataset", "where": {"split": "test"}, "highlight": "Fusion"}
+```
+
+This is `figures/f1.figure.json`; the paper includes `figures/f1.pdf`, which is drawn before each compile. A table is
+`tables/main.table.json`, which writes `tables/main.tex`:
+
+```json
+{"measures": ["f1", "recall"], "rows": "model", "columns": "dataset", "where": {"split": "test"}}
+```
+
+If you edit `tables/main.tex` by hand, the app leaves your version alone and says so in the Issues tab. Other settings:
+`order`, `names` (labels), `percent`, `decimals`, `width`, `height`, `colors`, `labels`, `style`, and `vega` for
+anything else that [Vega-Lite](https://vega.github.io/vega-lite/docs/) can do. Drawing works offline.
 
 ## Venue rules and issues
 

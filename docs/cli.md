@@ -28,6 +28,8 @@ paperscriptor restore last 4                                   # version 4: its 
 paperscriptor export last -o paper.zip
 ```
 
+`compile` first draws the figures and tables that come from your results (see [Features](features.md)).
+
 `undo` and `restore` bring back the text and the results the version used. A version saved before versions kept
 their results can only bring back its text: add `--text-only` to do that. If a change was cut short earlier (a
 crash or power loss), the next command on the project rolls it back first and says so. While another command or
