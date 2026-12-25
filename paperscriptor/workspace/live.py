@@ -11,7 +11,7 @@ import os
 import posixpath
 import re
 
-from .. import charts, diagnosis, evidence, fit, locking, tables
+from .. import charts, diagnosis, evidence, fit, journal, locking, tables
 from .project import (WorkspaceError, _abs, _commit, _event, _paper, _put_files, _read, _snapshot, _all_or_nothing, load_state,
                       safe_rel, save_state)
 
@@ -81,13 +81,13 @@ def draw(run: str, folder: str | None = None) -> list[dict]:
                 data, _ = charts.draw(spec, results.of(spec))
                 with open(kept + ".part", "wb") as f:
                     f.write(data)
-                os.replace(kept + ".part", kept)
+                journal.patiently(os.replace, kept + ".part", kept)
             with open(kept, "rb") as f:
                 data = f.read()
             if not os.path.exists(target) or open(target, "rb").read() != data:
                 with open(target + ".part", "wb") as f:
                     f.write(data)
-                os.replace(target + ".part", target)
+                journal.patiently(os.replace, target + ".part", target)
         except charts.SpecError as e:
             out.append(_wrong(rel, str(e)))
         except OSError as e:

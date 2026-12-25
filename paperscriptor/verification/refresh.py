@@ -75,7 +75,7 @@ def _save(run: str, prop: dict) -> None:
     path = _path(run, prop["id"])
     with open(path + ".part", "w", encoding="utf-8") as f:
         json.dump(prop, f, indent=1)
-    os.replace(path + ".part", path)
+    journal.patiently(os.replace, path + ".part", path)
 
 
 def get(run: str, rid: str) -> dict:

@@ -12,11 +12,12 @@ import hashlib
 import io
 import json
 import os
+import threading
 import time
 from types import SimpleNamespace
 from typing import Any
 
-from .. import evidence, workspace
+from .. import evidence, journal, workspace
 from .consistency import CONSISTENCY_VERSION, check_consistency
 from .extract import scan_project
 from .numerical import (ALIASES_VERSION, FORMULA_VERSION, Evidence, _compare_value, _evidence_ref, check_scan, dec,
@@ -140,10 +141,10 @@ def save_report(run: str, report: dict) -> None:
     """Keep a report as the project's latest (a background check saves only when it finished and wasn't cancelled)."""
     path = _report_path(run)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".part"
+    tmp = f"{path}.{threading.get_ident()}.part"      # a background check may save at the same moment
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=1)
-    os.replace(tmp, path)
+    journal.patiently(os.replace, tmp, path)
     if evidence.has_store(run):
         evidence.open_store(run).save_claims(report["revision"], report["claims"])
 
