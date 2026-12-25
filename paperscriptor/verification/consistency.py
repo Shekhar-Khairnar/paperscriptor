@@ -344,6 +344,7 @@ def _pick_odd(groups: list) -> list:
 
 def _between_statements(cx: _Ctx, base: list, specific_ok: bool, need_model: bool) -> None:
     keyed: dict = {}
+    cells = {(u.path, u.start, u.end) for u in cx.scan.units if u.kind == "cell"}
     unclear = _unclear(base)
     per_metric: dict = {}
     for c in base:  # sentences that give one metric several numbers are left to the table check
@@ -361,7 +362,8 @@ def _between_statements(cx: _Ctx, base: list, specific_ok: bool, need_model: boo
         if r.get("approximate") or any(isinstance(v, list) for v in ctx.values()):
             continue
         dims = {k: v for k, v in ctx.items() if k != "metric"}
-        if not dims or not ctx.get("metric") or (need_model and "model" not in dims):
+        in_cell = any(p == c["anchor"]["path"] and s <= c["anchor"]["start"] < e for p, s, e in cells)
+        if not dims or not ctx.get("metric") or ((need_model or in_cell) and "model" not in dims):     # a cell's row says which model: here the results don't know it
             continue
         nv = _norm_value(r)
         if nv is None:

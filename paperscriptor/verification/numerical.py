@@ -360,6 +360,12 @@ def _in_percent(unit, n, cands: list) -> bool:
     return abs(num(n.value)) > Decimal("1.5") and all((o["unit"] or "").lower() == "fraction" for o in cands)
 
 
+def _unknown_row(unit, ev: Evidence) -> bool:
+    """A table row whose name the results don't know ("BERT", from another paper) isn't about the one result that fits."""
+    label = next((t for name, t in unit.layers if name == "row"), "") if unit.kind == "cell" else ""
+    return bool(re.search(r"[A-Za-z]{2}", label)) and not ev.dim_mentions(label) and not ev.metric_mentions(label)
+
+
 def check_scan(scan, ev: Evidence) -> list:
     """All claims of a scan with their status."""
     claims = []
@@ -465,6 +471,9 @@ def check_scan(scan, ev: Evidence) -> list:
                 claim["implied"] = sorted(d for d in ev.dims if d not in context and d != "metric")
                 if status == "contradicted":
                     claim["also_matches"] = _also_matches(ev, n, names[0], cands[0])
+            if claim["status"] == "contradicted" and "model" in ev.dims and "model" not in context and _unknown_row(unit, ev):
+                claim.update(status="review", reason="no_matching_observation", evidence=[], calculation=None)
+                claim.pop("also_matches", None)
             claims.append(claim)
         claims += _comparisons(unit, ev, mentions, deltas, scan.files, has_test)
     return claims

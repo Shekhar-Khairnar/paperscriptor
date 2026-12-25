@@ -48,6 +48,18 @@ def project(src: str, results: str | None = None) -> str:
 assert findings(os.path.join(FIX, "paper")) == []
 assert findings(os.path.join(EV_FIX, "paper")) == []   # "validation F1 0.870" is never compared with the test column
 
+# two rows of a table are two models, also when the results know neither name
+table = doc("\\section{Results}\n\\begin{table}\\caption{Test F1.}\\begin{tabular}{lc}\nModel & Test F1 \\\\\nAlpha & 0.780 \\\\\nBeta & 0.820 \\\\\n\\end{tabular}\\end{table}")
+scan = scan_text(table, "main.tex")
+store = evidence.open_store(tempfile.mkdtemp())
+store.import_table("r.csv", "model,split,metric,value\nGamma,test,f1,0.7\nDelta,test,f1,0.6\n")
+ev = Evidence(store.observations())
+assert check_consistency(scan, ev, check_scan(scan, ev)) == []
+# and a row the results don't know isn't wrong because the only result, of another model, has another value
+store = evidence.open_store(tempfile.mkdtemp())
+store.import_table("r.csv", "model,split,metric,value\nBeta,test,f1,0.83\n")
+assert [(c["status"], c["reason"]) for c in check_scan(scan, Evidence(store.observations()))] == [("review", "no_matching_observation"), ("contradicted", "value_mismatch")]
+
 # ---------------------------------------------------------------- 2. one planted error of each kind
 got = findings(os.path.join(FIX, "broken"))
 seen = {(f["kind"], f["reason"], f["anchor"]["text"]): f for f in got}
