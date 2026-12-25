@@ -10,15 +10,19 @@ import shutil
 import time
 import zipfile
 
-from .. import latex, locking
+from .. import fit, latex, locking
 from .project import (
     MAX_TEXT,
     WorkspaceError,
     _abs,
     _all_files,
+    _all_or_nothing,
+    _commit,
+    _event,
     _hidden,
     _paper,
     _pdf_for,
+    _put_files,
     _read,
     _snapshot,
     is_text,
@@ -156,14 +160,17 @@ def _compile_in(paper_dir: str, main: str, missing: list[dict], holder: str | No
     names = {posixpath.basename(m["name"]) for m in missing}
     res["errors"] = [e for e in res["errors"]  # placeholders stand in for these
                      if not (names and "picture" in e["message"].lower() and any(n in e["message"] for n in names))]
+    res["problems"] = [p for p in res.get("problems") or []
+                       if not (p["kind"] == "picture" and any(n in p["what"] for n in names))]
     paper_abs = os.path.abspath(paper_dir).replace("\\", "/").rstrip("/") + "/"
-    for e in res["errors"]:
+    for e in res["errors"] + res["problems"]:
         f = (e.get("file") or "").replace("\\", "/")
         if f and (os.path.isabs(f) or ":" in f[:3]):
             fa = os.path.abspath(f).replace("\\", "/")
             e["file"] = fa[len(paper_abs):] if fa.lower().startswith(paper_abs.lower()) else None
             if not e["file"]:
-                e["message"] = f"{posixpath.basename(f)}: {e['message']}"
+                said = "message" if "message" in e else "what"
+                e[said] = f"{posixpath.basename(f)}: {e[said]}"
         elif not f and e.get("line"):
             e["file"] = main
     return res
@@ -184,7 +191,8 @@ def compile_record(run: str, main: str) -> dict:
     if res["pdf"]:
         shutil.copy(res["pdf"], os.path.join(run, "paper.pdf"))
     return {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
-            "engine": res["engine"], "fonts": res.get("fonts") or [], "seconds": res["seconds"], "time": time.time(),
+            "engine": res["engine"], "fonts": res.get("fonts") or [], "problems": res["problems"],
+            "seconds": res["seconds"], "time": time.time(),
             "pdf": bool(res["pdf"]), "main": main, "missing": missing, "inputs": inputs,
             "status": res.get("status") or ("ok" if res["pdf"] else "no_pdf")}
 
@@ -215,7 +223,8 @@ def compile_staged(run: str, main: str, changes: dict[str, str], name: str = STA
     missing = missing_figures(run, main)
     res = _compile_in(copy, main, missing, _make_placeholders(run, missing, os.path.join(root, "placeholders")))
     return {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
-            "engine": res["engine"], "fonts": res.get("fonts") or [], "seconds": res["seconds"], "pdf": bool(res["pdf"]), "main": main,
+            "engine": res["engine"], "fonts": res.get("fonts") or [], "problems": res["problems"],
+            "seconds": res["seconds"], "pdf": bool(res["pdf"]), "main": main,
             "status": res.get("status") or ("ok" if res["pdf"] else "no_pdf")}
 
 
@@ -239,7 +248,8 @@ def compile_files(run: str, main: str, texts: dict[str, str], others: dict[str, 
     missing = missing_figures(root, main)
     res = _compile_in(copy, main, missing, _make_placeholders(root, missing, os.path.join(root, "placeholders")))
     return {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
-            "engine": res["engine"], "fonts": res.get("fonts") or [], "seconds": res["seconds"], "pdf": bool(res["pdf"]), "main": main,
+            "engine": res["engine"], "fonts": res.get("fonts") or [], "problems": res["problems"],
+            "seconds": res["seconds"], "pdf": bool(res["pdf"]), "main": main,
             "missing": missing, "status": res.get("status") or ("ok" if res["pdf"] else "no_pdf")}
 
 
@@ -374,6 +384,31 @@ def compile_run(run: str) -> dict:
                 state["pdf_version"] = version
             save_state(run, state)
     return summary(run)
+
+
+FIX_DIR = "fix"
+
+
+def fix_layout(run: str) -> dict:
+    """Fix what LaTeX measured and needs no model: figures and tables wider than their column or taller than the page,
+    long names that can't break, invisible characters, doubled captions. Tries it on a copy, keeps only what makes the
+    PDF better, and saves it as one new version. Returns the project summary with "fixed", what was done."""
+    main, texts = load_state(run)["main"], _snapshot(run)
+    first = compile_staged(run, main, {}, name=FIX_DIR)
+    changes, _, done = fit.settle(texts, main, _paper(run), first, lambda new: compile_staged(
+        run, main, {rel: text for rel, text in new.items() if text != texts[rel]}, name=FIX_DIR))
+    if not changes:
+        raise WorkspaceError("Nothing here can be fixed automatically. Each problem says what to change.", 409)
+    with locking.project_lock(run):
+        if _snapshot(run) != texts:
+            raise WorkspaceError("The paper changed while the fixes were tried, so nothing was written. Try again.", 409)
+        state = load_state(run)
+        with _all_or_nothing(run, "fix the layout", list(changes)):
+            _put_files(run, changes)
+            n = _commit(run, state, f"Layout: {done[0]}" + (f" and {len(done) - 1} more" if len(done) > 1 else ""))
+            _event(state, f"Layout fixed (version {n}): {'; '.join(done)}.", n)
+            save_state(run, state)
+    return {**compile_run(run), "fixed": done}
 
 
 def build_zip(run: str) -> str:

@@ -1220,6 +1220,12 @@ def project_compile(pid: str):
     return _ws(workspace.compile_run, _run(pid))
 
 
+@app.post("/api/projects/{pid}/fix")
+def project_fix(pid: str):
+    """Fix what the last compile found and needs no model (figures and tables that don't fit), as one new version."""
+    return _ws(workspace.fix_layout, _run(pid))
+
+
 @app.get("/api/projects/{pid}/pdf")
 def project_pdf(pid: str, download: bool = False):
     path = _ws(workspace.pdf_path, _run(pid))

@@ -6,8 +6,10 @@ Not part of run_all.py (it needs pdflatex or Tectonic). Run: python tests/strict
    app's own steps. The PDF must equal the PDF of the untouched template with the same text, letter by letter, and
    must have the font, sizes, margins, columns and line spacing written in the venue's rules (VENUES).
 2. Faults. Papers broken on purpose, one fault each. The PDF is measured to prove that the fault is really there, and
-   the app has to name it. GAPS lists the faults the app doesn't name yet: a gap that gets fixed fails this test until
-   it is taken off the list, and a fault that stops being named fails it too. A paper without a fault must stay quiet."""
+   the app has to name that fault and no other, with its cause (this computer or the paper) and its line. GAPS lists
+   faults the app doesn't name yet: a gap that gets fixed fails this test until it is taken off the list. A paper
+   without a fault must stay quiet.
+3. Fixes. The app repairs the faults it says it can repair, and the PDF is measured again: everything fits."""
 import os
 import re
 import shutil
@@ -20,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pdfmeasure  # noqa: E402
-from paperscriptor import config, frontmatter, latex, pipeline  # noqa: E402
+from paperscriptor import config, fit, frontmatter, latex, pipeline  # noqa: E402
 
 IN = 72.0
 # From each venue's author guidelines (templates/<venue>/guidelines.md). Styles: (family, bold, size in TeX points).
@@ -240,13 +242,13 @@ FAULTS = {
     "a missing picture": (dict(figure=FIGURE.replace("plot.png", "gone.png")), r"gone\.png", ""),
     "a damaged picture": (dict(figure=FIGURE.replace("plot.png", "bad.png")), r"bad\.png", ""),
 }
+SETUP = {"a font that isn't installed"}     # the fault is this computer's, not the paper's
 # The app doesn't name these yet. Take a line off when it does.
-GAPS = {
-    "a 12 cm figure in one column", "a page-wide figure in one column", "a figure without a width",
-    "a figure taller than the page", "a wide table in one column", "an equation wider than the column",
-    "a file path that can't break", "a reference to nothing", "a citation without an entry",
-}
-ENGINE_GAPS = {"pdflatex": {"a damaged picture"}, "tectonic": {"a hidden character"}}
+GAPS: set[str] = set()
+# The app repairs these itself.
+REPAIRED = ("a 12 cm figure in one column", "a page-wide figure in one column", "a figure without a width",
+            "a figure taller than the page", "a wide table in one column", "a file path that can't break",
+            "a hidden character")
 
 
 def said(res: dict) -> str:
@@ -255,28 +257,68 @@ def said(res: dict) -> str:
     return "\n".join(str(v) for v in rest.values() if v)
 
 
-def visible(kind: str, res: dict) -> bool:
-    """Whether the PDF really shows the fault."""
+def visible(kind: str, res: dict, starred: bool = False) -> bool:
+    """Whether the PDF really shows the fault. starred: its figure or table spans both columns."""
     columns = VENUES["cvpr2025"]["columns"]
     _, height, texts, pics = pdfmeasure.measure(res["pdf"])
     if kind == "wide":
         left, right = columns[0][0], columns[1][1]
         full = [p for p in pics if abs(p.x0 - left) < 3 and abs(p.x1 - right) < 3]
-        return len(full) > 1 or any(p not in full and not any(a - 3 <= p.x0 and p.x1 <= b + 3 for a, b in columns)
+        return len(full) > 1 + starred or any(p not in full and not any(a - 3 <= p.x0 and p.x1 <= b + 3 for a, b in columns)
                                     for p in pics)
     if kind == "tall":
         return any(p.bottom > height - 0.7 * IN for p in pics)
     if kind == "text":  # runs into the next column or off the right side of the text
         cells = [t for t in texts if t.text == "0.780"]  # a table row that starts in the left column
         row = max((t.x1 for t in cells), default=0) - min((t.x0 for t in cells), default=0)
-        return any(t.x1 > columns[1][1] + 3 for t in texts) or row > columns[0][1] - columns[0][0] + 3
+        return any(t.x1 > columns[1][1] + 3 for t in texts) or row > columns[starred][1] - columns[0][0] + 3
     return True
+
+
+def misplaced(name: str, problems: list[dict]) -> str:
+    """What is wrong with the problems the app reports for a fault: their number, cause or line."""
+    if len(problems) != 1:
+        return f"the app reports {len(problems)} problems for one fault: {[p['what'] for p in problems]}"
+    p = problems[0]
+    if p["cause"] != ("setup" if name in SETUP else "paper"):
+        return f"the app blames the wrong thing: {p['cause']}"
+    if not p["fix"]:
+        return "the app doesn't say how to fix it"
+    if name not in SETUP:
+        clean = set(drafted("cvpr2025", body()).split("\n"))
+        rows = drafted("cvpr2025", body(**FAULTS[name][0])).split("\n")
+        if p["file"] != "main.tex" or not any(r not in clean for r in rows[p["line"] - 1:p["line"] + 5]):
+            return f"the app points to the wrong place: {p['file']}, line {p['line']}"
+    return ""
+
+
+def fix_problem(name: str, folder: str, res: dict) -> str:
+    """Repair the paper the way the app does, and measure the new PDF."""
+    folder = shutil.copytree(folder, folder + "-fixed")
+    path = os.path.join(folder, "main.tex")
+
+    def again(texts):
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(texts["main.tex"])
+        return latex.compile_project(folder, timeout=200)
+    with open(path, encoding="utf-8") as f:
+        before = f.read()
+    changed, after, done = fit.settle({"main.tex": before}, "main.tex", folder, res, again)
+    if not changed or not done:
+        return "the app changed nothing"
+    if after["problems"] or after["status"] != "ok":
+        return f"it still says: {[p['what'] for p in after['problems']] or after['message']}"
+    if FAULTS[name][2] and visible(FAULTS[name][2], after, starred="*}" in changed["main.tex"].replace(WIDE_FIGURE, "")):
+        return "the PDF still shows the fault"
+    if len(pdfmeasure.measure(after["pdf"])[3]) != 2:
+        return "a picture was lost"
+    return ""
 
 
 def fault_problem(name: str, res: dict) -> tuple[str, str]:
     """(what is wrong with this test, a line for the table)"""
     _, wanted, kind = FAULTS[name]
-    gap = name in GAPS or name in ENGINE_GAPS.get(res["engine"], set())
+    gap = name in GAPS
     named = bool(re.search(wanted, said(res)))
     line = f"{'named' if named else 'NOT NAMED'}{' (known gap)' if gap and not named else ''}"
     if kind and not (res["pdf"] and visible(kind, res)):
@@ -285,7 +327,7 @@ def fault_problem(name: str, res: dict) -> tuple[str, str]:
         return "the app names it now: take it off the list of gaps", line
     if not named and not gap:
         return f"the app doesn't name it. It says: {said(res)[:300] or 'nothing'}", line
-    return "", line
+    return ("" if gap else misplaced(name, res["problems"])), line
 
 
 def main() -> int:
@@ -304,7 +346,9 @@ def main() -> int:
     try:
         with ThreadPoolExecutor(4) as ex:
             jobs = {name: ex.submit(compiled, root, f"p{i}", v, tex) for i, (name, (v, tex)) in enumerate(papers.items())}
-        res = {name: job.result()[0] for name, job in jobs.items()}
+            res = {name: job.result()[0] for name, job in jobs.items()}
+            print(f"Compiled {len(jobs)} papers.")
+            repairs = {name: ex.submit(fix_problem, name, jobs[name].result()[1], res[name]) for name in REPAIRED}
         print(f"Engine: {latex.engine()}\n\nFormat")
         for v in VENUES:
             bad = format_problems(v, res[f"{v}-drafted"], res[f"{v}-untouched"])
@@ -320,6 +364,10 @@ def main() -> int:
             gaps += "known gap" in line
             print(f"  {'FAIL' if bad_case else 'ok  '}  {name}: {line}" + (f"\n        {bad_case}" if bad_case else ""))
         print(f"\n{len(FAULTS) - gaps} of {len(FAULTS)} faults are named by the app; {gaps} known gaps.")
+        print("\nFixes")
+        for name, job in repairs.items():
+            failed += bool(job.result())
+            print(f"  {'FAIL' if job.result() else 'ok  '}  {name}" + (f"\n        {job.result()}" if job.result() else ""))
         if "--keep" in sys.argv:
             print("kept:", shutil.copytree(root, root + "-kept"))
     finally:

@@ -8,7 +8,7 @@ import re
 import shutil
 import time
 
-from .. import citations, guards, ingest, journal, latex, llm, locking, net, pipeline, references
+from .. import citations, diagnosis, guards, ingest, journal, latex, llm, locking, net, pipeline, references
 from . import venue
 from .project import (
     HISTORY_TURNS,
@@ -1280,7 +1280,7 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
         reply_msg = {"role": "assistant", "time": reply_msg["time"], "text": "Stopped. No changes were made.", "error": True}
         commit, record = None, None
     except llm.LLMError as e:
-        reply_msg = {"role": "assistant", "time": reply_msg["time"], "text": str(e), "error": True}
+        reply_msg = {"role": "assistant", "time": reply_msg["time"], "text": diagnosis.explained(str(e)), "error": True}
         commit, record = None, None
     reply_msg["cost"] = round(job.cost, 5)
     reply_msg["tokens"] = dict(job.tokens)

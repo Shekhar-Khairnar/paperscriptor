@@ -12,7 +12,7 @@ import zipfile
 
 import requests
 
-from . import config, net
+from . import config, diagnosis, net
 
 TOOLS_DIR = os.path.join(config.TOOLS_DIR, "tectonic")
 TECTONIC_EXE = os.path.join(TOOLS_DIR, "tectonic.exe" if os.name == "nt" else "tectonic")
@@ -119,6 +119,8 @@ def _errors(log_text: str, out_text: str) -> list[dict]:
                         msg += f" (near: {m.group(2).strip()[:80]})"
                     break
             errs.append({"file": _norm_file(fm.group(1)) if fm else None, "line": where, "message": msg})
+        elif line.startswith("!pdfTeX error:"):   # a picture or font pdfTeX can't use; it stops there
+            errs.append({"file": None, "line": None, "message": line[1:].strip()})
     if not errs:
         for line in out_text.splitlines():
             m = re.match(r"error:\s*(?:(\S+?\.(?:tex|sty|cls|bib)):(\d+):\s*)?(.*)", line.strip())
@@ -202,14 +204,22 @@ def _pdf_step_detail(out_text: str) -> str:
 
 
 def compile_project(paper_dir: str, main: str = "main.tex", timeout: int = 600, search_dirs=()) -> dict:
-    """Compile paper_dir/main. Returns {ok, pdf, engine, errors, seconds, message, status}, plus fonts (font_swaps)
-    when the engine finished.
+    """Compile paper_dir/main. Returns {ok, pdf, engine, errors, seconds, message, status, problems}, plus fonts
+    (font_swaps) when the engine finished. problems says what is wrong, whose fault it is and how to fix it
+    (diagnosis.of_compile), including what LaTeX doesn't call an error, such as a figure that covers the next column.
     status: ok (a fresh PDF, no errors), errors (a fresh PDF, with errors), no_pdf (the engine ran and produced
     no fresh, non-empty PDF), timeout, crashed (the engine couldn't run) or no_engine. pdf is the path of a PDF
     this run produced, never an older one left in the folder; message keeps the engine's last words when no PDF
     was produced (a missing format file gives no LaTeX error to parse).
     search_dirs: extra folders LaTeX also looks in (used for placeholder images of missing figures).
     Like Overleaf, compiling continues past errors so a PDF is produced whenever possible."""
+    res = _compile(paper_dir, main, timeout, search_dirs)
+    log = res.pop("log", "")
+    return {**res, "problems": diagnosis.of_compile(res, log, paper_dir, main)}
+
+
+def _compile(paper_dir: str, main: str, timeout: int, search_dirs) -> dict:
+    """compile_project() without the problems, and with the LaTeX log."""
     eng = engine()
     stem = os.path.splitext(os.path.basename(main))[0]  # outputs land in paper_dir, named after the file
     pdf = os.path.join(paper_dir, stem + ".pdf")
@@ -251,12 +261,13 @@ def compile_project(paper_dir: str, main: str = "main.tex", timeout: int = 600, 
         out_text = "\n".join(out_parts)
         errors = _errors(log_text, out_text)
         fresh = os.path.exists(pdf) and os.path.getmtime(pdf) > before and os.path.getsize(pdf) > 0
-        msg = "" if fresh else (out_text.strip().splitlines() or ["The PDF was not produced."])[-1][:300]
+        last_words = [l for l in out_text.strip().splitlines() if "checked for MiKTeX updates" not in l]
+        msg = "" if fresh else (last_words or ["The PDF was not produced."])[-1][:300]
         if not fresh and _pdf_step_detail(out_text):
             msg = f"The PDF step (xdvipdfmx) failed. Cause: {_pdf_step_detail(out_text)}"[:700]
         if not fresh and eng == "tectonic" and not net.allows("downloads"):
             msg += (f" ({net.mode().capitalize()} mode: Tectonic could use only the LaTeX packages it downloaded "
                     "before. Compile once in cloud mode, or allow 'downloads', to fetch the missing ones.)")
         return {"ok": fresh and not errors, "pdf": pdf if fresh else None, "engine": eng, "errors": errors,
-                "seconds": round(time.time() - t0, 1), "message": msg, "fonts": font_swaps(log_text),
+                "seconds": round(time.time() - t0, 1), "message": msg, "fonts": font_swaps(log_text), "log": log_text,
                 "status": ("errors" if errors else "ok") if fresh else "no_pdf"}

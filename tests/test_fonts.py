@@ -170,10 +170,12 @@ assert wbuild.compile_staged(run, "main.tex", {})["fonts"] == WANT
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
     cli.print_compile({**summary, "run_dir": run})
-assert "missing font: Times bold, replaced by Latin Modern regular" in out.getvalue(), out.getvalue()
+assert "[Your setup] This computer doesn't have Times regular, Times bold. LaTeX used Latin Modern regular" in out.getvalue(), \
+    out.getvalue()
+assert "not the AI model or your paper" in out.getvalue()   # the author blamed the model for this once
 logs: list[str] = []
 assert pipeline.compile_pdf(os.path.join(run, "paper"), types.SimpleNamespace(log=logs.append))
-assert any("Missing fonts were replaced" in line and "Times bold by Latin Modern regular" in line for line in logs), logs
+assert any("[Your setup]" in line and "Times bold. LaTeX used Latin Modern regular" in line for line in logs), logs
 # a clean build says nothing
 LOG = HARMLESS
 assert wbuild.compile_run(run)["compile"]["fonts"] == []

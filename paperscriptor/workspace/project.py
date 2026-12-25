@@ -1132,12 +1132,15 @@ def _seed_auto_edits(run: str, state: dict):
     for c in changes:
         why = [f"{i.get('type')}: {i.get('why')}" for i in issues
                if (i.get("fix") and str(i["fix"])[:60] in c["new"]) or (i.get("text") and str(i["text"])[:60] in c["old"])]
+        if not why and data.get("layout") and re.search(r"[*]\}|resizebox|linewidth|allowbreak|caption", c["new"]):
+            why = ["layout: made to fit the page"]
         if why:
             c["why"] = "; ".join(dict.fromkeys(why))[:600]
     state["messages"].append({
         "role": "assistant", "time": time.time(), "version": 1, "auto": True, "changes": changes,
         "diff": _diff({"main.tex": before}, {"main.tex": after}),
-        "text": f"After writing, the editor pass and fact check changed {len(changes)} place(s) in main.tex. "
+        "text": "After writing, the editor pass and fact check" + (", then the layout check," if data.get("layout") else "")
+                + f" changed {len(changes)} place(s) in main.tex. "
                 "Review them: keep the ones you agree with and reject the others.",
     })
 

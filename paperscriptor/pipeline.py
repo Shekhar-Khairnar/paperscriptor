@@ -23,7 +23,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed
 
 import json_repair
 
-from . import citations, frontmatter, guards, prompts, references
+from . import citations, diagnosis, fit, frontmatter, guards, prompts, references
 from .llm import Cancelled, ImagesUnsupported, Job, LLM, LLMError, token_summary
 from .references import _make_key, _norm, make_bibtex
 
@@ -877,8 +877,8 @@ def run_pipeline(job: Job, cfg: dict):
         job.log(f"Cancelled. OpenRouter cost so far: ${job.cost:.4f}.")
     except Exception as e:
         job.status = "error"
-        job.error = str(e)
-        job.log(f"ERROR: {e}")
+        job.error = diagnosis.explained(str(e))
+        job.log(f"ERROR: {job.error}")
         with open(os.path.join(job.run_dir, "log.txt"), "a", encoding="utf-8") as f:
             f.write(traceback.format_exc())
     finally:
@@ -1269,8 +1269,46 @@ INSTRUCTION:
     job.files["paper.zip"] = zip_path
 
 
+def fit_paper(paper_dir: str, job: Job, first: dict) -> dict:
+    """Make the figures and tables that LaTeX found too big fit their column (fit.py), and compile again. Tries it on a
+    copy; the paper changes only when its PDF gets better. Returns the last compile result."""
+    from . import latex
+
+    def text_of(path):
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    texts = {}
+    for root, _, files in os.walk(paper_dir):
+        for name in files:
+            if name.endswith((".tex", ".bib")) and name != "template.tex":
+                path = os.path.join(root, name)
+                texts[os.path.relpath(path, paper_dir).replace("\\", "/")] = text_of(path)
+    trial = os.path.join(os.path.dirname(paper_dir), "build", "fit")
+    shutil.rmtree(trial, ignore_errors=True)
+    shutil.copytree(paper_dir, trial)
+
+    def write(folder, changed):
+        for rel, text in changed.items():
+            _write(os.path.join(folder, *rel.split("/")), text)
+
+    def again(new):
+        write(trial, new)
+        return latex.compile_project(trial, "main.tex")
+    changed, _, done = fit.settle(texts, "main.tex", paper_dir, first, again)
+    shutil.rmtree(trial, ignore_errors=True)
+    if not changed:
+        return first
+    write(paper_dir, changed)
+    job.log(f"  Layout: {'; '.join(done)}.")
+    edits = os.path.join(os.path.dirname(paper_dir), "auto_edits.json")
+    if os.path.exists(edits):       # the editor lists them with the other changes made after writing
+        _write(edits, json.dumps({**json.loads(text_of(edits)), "layout": done}))
+    return latex.compile_project(paper_dir, "main.tex")
+
+
 def compile_pdf(paper_dir: str, job: Job):
-    """Compile with a local LaTeX engine if one exists. Returns the PDF path or None."""
+    """Compile with a local LaTeX engine if one exists. Returns the PDF path or None. What is wrong with the PDF goes
+    to the log with its cause: the setup of this computer, the paper or the model."""
     from . import latex
 
     eng = latex.engine()
@@ -1280,11 +1318,16 @@ def compile_pdf(paper_dir: str, job: Job):
         return None
     job.log(f"  Compiling PDF with {eng}...")
     res = latex.compile_project(paper_dir, "main.tex")
+    if fit.can_fix(res.get("problems") or []):
+        res = fit_paper(paper_dir, job, res)
+    problems = res.get("problems") or []
+    for p in problems[:12]:
+        where = f" (line {p['line']})" if p["line"] else ""
+        job.log(f"  ! [{diagnosis.CAUSES[p['cause']]}] {p['what']}{where} {p['fix']}")
+    if diagnosis.verdict(problems):
+        job.log("  " + diagnosis.verdict(problems))
     if res["pdf"]:
         job.log(f"  PDF built in {res['seconds']}s" + (f" ({len(res['errors'])} LaTeX warning(s)/error(s))." if res["errors"] else "."))
-        if res.get("fonts"):
-            job.log("  ! Missing fonts were replaced, so the PDF may not match the template: "
-                    + "; ".join(f"{f['font']} by {f['used']}" for f in res["fonts"]) + ".")
         return res["pdf"]
     job.log("  ! PDF compilation failed: " + (res["errors"][0]["message"] if res["errors"] else res["message"])
             + " The LaTeX files are still in paper.zip.")

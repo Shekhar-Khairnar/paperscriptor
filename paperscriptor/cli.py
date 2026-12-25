@@ -50,7 +50,7 @@ import time
 
 import json
 
-from . import config, evidence, ingest, journal, latex, llm, locking, net, pipeline, server, workspace
+from . import config, diagnosis, evidence, fit, ingest, journal, latex, llm, locking, net, pipeline, server, workspace
 from .evidence import experiments
 from .verification import refresh as vrefresh
 
@@ -136,11 +136,14 @@ def print_compile(d: dict):
     print(f"Compiled {c.get('main')} with {c.get('engine')} in {c.get('seconds')}s.")
     for m in c.get("missing") or []:
         print(f"  missing figure (placeholder used): {m['name']}  ({m['file']}, line {m['line']})")
-    for e in c.get("errors") or []:
-        where = f"{e['file']}, line {e['line']}: " if e.get("file") and e.get("line") else (f"line {e['line']}: " if e.get("line") else "")
-        print(f"  error: {where}{e['message']}")
-    for f in c.get("fonts") or []:
-        print(f"  missing font: {f['font']}, replaced by {f['used']}")
+    problems = c.get("problems") or []
+    for p in problems:
+        where = f"{p['file']}, line {p['line']}: " if p.get("file") and p.get("line") else ""
+        print(f"  [{diagnosis.CAUSES[p['cause']]}] {where}{p['what']}\n      {p['fix']}")
+    if diagnosis.verdict(problems):
+        print(f"  {diagnosis.verdict(problems)}")
+    if n := fit.can_fix(problems):
+        print(f"  PaperScriptor can fix {n} of these: paperscriptor fix {os.path.basename(d['run_dir'])}")
     if c.get("message") and not c.get("pdf"):
         print(f"  {c['message']}")
     print(f"PDF: {pdf}" if pdf and c.get("pdf") else "No PDF was produced.")
@@ -388,6 +391,18 @@ def cmd_compile(args):
         raise CliError("No LaTeX engine yet. Run `paperscriptor setup-latex` (or install MiKTeX / TeX Live).")
     print("Compiling... (the first time can take a few minutes while LaTeX packages download)")
     print_compile(workspace.compile_run(run))
+    return 0
+
+
+def cmd_fix(args):
+    if not latex.engine():
+        raise CliError("No LaTeX engine yet. Run `paperscriptor setup-latex` (or install MiKTeX / TeX Live).")
+    print("Trying the fixes on a copy...")
+    d = workspace.fix_layout(resolve(args.project))
+    for line in d["fixed"]:
+        print(f"  fixed: {line}")
+    print(f"Saved as version {d['version']}. Undo with: paperscriptor undo {d['id']}")
+    print_compile(d)
     return 0
 
 
@@ -808,6 +823,10 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("project")
     c.add_argument("--main", help="compile this .tex file instead (it becomes the main file)")
     c.set_defaults(func=cmd_compile)
+
+    fx = sub.add_parser("fix", help="make figures and tables that are too wide or too tall fit the page (no model)")
+    fx.add_argument("project")
+    fx.set_defaults(func=cmd_fix)
 
     v = sub.add_parser("versions", help="show the saved versions")
     v.add_argument("project")
