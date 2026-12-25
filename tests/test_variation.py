@@ -127,4 +127,21 @@ assert len(listed) == 1 and listed[0]["level"] == "should" and listed[0]["line"]
 job = type("J", (), {"log": lambda self, m: None})()
 found = pipeline.results_check(noisy, job)
 assert len(found["chance"]) == 1 and "can be chance" in pipeline.add_contradictions("x\n## Always\n", found)
+# ---- an ablation is its own model, however the sentence puts it ----
+FULL = "model,split,f1\nfusion,test,0.820\nbaseline,test,0.780\n"
+SAYS = ("Without the gate, fusion has a test F1 of 0.803.", "Fusion without the gate has a test F1 of 0.803.", "Without the gate, our model has a test F1 of 0.803.",
+        "Fusion has a test F1 of 0.820, compared with 0.803 without the gate.")
+for name in ("fusion without gate", "fusion w/o gate", "fusion_no_gate", "fusion (no gate)"):
+    for text in SAYS:
+        got = [c for c in vreport.verify_project(project(FULL + name + ",test,0.803\n", text))["claims"] if c["type"] == "value"]
+        assert got[-1]["status"] == "direct" and got[-1]["context"]["model"] == name, (name, text, got)
+    wrong = only(project(FULL + name + ",test,0.803\n", SAYS[0].replace("0.803", "0.900")), "value")
+    assert wrong["status"] == "contradicted", wrong
+for text in SAYS + ("Fusion has a test F1 of 0.820. Without the gate, fusion has a test F1 of 0.803.",):      # results without the ablation: a question, not an error
+    got = [c for c in vreport.verify_project(project(FULL, text))["claims"] if c["type"] == "value"]
+    assert got[-1]["status"] == "review" and not [c for c in got if c["status"] == "contradicted"], (text, got)
+assert only(project(FULL, "Fusion has a test F1 of 0.900."), "value")["status"] == "contradicted"
+ablation = "\\begin{table}\n\\caption{Test F1.}\n\\begin{tabular}{lc}\nModel & F1 \\\\\nFusion & 0.820 \\\\\nFusion w/o gate & 0.803 \\\\\n\\end{tabular}\n\\end{table}\n"
+got = vreport.verify_project(project(FULL, ablation + SAYS[0]))["claims"]
+assert not [c for c in got if c["status"] == "contradicted"], got
 print("ALL VARIATION TESTS PASSED")

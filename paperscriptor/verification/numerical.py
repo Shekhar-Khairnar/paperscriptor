@@ -20,7 +20,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from ..evidence.mapping import INAPPLICABLE, UNKNOWN
 from . import variation
 
-ALIASES_VERSION = 2
+ALIASES_VERSION = 3
 FORMULA_VERSION = 2
 
 # phrase -> metric names it can mean (only those present in the evidence count)
@@ -83,6 +83,13 @@ _TO_AFTER = re.compile(r"\s*\$?\s*(?:\([^)]*\)\s*)?to\s*\$?\s*[-−]?\.?\d", re.
 _SIGNIFICANCE = re.compile(r"\bsignificant(?:ly)?\b|\bp\s*[<=≤]|\bp-value", re.I)
 
 
+# an ablation: "fusion without gate", "fusion w/o gate", "Without the gate, fusion ..."
+_ABLATED = re.compile(r"^(?:(?P<base>.+?)[\s_(,-]+)?(?:without|w/?o|no|minus)[\s_-]+(?P<part>[^()]+?)\)?$", re.I)
+_WITHOUT = r"(?:without|w/?o|no|removing|dropping|omitting|minus)"
+_VARIANT = re.compile(r"\b(?:without|w/o|removing|dropping|omitting|replacing|disabling|ablat\w+)(?![\w-])", re.I)
+_CLAUSES = re.compile(r";|,\s+(?:and|but|while|whereas|compared|against|versus|vs)\b|\b(?:but|while|whereas|compared (?:with|to)|against|versus|vs)\b", re.I)
+
+
 def norm(s: str) -> str:
     return re.sub(r"[\s_\-]+", " ", (s or "").strip().lower())
 
@@ -125,8 +132,10 @@ class Evidence:
             for k, v in o["dims"].items():
                 if k != "metric" and v not in (UNKNOWN, INAPPLICABLE):
                     self.dims.setdefault(k, set()).add(v)
-        self._dim_res = {}
+        self._dim_res: dict = {}
         for d, values in self.dims.items():
+            ablated = {v: m for v in values if (m := _ABLATED.match(v))} if d not in ("split", "aggregation", "seed", "fold", "run") else {}
+            parts = [norm(m["part"]) for m in ablated.values()]
             pats = []
             for v in sorted(values, key=len, reverse=True):
                 if d in ("seed", "fold", "run") and re.fullmatch(r"\d+", v):
@@ -137,6 +146,14 @@ class Evidence:
                 for w in words:
                     pats.append((re.compile(r"(?<![\w-])" + re.escape(norm(w)).replace(r"\ ", r"[\s_\-]+") +
                                             r"(?![\w-])", re.I), v))
+                if v in ablated:
+                    base, part = (re.escape(norm(x or "")).replace(r"\ ", r"[\s_\-]+") for x in ablated[v].group("base", "part"))
+                    left_out = rf"{_WITHOUT}[\s~]+(?:(?:the|a|an|its|our|any)[\s~]+)?{part}(?![\w-])"
+                    if base:
+                        pats.append((re.compile(rf"(?<![\w-]){base}[\s~(]+{left_out}", re.I), v))
+                        pats.append((re.compile(rf"(?<![\w-]){left_out},?[\s~]+(?:(?:the|our)[\s~]+)?{base}(?![\w-])", re.I), v))
+                    if parts.count(norm(ablated[v]["part"])) == 1:
+                        pats.append((re.compile(rf"(?<![\w-]){left_out}", re.I), v))
             if d == "aggregation":
                 for w in AGGREGATION_WORDS:
                     if not any(norm(w) == norm(v) for v in values):
@@ -366,11 +383,30 @@ def _unknown_row(unit, ev: Evidence) -> bool:
     return bool(re.search(r"[A-Za-z]{2}", label)) and not ev.dim_mentions(label) and not ev.metric_mentions(label)
 
 
+def _unknown_variant(unit, start: int, context: dict) -> bool:
+    """The text speaks of a model with a part left out ("without the gate, fusion ..."), and the results have no such model.
+
+    The number belongs to that variant, so the full model's result says nothing about it."""
+    if any(_ABLATED.match(str(v)) for d, vs in context.items() if d != "metric" for v in (vs if isinstance(vs, list) else [vs])):
+        return False
+    if unit.kind == "cell":
+        return any(_VARIANT.search(t) or _ABLATED.match(t.strip()) for name, t in unit.layers if name == "row")
+    a, b = 0, len(unit.text)
+    for m in _CLAUSES.finditer(unit.text):
+        if m.end() <= start:
+            a = m.end()
+        elif m.start() >= start:
+            b = m.start()
+            break
+    return bool(_VARIANT.search(unit.text[a:b]))
+
+
 def check_scan(scan, ev: Evidence) -> list:
     """All claims of a scan with their status."""
-    claims = []
+    claims: list[dict[str, Any]] = []
     has_test = any(re.search(r"p.?val|p$", m) for m in ev.metrics)
     for unit in scan.units:
+        first = len(claims)
         mentions = ev.metric_mentions(unit.text)
         layer_metrics = []
         for _name, text in unit.layers:
@@ -476,6 +512,11 @@ def check_scan(scan, ev: Evidence) -> list:
                 claim.pop("also_matches", None)
             claims.append(claim)
         claims += _comparisons(unit, ev, mentions, deltas, scan.files, has_test)
+        for claim in claims[first:]:
+            if claim["status"] not in ("direct", "derived") and claim["evidence"] and _unknown_variant(unit, claim["anchor"]["start"] - unit.start, claim["context"]):
+                claim.update(status="review", reason="no_matching_observation", evidence=[], calculation=None, variant=True)
+                for key in ("also_matches", "message", "implied"):
+                    claim.pop(key, None)
     return claims
 
 

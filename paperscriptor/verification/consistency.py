@@ -353,7 +353,7 @@ def _between_statements(cx: _Ctx, base: list, specific_ok: bool, need_model: boo
             per_metric.setdefault(k, []).append(c["claim_id"])
     unclear |= {i for ids in per_metric.values() if len(ids) > 1 for i in ids}
     for c in base:
-        if c["type"] != "value" or c["status"] in _DECIDED or c.get("reason") == "attributed_result":
+        if c["type"] != "value" or c["status"] in _DECIDED or c.get("reason") == "attributed_result" or c.get("variant"):
             continue
         r = c["reported"]
         if c["claim_id"] in unclear or not re.search(r"\d", r.get("text", "")):
