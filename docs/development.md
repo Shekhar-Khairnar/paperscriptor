@@ -10,8 +10,12 @@
 4. **Review and refine:** an AI reviewer scores the draft; the writer revises; worse revisions are discarded.
 5. **Edit and fact check:** a whole-paper editor pass, then a check of the paper against your notes in parts that
    tones down unsupported claims; writes `TODO.md`.
-6. **Package:** strips unknown citations, compiles the PDF, zips the project. When the project has results files,
-   the finished paper is checked against them and contradictions are added to `TODO.md`.
+6. **Package:** strips unknown citations, makes figures and tables that are too wide or too tall fit, compiles the PDF
+   and zips the project. When the project has results files, the finished paper is checked against them.
+   Contradictions, parts that disagree with each other and differences that may be chance are added to `TODO.md`.
+
+After every writing step, code (not the model) puts back the template's front matter: class, packages, title layout and
+authors.
 
 The pipeline design, the prompts and the ICLR/CVPR templates come from Google Research's
 [PaperOrchestra](https://github.com/google-research/paper-orchestra).
@@ -20,6 +24,9 @@ In the editor, the model replies with small search-and-replace edits per file. P
 rejects changes that would break the document, takes out references that are neither verified nor yours, removes
 invented citation keys and compiles the copy. A LaTeX error gets one repair, which goes through the same checks. Then
 everything is written at once, with a journal that rolls it back if it is interrupted, and saved as a version.
+
+Every compile works in a numbered copy of the project. Its PDF is shown only when no build that started later was
+finished before it.
 
 ## Project structure
 
@@ -34,6 +41,7 @@ paperscriptor/
 ├── citations.py       citation commands and .bib entries: one parser for all steps
 ├── guards.py          number and measure checks, per-change undo
 ├── diagnosis.py       what went wrong, and whose fault it is (setup, paper, model)
+├── frontmatter.py     keeps the template's front matter
 ├── fit.py             makes wide or tall figures and tables fit
 ├── venues.py          the venues' rules, each with its sentence from the guidelines
 ├── pagecheck.py       pages, fonts and overhangs in the PDF (pdfmeasure.py reads it)
@@ -41,14 +49,19 @@ paperscriptor/
 ├── tables.py          LaTeX tables from the results
 ├── diagrams.py        diagrams: layout, draw.io files and their drawing
 ├── net.py             network modes (offline, hybrid, cloud)
-├── evidence/          results snapshots (SQLite per project): parsing, mappings, diffs
+├── locking.py         one change to a project at a time (journal.py rolls back one that was interrupted)
+├── evidence/          results snapshots (SQLite per project): parsing, mappings, diffs, units and which value is better
 ├── verification/      claims in the LaTeX source checked against the evidence and each other; results refresh
 ├── prompts.py         PaperOrchestra prompts
 ├── workspace/         editor: project.py · chat.py · refcheck.py · build.py · issues.py · live.py · reviews.py
-│                      sources.py · gaps.py
-├── latex.py           compiling, error parsing, LaTeX setup
+│                      sources.py · gaps.py · agent.py (local models edit step by step)
+│                      merge.py · presence.py · preview.py · venue.py
+├── latex.py           compiling, error parsing, LaTeX setup (setup_latex.py)
 ├── synctex.py         PDF ↔ source jumps
 ├── ingest.py          PDF / Word / zip import
+├── voice.py           speech to text for the chat
+├── sharing.py         sharing the editor with other people
+├── writing_guides.py  the writing guides (guides/)
 ├── config.py          paths and settings
 ├── fonts/             template fonts for Tectonic, their definitions (tu*.fd) and licences
 ├── static/            index.html · css/app.css · js/ (app.js, visual.js)
