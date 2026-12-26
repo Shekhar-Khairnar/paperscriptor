@@ -37,6 +37,7 @@ rules, figures, sources, missing experiments. It also draws figures from your re
 
 - New **Reviews** tab: paste the reviews, and each point gets its reply and its change in the paper. A reply that
   claims a change, a number or an experiment that isn't there is flagged.
+- The model that writes a reply is told which results are missing and which differences your runs settle.
 
 ### Format
 
