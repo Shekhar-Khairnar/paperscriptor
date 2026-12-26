@@ -22,7 +22,9 @@ KINDS = ("step", "model", "data", "input", "output", "decision", "note")
 WIDTHS = {"column": 234.0, "text": 396.0, "full": 495.0}     # points
 TALL = 640.0              # points: the text height of a page
 SCALE = 2 / 3             # a pixel in draw.io is 2/3 pt on the page: its 12 px text becomes 8 pt
-SMALL = 5.5               # points: text below this can't be read in print
+NAME, DETAIL, GROUP = 13, 11, 12      # pixels: the name of a box, its second line and the text on arrows, the name of a group
+EASY, SMALL = 7.0, 5.5    # points: the names of the boxes are at least this large; text below SMALL can't be read in print
+WORDS = {"label": 5, "detail": 6, "arrow": 4}     # more than this is a sentence, not a label
 MAX_NODES, MAX_CELLS, MAX_XML = 60, 3000, 4_000_000
 # kind: (shape, fill, line, text)
 LOOK = {
@@ -70,6 +72,7 @@ class Node:
     detail: str = ""
     kind: str = "step"
     group: str = ""
+    ours: bool = False      # the paper's own part
     w: float = 0.0
     h: float = 0.0
     layer: int = 0
@@ -93,6 +96,12 @@ def _words(v, most: int) -> str:
     return " ".join(re.sub(r"\$|\\(?:text|mathrm|mathbf|mathit)\b|[{}]", "", str(v or "")).split())[:most]
 
 
+def _wordy(spec: dict) -> list[str]:
+    """The texts of a description that are too long for a drawing."""
+    rows = [(n.get(k), WORDS[k]) for n in spec["nodes"] for k in ("label", "detail")] + [(e.get("label"), WORDS["arrow"]) for e in spec.get("edges") or []]
+    return [t for t, most in ((_words(v, 160), most) for v, most in rows) if len(re.findall(r"[^\W_][^\s]*", t)) > most]
+
+
 def read(spec: Any) -> tuple[list[Node], list[Edge], dict[str, str], dict]:
     """The boxes, arrows and groups of a diagram's description, checked."""
     if not isinstance(spec, dict) or not isinstance(spec.get("nodes"), list):
@@ -111,8 +120,15 @@ def read(spec: Any) -> tuple[list[Node], list[Edge], dict[str, str], dict]:
         raise SpecError("The diagram has no boxes.")
     if len(nodes) > MAX_NODES:
         raise SpecError(f"{len(nodes)} boxes are too many to read. Use at most {MAX_NODES}; a figure in a paper has 5 to 15.")
-    groups = {str(g["id"]): _words(g.get("label"), 80) for g in spec.get("groups") or [] if isinstance(g, dict) and g.get("id")}
+    ours = {str(x) for x in ([spec["highlight"]] if isinstance(spec.get("highlight"), str) else spec.get("highlight") or [])}
+    ours |= {str(n["id"]) for n in spec["nodes"] if n.get("highlight") is True}     # models write it there too
     for n in nodes.values():
+        n.ours = n.id in ours and n.kind != "note"
+    groups = {str(g["id"]): _words(g.get("label"), 80) for g in spec.get("groups") or [] if isinstance(g, dict) and g.get("id")}
+    members = [n.group for n in nodes.values()]
+    for n in nodes.values():
+        if members.count(n.group) < 2:                  # a frame around one box says nothing
+            n.group = ""
         if n.group:
             groups.setdefault(n.group, n.group)
     edges: list[Edge] = []
@@ -127,11 +143,12 @@ def read(spec: Any) -> tuple[list[Node], list[Edge], dict[str, str], dict]:
 
 
 def _size(n: Node, width: float) -> None:
-    lines = wrap(n.label, 12, width, bool(n.detail))
-    small = wrap(n.detail, 10, width * 1.1) if n.detail else []
+    bold = n.ours or bool(n.detail)
+    lines = wrap(n.label, NAME, width, bold)
+    small = wrap(n.detail, DETAIL, width * 1.1) if n.detail else []
     n.label, n.detail = "\n".join(lines), "\n".join(small)
-    w = max([text_width(t, 12, bool(small)) for t in lines] + [text_width(t, 10) for t in small])
-    n.w, n.h = max(w + 22, 56), len(lines) * 14.4 + len(small) * 12 + 16
+    w = max([text_width(t, NAME, bold) for t in lines] + [text_width(t, DETAIL) for t in small])
+    n.w, n.h = max(w + 22, 56), (len(lines) * NAME + len(small) * DETAIL) * 1.2 + 16
     if n.kind == "decision":
         n.w, n.h = n.w * 1.35 + 10, n.h * 1.7
     elif n.kind == "data":
@@ -188,7 +205,7 @@ def _spread(wanted: list[float], gaps: list[float]) -> list[float]:
     return [v + o for v, o in zip(flat, offset)]
 
 
-PAD, TITLE = 14.0, 20.0         # around the boxes of a group, and above them for its name
+PAD, TITLE = 14.0, 22.0         # around the boxes of a group, and above them for its name
 
 
 class Layout:
@@ -267,7 +284,7 @@ class Layout:
         if a.group != b.group:
             room += (PAD if a.group else 0) + (PAD + (TITLE if self.right else 0) if b.group else 0)
             if b.group and not self.right:                       # room for the group's name beside an arrow into its middle
-                room += max(0.0, text_width(self.groups[b.group], 11, True) + 19 - PAD - b.w / 2)
+                room += max(0.0, text_width(self.groups[b.group], GROUP, True) + 19 - PAD - b.w / 2)
         return (self.breadth(a) + self.breadth(b)) / 2 + room
 
     def _across(self, rows: list[list[Node]]) -> None:
@@ -327,7 +344,7 @@ class Layout:
             here, there = ({n.group for n in r if n.group} for r in (row, nexts))
             leaving, entering = bool(here - there), bool(there - here)
             labels = [e.label for e in self.edges if e.label and not e.back and self.nodes[e.a].layer == i]
-            room = max([34.0] + [(2 * text_width(t, 10) + 34 if self.right else 58.0) for t in labels])
+            room = max([34.0] + [(2 * text_width(t, DETAIL) + 34 if self.right else 58.0) for t in labels])
             turning = {n.id for n in row for m, way in self.near[n.id] if way == 1 and abs(self.nodes[m].v - n.v) > 1}
             room += 7 * max(0, len(turning) - 1) + PAD * leaving + (PAD + (0 if self.right else TITLE)) * entering
             self.channel.append(edge + PAD * leaving + (room - PAD * leaving - (PAD + (0 if self.right else TITLE)) * entering) / 2)
@@ -340,7 +357,7 @@ class Layout:
             rects = [self.rect(n) for n in self.nodes.values() if n.group == g]
             x0, y0 = min(r[0] for r in rects) - PAD, min(r[1] for r in rects) - PAD - (TITLE if self.groups[g] else 0)
             x1, y1 = max(r[0] + r[2] for r in rects) + PAD, max(r[1] + r[3] for r in rects) + PAD
-            if (need := text_width(self.groups[g], 11, True) + 20) > x1 - x0:
+            if (need := text_width(self.groups[g], GROUP, True) + 20) > x1 - x0:
                 x1 = x0 + need
             out[g] = (x0, y0, x1 - x0, y1 - y0)
         return out
@@ -423,7 +440,7 @@ class Layout:
             for (x0, y0), (x1, y1) in zip(e.points, e.points[1:]):
                 if min(y0, y1) < y + TITLE and max(y0, y1) > y and min(x0, x1) < x + w and max(x0, x1) > x:
                     crossed.append((min(x0, x1), max(x0, x1)))
-        need = text_width(self.groups[group], 11, True) + 19
+        need = text_width(self.groups[group], GROUP, True) + 19
         for side, left in (("left", x), ("right", x + w - need), ("center", x + (w - need) / 2)):
             if not any(a < left + need and b > left for a, b in crossed):
                 return side
@@ -463,20 +480,23 @@ def make(spec: Any) -> tuple[str, str, list[str]]:
     way = str(spec.get("direction") or "") if isinstance(spec, dict) else ""
     best: tuple[tuple, Layout, str] | None = None
     for right in (True, False):
-        for wide in (84, 110, 150):
+        for wide in (90, 120, 160):
             made = Layout(spec, right, wide)
             w, h = (x * SCALE for x in made.size())
             for name in [asked] if asked else ["column", "full"]:
                 shrunk = min(1.0, WIDTHS[name] / w, TALL / h)
                 tall = h * shrunk
                 # readable first; then low, in one column if possible, and in the direction the author wants
-                cost = (max(0.0, 1 - shrunk) * 12 + tall / 300 + max(0.0, tall - 420) / 60 + (0.45 if name == "full" and not asked else 0) +
-                        (0.8 if way in ("right", "down") and (way == "right") != right else 0) + (0.05 if wide != 110 else 0))
+                cost = (max(0.0, 1 - NAME * SCALE * shrunk / 8) * 12 + tall / 300 + max(0.0, tall - 420) / 60 + (0.45 if name == "full" and not asked else 0) +
+                        (0.8 if way in ("right", "down") and (way == "right") != right else 0) + (0.05 if wide != 120 else 0))
                 if best is None or cost < best[0][0]:
                     best = ((cost, shrunk), made, name)
     assert best
     (_, shrunk), layout, width = best
-    notes = [f"The text of this diagram is small ({12 * SCALE * shrunk:.1f} pt). Use fewer boxes or shorter labels."] if 12 * SCALE * shrunk < 6.5 else []
+    size = NAME * SCALE * shrunk
+    notes = [f"The text of this diagram is small ({size:.1f} pt). Use fewer boxes or shorter labels."] if size < EASY else []
+    if long := _wordy(spec):
+        notes.append(f"Too many words for a diagram: {'; '.join(f'“{t}”' for t in long[:3])}{' and others' if len(long) > 3 else ''}. Shorten them, and explain the rest in the caption.")
     return _xml(layout, spec, width), width, notes
 
 
@@ -488,8 +508,6 @@ def _xml(made: Layout, spec: dict, width: str) -> str:
     rects = {n.id: made.rect(n) for n in made.nodes.values() if not n.dummy}
     names = {k: f"box-{i}" for i, k in enumerate(rects, 1)}
     zones = {g: f"group-{i}" for i, g in enumerate(made.groups, 1)}
-    ours = {str(x) for x in ([spec["highlight"]] if isinstance(spec.get("highlight"), str) else spec.get("highlight") or [])}
-    ours |= {str(n.get("id")) for n in spec["nodes"] if isinstance(n, dict) and n.get("highlight") is True}     # models write it there too
     everything = [*rects.values(), *made.boxes.values(), *((x, y, 0, 0) for e in made.edges for x, y in e.points)]
     left, top = min(r[0] for r in everything) - 20, min(r[1] for r in everything) - 20
     cells = []
@@ -501,25 +519,25 @@ def _xml(made: Layout, spec: dict, width: str) -> str:
     for g, r in made.boxes.items():
         side = sides[g]
         style = (f"rounded=1;arcSize=12;absoluteArcSize=1;whiteSpace=wrap;html=1;container=1;collapsible=0;fillColor=#f6f8fa;strokeColor=#c9d1da;fontColor={SOFT};"
-                 f"fontSize=11;fontStyle=1;align={side};verticalAlign=top;{'' if side == 'center' else f'spacing{side.capitalize()}=8;'}spacingTop=2;")
+                 f"fontSize={GROUP};fontStyle=1;align={side};verticalAlign=top;{'' if side == 'center' else f'spacing{side.capitalize()}=8;'}spacingTop=2;")
         cells.append(f'<mxCell id="{zones[g]}" value={quoteattr(html.escape(made.groups[g]))} style="{style}" vertex="1" parent="1">{geometry(r)}</mxCell>')
     for k, r in rects.items():
         n = made.nodes[k]
         shape, fill, line, ink = LOOK[n.kind]
-        if k in ours and n.kind != "note":
+        if n.ours:
             fill, line, ink = OURS
         label = "<br>".join(html.escape(t) for t in n.label.split("\n"))
         if n.detail:
-            soft = ink if k in ours else SOFT
-            label = f"<b>{label}</b><br>" + f'<font style="font-size:10px" color="{soft}">' + "<br>".join(html.escape(t) for t in n.detail.split("\n")) + "</font>"
-        style = f"{shape}whiteSpace=wrap;html=1;fillColor={fill};strokeColor={line};fontColor={ink};fontSize=12;" + ("fontStyle=2;" if n.kind == "note" else "")
+            soft = ink if n.ours else SOFT
+            label = f"<b>{label}</b><br>" + f'<font style="font-size:{DETAIL}px" color="{soft}">' + "<br>".join(html.escape(t) for t in n.detail.split("\n")) + "</font>"
+        style = f"{shape}whiteSpace=wrap;html=1;fillColor={fill};strokeColor={line};fontColor={ink};fontSize={NAME};" + ("fontStyle=2;" if n.kind == "note" else "fontStyle=1;" if n.ours and not n.detail else "")
         home = made.boxes.get(n.group)
         about = (home[0] - left, home[1] - top) if home else (0.0, 0.0)
         cells.append(f'<mxCell id="{names[k]}" value={quoteattr(label)} style="{style}" vertex="1" parent="{zones[n.group] if home else 1}">{geometry(r, about)}</mxCell>')
     for i, e in enumerate(made.edges, 1):
         a, b, (x0, y0), (x1, y1) = rects[e.a], rects[e.b], e.points[0], e.points[-1]
         ports = f"exitX={_num((x0 - a[0]) / a[2])};exitY={_num((y0 - a[1]) / a[3])};exitDx=0;exitDy=0;entryX={_num((x1 - b[0]) / b[2])};entryY={_num((y1 - b[1]) / b[3])};entryDx=0;entryDy=0;"
-        style = (f"edgeStyle=orthogonalEdgeStyle;rounded=1;arcSize=8;html=1;strokeColor={LINE};endArrow=block;endFill=1;endSize=5;fontSize=10;fontColor={LINE};"
+        style = (f"edgeStyle=orthogonalEdgeStyle;rounded=1;arcSize=8;html=1;strokeColor={LINE};endArrow=block;endFill=1;endSize=5;fontSize={DETAIL};fontColor={LINE};"
                  f"labelBackgroundColor=#ffffff;{'dashed=1;' if e.dashed else ''}{ports}")
         turns = "".join(f'<mxPoint x="{_num(x - left)}" y="{_num(y - top)}"/>' for x, y in e.points[1:-1])
         where = f' x="{_num(made.label_at(e))}"' if e.label else ""
@@ -527,12 +545,12 @@ def _xml(made: Layout, spec: dict, width: str) -> str:
         cells.append(f'<mxCell id="arrow-{i}" value={quoteattr(html.escape(e.label))} style="{style}" edge="1" parent="1" source="{names[e.a]}" target="{names[e.b]}">'
                      f'<mxGeometry{where} relative="1" as="geometry">{inner}</mxGeometry></mxCell>')
     body = "\n        ".join(cells)
-    return (f'<mxfile host="PaperScriptor">\n  <diagram id="page-1" name="{width}">\n    <mxGraphModel grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" '
+    return (f'<mxfile host="PaperScriptor">\n  <diagram id="page-1" name="{width}">\n    <mxGraphModel grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" '
             f'fold="1" page="0" pageScale="1" math="0" shadow="0">\n      <root>\n        <mxCell id="0"/>\n        <mxCell id="1" parent="0"/>\n        {body}\n'
             "      </root>\n    </mxGraphModel>\n  </diagram>\n</mxfile>\n")
 
 
-EMPTY = ('<mxfile host="PaperScriptor">\n  <diagram id="page-1" name="column">\n    <mxGraphModel grid="1" gridSize="10" guides="1" page="0" math="0">\n      <root>\n'
+EMPTY = ('<mxfile host="PaperScriptor">\n  <diagram id="page-1" name="column">\n    <mxGraphModel grid="0" gridSize="10" guides="1" page="0" math="0">\n      <root>\n'
          '        <mxCell id="0"/>\n        <mxCell id="1" parent="0"/>\n      </root>\n    </mxGraphModel>\n  </diagram>\n</mxfile>\n')
 
 

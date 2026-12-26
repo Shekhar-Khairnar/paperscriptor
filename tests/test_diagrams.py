@@ -87,6 +87,18 @@ assert next(x for x in cells.values() if x.value == "S2").style["fillColor"] == 
 assert diagrams.make({**spec, "width": "full"})[1] == "full"
 assert diagrams.make(spec) == diagrams.make(json.loads(json.dumps(spec))), "the same description gives the same file"
 
+# ---- easy to read: large text in boxes that fit it, bold where it helps, few words, no grid and no page view ----
+assert all(diagrams._model(x)[0].get("grid") == "0" and diagrams._model(x)[0].get("page") == "0" for x in (xml, diagrams.EMPTY))
+bold = {"nodes": [box("plain"), box("detail", detail="BERT-base"), box("mine", group="g"), box("other", group="g")], "edges": arrows("plain>detail", "detail>mine"), "highlight": ["mine"]}
+found = {re.sub("<.*", "", x.value.removeprefix("<b>")): x for x in diagrams._cells(diagrams._model(diagrams.make(bold)[0])[0]).values() if x.vertex}
+assert {k: x.style.get("fontStyle") == "1" or x.value.startswith("<b>") for k, x in found.items()} == {"Plain": False, "Detail": True, "Mine": True, "Other": False, "g": True}
+assert all(diagrams.text_width(k, float(x.style["fontSize"]), True) < x.w for k, x in found.items()), "the text fits its box"
+assert min(diagrams.Drawing(diagrams.make(bold)[0]).sizes) * diagrams.SCALE > diagrams.EASY
+lone = {"nodes": [box("a", group="g"), box("b")], "edges": arrows("a>b"), "groups": [{"id": "g", "label": "Our model"}]}
+assert "Our model" not in diagrams.make(lone)[0], "no frame around a single box"
+wordy = {"nodes": [{"id": "a", "label": "This encoder reads the whole clinical note"}, box("b")], "edges": [{"from": "a", "to": "b", "label": "x < 3 & y"}]}
+assert "Too many words" in diagrams.make(wordy)[2][0] and "whole clinical note" in diagrams.make(wordy)[2][0] and "x < 3" not in diagrams.make(wordy)[2][0]
+
 # ---- drawing: text stays text, the size fits the column ----
 pdf, notes = diagrams.draw(xml)
 page = PdfReader(io.BytesIO(pdf)).pages[0]

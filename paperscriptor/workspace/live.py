@@ -494,7 +494,12 @@ app places the boxes, draws them and keeps the result as figures/NAME.drawio, wh
  "edges": [{"from": "enc", "to": "fuse", "label": "text vector", "style": "dashed"}], "groups": [{"id": "g1", "label": "Encoders"}], "highlight": ["fuse"]}
 - kind: step, model (learned), data (a store), input, output, decision, note (text alone). highlight: the paper's own part, one or two boxes.
 - width: "column", "text" (one-column paper) or "full" (figure*). Leave it out to let the app choose. direction: "right" or "down", optional.
-- 4 to 12 boxes, labels of 1 to 4 words, plain text with Unicode for symbols (no LaTeX). Only what the paper says, nothing invented.
+- 4 to 10 boxes. A reader must understand it in a few seconds: one idea in each box, and no box or arrow that the message doesn't need.
+  groups: only around two or more boxes.
+- Few words. label: a name of 1 to 3 words, never a sentence. detail: only when the reader needs it, at most 5 words (a size, a model name).
+  Text on an arrow: only what isn't clear without it, 1 to 3 words. Explain the rest in the caption or the text.
+- Don't set fonts, sizes or bold: the app sizes the text and the boxes, and makes the names of groups, of highlighted boxes and of boxes with a detail bold.
+- Plain text with Unicode for symbols (no LaTeX). Only what the paper says, nothing invented.
 - Refer to the figure in the text, in the sentence that describes what it shows.
 - To change an existing diagram, write its whole description again: the new one replaces the .drawio file. For a new word in a label,
   edit the text in the .drawio file instead, so the author's own arrangement stays.
