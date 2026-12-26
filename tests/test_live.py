@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import uuid
+import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pypdf  # noqa: E402
@@ -193,6 +194,69 @@ assert "82.2 $\\pm$ 0.3" in read(fresh, "tables/f1.tex") and os.path.exists(os.p
 assert "number" not in said["text"].lower(), said["text"]                         # its numbers are the results', not the model's
 _, said = chat("Added.\n\nfigures/f1.figure.json\n<<<<<<< SEARCH\n=======\n{\"measure\": \"speed\"}\n>>>>>>> REPLACE\n")
 assert "no measure \"speed\"" in said["text"], said
+
+# ---- the .zip: made from the results as they are now, also when the paper was never compiled ----
+def zipped(run: str, anyway: bool = False) -> dict[str, bytes]:
+    r = c.get(f"/api/projects/{os.path.basename(run)}/zip" + ("?anyway=true" if anyway else ""))
+    assert r.status_code == 200, r.text
+    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+        return {n: z.read(n) for n in z.namelist()}
+
+
+run = project()
+url = f"/api/projects/{os.path.basename(run)}"
+c.post(url + "/live", json={"kind": "figure", "spec": {"measure": "f1", "where": NOTES}, "name": "f1", "caption": "F1."})
+c.post(url + "/live", json={"kind": "table", "spec": {"measures": ["f1"], "columns": "dataset"}, "name": "t", "caption": "All."})
+before = {p: read(run, p) for p in ("main.tex", "tables/t.tex")}
+one = zipped(run)
+assert one["figures/f1.pdf"].startswith(b"%PDF") and b"82.2" in one["tables/t.tex"]
+store = evidence.open_store(run)
+store.import_table("results.csv", rows(0.05).encode(), store.get_source("results.csv")["mapping"], confirm=True)
+two = zipped(run)
+assert two["figures/f1.pdf"] != one["figures/f1.pdf"] and b"87.2" in two["tables/t.tex"]
+assert {p: read(run, p) for p in before} == before and not os.path.exists(os.path.join(run, "build", "export"))    # the project stays as it is
+workspace.new_file(run, "figures/odd.figure.json")
+workspace.save_file(run, "figures/odd.figure.json", '{"measure": "speed"}')
+r = c.get(url + "/zip")
+assert r.status_code == 409 and "Not exported" in r.json()["detail"] and "speed" in r.json()["detail"], r.text
+assert b"87.2" in zipped(run, True)["tables/t.tex"]
+
+# ---- captions: the author's text stays text ----
+for said, written in (("95% recall & precision", "95\\% recall \\& precision"), ("Cost in $ per run_id #2", "Cost in \\$ per run\\_id \\#2"),
+                      ("Already 95\\% \\& $x_1$", "Already 95\\% \\& $x_1$"), ("\\textbf{Best} of \\cite{a_b}", "\\textbf{Best} of \\cite{a_b}")):
+    assert tables.caption(said) == written, (said, tables.caption(said))
+run = project()
+url = f"/api/projects/{os.path.basename(run)}/live"
+for kind, spec in (("figure", {"measure": "f1", "where": NOTES}), ("table", {"measures": ["f1"], "columns": "dataset"})):
+    assert c.post(url, json={"kind": kind, "spec": spec, "name": kind, "caption": "95% recall & precision"}).status_code == 200
+assert read(run, "main.tex").count("\\caption{95\\% recall \\& precision. ") == 2, read(run, "main.tex")
+kept = read(run, "main.tex")
+r = c.post(url, json={"kind": "figure", "spec": {"measure": "f1", "where": NOTES}, "name": "open", "caption": "An \\emph{open brace"})
+assert r.status_code == 422 and "brace" in r.json()["detail"] and read(run, "main.tex") == kept, r.text
+
+# ---- another chart: the app's sentence in the caption follows, the author's words stay ----
+def shown() -> str:
+    text = read(run, "main.tex")
+    return text[text.index("\\caption{"):text.index("\\label{fig:figure}")]
+
+
+workspace.save_file(run, "main.tex", kept.replace("precision. Error bars", "precision (ours). Error bars", 1).replace("runs.}", "runs. See the text.}", 1))
+assert "Error bars are 95\\%" in shown() and "(ours)" in shown()
+grid = {"chart": "heatmap", "measure": "f1", "x": "dataset", "color": "model"}
+assert c.post(url, json={"kind": "figure", "spec": grid, "path": "figures/figure.figure.json"}).status_code == 200
+assert "rror bars" not in shown() and "Each cell shows F1" in shown() and shown().startswith("\\caption{95\\% recall \\& precision (ours). "), shown()
+# changed in the file itself: the Issues tab says so and writes the sentence again
+workspace.save_file(run, "figures/figure.figure.json", json.dumps({"measure": "f1", "where": NOTES}))
+found = [i for i in workspace.list_issues(run)["issues"] if i["kind"] == "live_caption"]
+assert len(found) == 1 and found[0]["auto"], found
+workspace.fix(run, [found[0]["id"]])
+assert "Error bars are 95\\%" in shown() and "Each cell" not in shown() and "(ours)" in shown()
+assert not [i for i in workspace.list_issues(run)["issues"] if i["kind"] == "live_caption"]
+# the author's own sentence about error bars is theirs: it is reported, not changed
+workspace.save_file(run, "main.tex", read(run, "main.tex").replace(shown(), "\\caption{Our error bars show the spread.}"))
+c.post(url, json={"kind": "figure", "spec": grid, "path": "figures/figure.figure.json"})
+found = [i for i in workspace.list_issues(run)["issues"] if i["kind"] == "live_caption"]
+assert "Our error bars show the spread." in shown() and len(found) == 1 and not found[0]["auto"], (shown(), found)
 
 # ---- no results: nothing to draw from, and pictures that are there stay ----
 empty = project("")

@@ -562,7 +562,7 @@ def cmd_export(args):
             path = args.output
         print(f"Saved {path}")
         return 0
-    path = workspace.build_zip(run)
+    path = workspace.build_zip(run, args.anyway)
     if args.output:
         shutil.copy(path, args.output)
         path = args.output
@@ -768,6 +768,14 @@ def cmd_evidence(args):
                       f"{out['id']}. The original files are kept with it.")
                 if profile is None:
                     print("  The settings were guessed. Check them with --preview, then import with --profile FILE.")
+    elif args.action == "better":
+        if len(rest) != 2 or rest[1] not in ("higher", "lower", "neither", "auto"):
+            raise CliError("Say it like this: paperscriptor evidence PROJECT better error_rate lower   (higher, lower, neither or auto)")
+        out = workspace.live.say_better(run, rest[0], {"neither": "", "auto": None}.get(rest[1], rest[1]))
+        if not args.json:
+            m = next(m for m in out["measures"] if m["id"] == rest[0])
+            way = m["name_says"] if m["better"] is None else m["better"]
+            print(f"{rest[0]}: " + (f"{way} is better." if way else "no value is called the best."))
     elif args.action == "refresh":
         if not rest and not args.wandb:
             raise CliError("Name the new results file: paperscriptor evidence PROJECT refresh rerun.csv "
@@ -1000,6 +1008,7 @@ def build_parser() -> argparse.ArgumentParser:
     e = sub.add_parser("export", help="save the project as a .zip (for Overleaf), or the PDF with --pdf")
     e.add_argument("project")
     e.add_argument("--pdf", action="store_true", help="save the compiled PDF instead of the .zip")
+    e.add_argument("--anyway", action="store_true", help="export also when a figure or table can't be made from the results")
     e.add_argument("-o", "--output", help="where to save the file")
     e.set_defaults(func=cmd_export)
 
@@ -1013,10 +1022,11 @@ def build_parser() -> argparse.ArgumentParser:
                                     "already kept: lists what they change in the paper, changes nothing); apply RID "
                                     "(compile a copy with the replacements, then write them and use the new results, "
                                     "as one version); cancel RID; "
-                                    "undo RID (text and results back together)")
+                                    "undo RID (text and results back together); better MEASURE higher|lower|neither|auto "
+                                    "(which way is better, for bold values and for claims such as \"outperforms\")")
     ev.add_argument("project")
     ev.add_argument("action", nargs="?", choices=["list", "preview", "import", "runs", "show", "diff", "rebuild",
-                                                  "refresh", "apply", "cancel", "undo"])
+                                                  "refresh", "apply", "cancel", "undo", "better"])
     ev.add_argument("args", nargs="*")
     ev.add_argument("--mapping", metavar="FILE", help="column mapping JSON (see tests/fixtures/evidence_demo/mapping.json)")
     ev.add_argument("--confirm", action="store_true", help="mark the mapping as checked by you")

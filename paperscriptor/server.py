@@ -1378,6 +1378,17 @@ def project_live(pid: str):
     return _ws(workspace.live_options, _run(pid))
 
 
+class BetterBody(BaseModel):
+    measure: str
+    better: str | None = None
+
+
+@app.put("/api/projects/{pid}/evidence/better")
+def evidence_better(pid: str, body: BetterBody):
+    """Which way is better for a measure: higher, lower, "" (neither) or null (what its name says)."""
+    return _ws(workspace.live.say_better, _run(pid), body.measure, body.better)
+
+
 @app.post("/api/projects/{pid}/live/preview")
 def project_live_preview(pid: str, body: LiveBody):
     return _ws(workspace.live_preview, _run(pid), body.kind, body.spec)
@@ -1403,8 +1414,9 @@ def project_pdf(pid: str, download: bool = False):
 
 
 @app.get("/api/projects/{pid}/zip")
-def project_zip(pid: str):
-    path = _ws(workspace.build_zip, _run(pid))
+def project_zip(pid: str, anyway: bool = False):
+    """anyway: also when a figure or table can't be made from the results."""
+    path = _ws(workspace.build_zip, _run(pid), anyway)
     return FileResponse(path, filename="paper.zip")
 
 

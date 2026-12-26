@@ -10,7 +10,7 @@ import shutil
 import time
 import zipfile
 
-from .. import latex, locking
+from .. import journal, latex, locking
 from .project import (
     MAX_TEXT,
     WorkspaceError,
@@ -19,6 +19,7 @@ from .project import (
     _hidden,
     _paper,
     _pdf_for,
+    _put_files,
     _read,
     _snapshot,
     is_text,
@@ -386,14 +387,36 @@ def compile_run(run: str) -> dict:
     return summary(run)
 
 
-def build_zip(run: str) -> str:
-    out = os.path.join(run, "paper.zip")
-    files = _all_files(run)
-    all_set = set(files)
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        for rel in files:
-            if not _hidden(rel, all_set):
-                z.write(_abs(run, rel), rel)
+def build_zip(run: str, anyway: bool = False) -> str:
+    """The project as a .zip. The figures, tables and captions that come from the results are made again for it, in a
+    copy, so they say what the results say now, also when the paper wasn't compiled since. One that can't be made stops
+    the export (409) unless anyway: the .zip then has the file as it is in the project, if there is one."""
+    journal.recover(run)
+    out, root = os.path.join(run, "paper.zip"), os.path.join(run, "build", "export")
+    with locking.project_lock(run):
+        texts = _snapshot(run)
+        paper, wrong = _paper(run), []
+        try:
+            if any(live.kind_of(p) or p.lower().endswith(live.DIAGRAM) for p in texts):
+                paper = _paper(root)
+                shutil.rmtree(root, ignore_errors=True)
+                shutil.copytree(_paper(run), paper)
+                results = live.Results(run)
+                new, wrong = live.written(texts, results)
+                new |= live.captions({**texts, **new}, results)
+                _put_files(root, new)
+                wrong += live.draw(run, paper)
+            if wrong and not anyway:
+                raise WorkspaceError("Not exported, because the .zip would be out of date or incomplete. " + " ".join(p["what"] for p in wrong[:5]), 409)
+            files = _all_files(os.path.dirname(paper))
+            all_set = set(files)
+            with zipfile.ZipFile(out + ".part", "w", zipfile.ZIP_DEFLATED) as z:
+                for rel in files:
+                    if not _hidden(rel, all_set):
+                        z.write(os.path.join(paper, *rel.split("/")), rel)
+            journal.patiently(os.replace, out + ".part", out)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
     return out
 
 
