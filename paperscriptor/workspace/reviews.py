@@ -11,6 +11,7 @@ import re
 import time
 
 from .. import citations, evidence, guards, journal, llm, locking, net
+from ..evidence import measures as meaning
 from ..tables import escape
 from ..verification import gate, variation
 from . import gaps
@@ -261,8 +262,8 @@ def make_point(run: str, passage: int) -> dict:
 
 def clear(run: str) -> dict:
     with locking.project_lock(run):
-        if os.path.exists(_path(run)):
-            os.remove(_path(run))
+        if os.path.exists(_path(run)):      # the count goes on: a late reply never meets a new point with an old number
+            _save(run, {"passages": [], "points": [], "next": _load(run)["next"]})
     return view(run)
 
 
@@ -285,7 +286,8 @@ def answer(run: str, pid: int, model: str, api_key: str, reasoning: str = "", no
     """Write the reply to one point and, with edit, the change it needs. The request goes through the chat, so the edit
     is checked, compiled and can be undone there."""
     data = _load(run)
-    p = _point(data, pid)
+    asked = p = _point(data, pid)
+    started = time.time()
     quote = "\n\n".join(data["passages"][n]["text"] for n in p["passages"])
     more = ""
     if p["reply"]:
@@ -296,14 +298,17 @@ def answer(run: str, pid: int, model: str, api_key: str, reasoning: str = "", no
     label = f"Answer {_number(data, p)}: {p['ask']}" + (f"\n\n{note.strip()}" if note.strip() else "")
     chat(run, ANSWER.format(who=p["reviewer"], quote=quote, ask=p["ask"], more=more, facts=FACTS.format("\n".join(f"- {x}" for x in known)) if known else "", change=CHANGE if edit else NO_CHANGE), "", "", model, api_key,
          reasoning=reasoning, label=label)
-    said = load_state(run)["messages"][-1]
+    said = next((m for m in reversed(load_state(run)["messages"]) if m["role"] == "assistant" and m.get("time", 0) >= started), {})
     if said.get("error"):
         raise WorkspaceError(said["text"], 502)
     reply = KEEP_RE.findall(said.get("said") or "")
     needs = _NEEDS.search(said.get("said") or "")
     with locking.project_lock(run):
         data = _load(run)
-        p = _point(data, pid)
+        p = next((x for x in data["points"] if x["id"] == pid and x["added"] == asked["added"]), None)
+        if p is None:
+            raise WorkspaceError("This point was removed while its reply was written, so the reply was not saved. You can read it in the chat"
+                                 + (", which also changed the paper: undo it there if you don't want that." if said.get("changes") else "."), 409)
         for c in said.get("changes") or []:
             p["changes"].append({"file": c["file"], "line": c["line"], "old": c["old"], "new": c["new"], "version": said.get("version")})
         if reply:
@@ -354,7 +359,7 @@ class Paper:
             return False
         if self.means is None:
             groups: dict[tuple, list[float]] = {}
-            for o in self.evidence.obs:
+            for o in meaning.tidy(self.evidence.obs):
                 if o["decimal_value"] is not None:
                     groups.setdefault(tuple(sorted((k, v) for k, v in o["dims"].items() if k not in variation.REPEATS)), []).append(float(o["decimal_value"]))
             self.values = [v for g in groups.values() for v in g]

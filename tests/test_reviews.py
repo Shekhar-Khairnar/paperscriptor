@@ -217,6 +217,27 @@ assert c.request("DELETE", url).json()["points"] == [] and c.get(f"{url}/letter"
 offline = project()
 assert len(reviews.add(offline, REVIEWS)["points"]) == 4                          # no key: every passage that isn't praise or a score
 
+# ---- the list is cleared and made again while a reply is written: it never lands on another reviewer's point ----
+late = project()
+url = f"/api/projects/{os.path.basename(late)}/reviews"
+old = reviews.add(late, REVIEWS)["points"]
+writes = llm.LLM.stream_chat
+
+
+def slow(self, *a, **k):
+    c.request("DELETE", url)
+    reviews.add(late, "Reviewer Zz9\n\n1. The title is too long.\n\n2. Say which GPU was used.\n")
+    return EDIT
+
+
+llm.LLM.stream_chat = slow
+r = c.post(f"{url}/{old[0]['id']}/answer", json={"model": "x/y", "api_key": "k"})
+llm.LLM.stream_chat = writes
+assert r.status_code == 409 and "was removed" in r.json()["detail"] and "in the chat" in r.json()["detail"], r.text
+now = reviews.view(late)["points"]
+assert len(now) == 2 and {p["reviewer"] for p in now} == {"Reviewer Zz9"} and not any(p["reply"] for p in now), now
+assert not {p["id"] for p in now} & {p["id"] for p in old}                        # a number is used once
+
 # ---- the command ----
 def cli_out(*args: str) -> str:
     with contextlib.redirect_stdout(io.StringIO()) as f:
