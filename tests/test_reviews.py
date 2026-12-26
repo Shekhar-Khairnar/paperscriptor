@@ -238,6 +238,24 @@ now = reviews.view(late)["points"]
 assert len(now) == 2 and {p["reviewer"] for p in now} == {"Reviewer Zz9"} and not any(p["reply"] for p in now), now
 assert not {p["id"] for p in now} & {p["id"] for p in old}                        # a number is used once
 
+# ---- the author finishes a reply by hand while the model writes one: the author's stays ----
+for mine, done in (("We thank the reviewer.", True), ("We thank the reviewer.", None), (None, True)):
+    busy = project()
+    url = f"/api/projects/{os.path.basename(busy)}/reviews"
+    first = reviews.add(busy, REVIEWS)["points"][0]["id"]
+    reviews.change(busy, first, reply="A draft.")
+
+    def by_hand(self, *a, **k):
+        assert c.put(f"{url}/{first}", json={k: v for k, v in (("reply", mine), ("done", done)) if v is not None}).status_code == 200
+        return EDIT
+
+    llm.LLM.stream_chat = by_hand
+    r = c.post(f"{url}/{first}/answer", json={"model": "x/y", "api_key": "k"})
+    llm.LLM.stream_chat = writes
+    assert r.status_code == 409 and "yours was kept" in r.json()["detail"] and "also changed the paper" in r.json()["detail"], r.text
+    p = next(p for p in reviews.view(busy)["points"] if p["id"] == first)
+    assert p["reply"] == (mine or "A draft.") and p["done"] is bool(done) and p["places"] == ["Results"], p       # what changed in the paper is still told
+
 # ---- the command ----
 def cli_out(*args: str) -> str:
     with contextlib.redirect_stdout(io.StringIO()) as f:

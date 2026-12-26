@@ -311,9 +311,13 @@ def answer(run: str, pid: int, model: str, api_key: str, reasoning: str = "", no
                                  + (", which also changed the paper: undo it there if you don't want that." if said.get("changes") else "."), 409)
         for c in said.get("changes") or []:
             p["changes"].append({"file": c["file"], "line": c["line"], "old": c["old"], "new": c["new"], "version": said.get("version")})
-        if reply:
+        mine = (p["reply"], p["done"]) != (asked["reply"], asked["done"])      # the author wrote it or marked it done meanwhile
+        if reply and not mine:
             p.update(reply=reply[-1].strip(), needs=needs.group(1).strip()[:400] if needs else "", done=False)
         _save(run, data)
+    if reply and mine:
+        raise WorkspaceError("You changed this reply while the model was writing, so yours was kept. The model's reply is in the chat"
+                             + (", which also changed the paper: undo it there if you don't want that." if said.get("changes") else "."), 409)
     if not reply:
         raise WorkspaceError("The model wrote no reply for the reviewer" + (", but it changed the paper: see the chat." if said.get("changes") else ".") +
                              " Try again, or write the reply yourself.", 502)
