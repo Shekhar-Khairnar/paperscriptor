@@ -3944,15 +3944,24 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     const token = ++ed.pdf.token;
     const pos = keepPos ? currentPdfPos() : null;
     let lib, doc;
-    try {
-      lib = await loadPdfjs();
-      doc = await lib.getDocument({ url, isEvalSupported: false }).promise;
-    } catch (err) {
+    try { lib = await loadPdfjs(); } catch (err) {
       console.warn("PDF.js unavailable, using the browser viewer", err);
       ed.pdf.failed = true; $("zoomBar").hidden = true;
       return showPdfDoc(url, false);
     }
-    if (token !== ed.pdf.token) return;
+    // in one piece: a compile can replace the file while its parts are read. That, or a slow disk, passes: try again
+    for (let n = 1; !doc; n++) {
+      try { doc = await lib.getDocument({ url, isEvalSupported: false, disableRange: true, disableStream: true }).promise; } catch (err) {
+        if (token !== ed.pdf.token) return;
+        if (n < 4) { await new Promise(r => setTimeout(r, 400 * n)); if (token !== ed.pdf.token) return; continue; }
+        console.warn("The PDF couldn't be read", err);
+        ed.pdfStamp = null;                // the next compile, or opening the paper again, starts over
+        if (!pane.querySelector(".pdfv")) { pane.innerHTML = ""; pane.appendChild(emptyState("The PDF couldn't be shown", "Compile again, or open it with the PDF button above.", [makeBtn("Compile", compile, true)])); }
+        return;
+      }
+    }
+    if (token !== ed.pdf.token) { doc.destroy(); return; }
+    const old = ed.pdf.doc;
     const first = await doc.getPage(1);
     const base = first.getViewport({ scale: 1 });
     let viewer = pane.querySelector(".pdfv");
@@ -3971,6 +3980,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     const target = pos ? Math.min(pos.page, doc.numPages) : 1;
     await Promise.all(pages.filter(p => Math.abs(p.num - target) <= 1).map(p => renderPage(p, token)));
     if (token !== ed.pdf.token) return;
+    if (old && old !== doc) old.destroy();
     if (fresh) {
       pane.innerHTML = "";
       viewer = document.createElement("div"); viewer.className = "pdfv"; viewer.tabIndex = 0;
