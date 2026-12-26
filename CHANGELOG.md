@@ -51,6 +51,8 @@ rules, figures, sources, missing experiments. It also draws figures from your re
   Times, Helvetica, Courier, Palatino, Charter, Utopia, the PT fonts, Inconsolata and others. Papers compiled before
   need a new compile.
 - A notice names the fonts LaTeX couldn't find and replaced.
+- The PDF pane stays in the app's own viewer after many compiles, and **Compile** is no longer cut off on laptop
+  screens.
 
 ### Safer edits
 
