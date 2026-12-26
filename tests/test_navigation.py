@@ -73,12 +73,72 @@ CASES = r"""
   console.log("ok");
 })().catch(e => { console.error(e); process.exit(1); });
 """
+# the real save and the app's own Back button, with a server that takes a moment
+at = app.index("  // One save at a time:")
+SAVE = app[at:app.index("  // ----- sharing: who else is here", at)]
+at = app.index('  $("backBtn").addEventListener(')
+BACK = app[at:app.index("\n", at)]
+REAL = r"""
+const assert = require("node:assert");
+let text, disk, log, answers, during, broken, back;
+const location = { hash: "#edit=a", pathname: "/" };
+const history = { pushState: (_, __, url) => { location.hash = url.includes("#") ? url.slice(url.indexOf("#")) : ""; } };
+const document = { activeElement: { blur() {} } }, me = { name: "" }, parts = { editor: { hidden: false }, saveBtn: {} };
+const $ = id => id === "backBtn" ? { addEventListener: (_, f) => { back = f; } } : parts[id];
+const ed = {}, editor = { get: () => text, set: t => { text = t; } };
+const alert = () => log.push("alert"), confirm = () => { log.push("ask"); return answers.shift(); }, netMessage = e => e.message, renderEditor = () => {};
+const compile = () => log.push("compile");
+const type = t => { text += t; ed.dirty = true; };
+const openEditor = id => log.push("open " + id), closeEditor = () => { log.push("close"); parts.editor.hidden = true; };
+const later = ms => new Promise(r => setTimeout(r, ms));
+const until = async done => { for (let i = 0; i < 2000 && !done(); i++) await later(1); assert(done(), log.join()); };
+const left = () => until(() => log.at(-1) === "close"), stayed = () => until(() => log.at(-1) === "ask" && location.hash === "#edit=a");
+async function fetch(url, { body }) {
+  const { text: t, base } = JSON.parse(body);
+  assert(url === "/api/projects/a/file"); log.push("save");
+  await later(5); during.shift()?.(); await later(5);
+  if (broken) throw new Error("no server");
+  assert.equal(base, disk, "a save starts from what the last one wrote");
+  disk = t;
+  return { ok: true, status: 200, json: async () => ({ latex: { engine: "x" }, saved: { text: t, hash: "" } }) };
+}
+function start(steps = [], answer = []) {
+  Object.assign(ed, { id: "a", open: "main.tex", openText: "T", dirty: false, data: { latex: { engine: "x" } } });
+  text = disk = "T"; log = []; answers = answer; during = steps; broken = false; location.hash = "#edit=a"; parts.editor.hidden = false;
+}
+"""
+MORE = r"""
+(async () => {
+  // typed while the Back button's save is on its way, twice: saved too, then it leaves
+  start([() => type(" two"), () => type(" three")]);
+  type(" one"); back(); await left();
+  assert.equal(disk, "T one two three"); assert.deepEqual(log, ["save", "save", "save", "close"]); assert(ed.id === null);
+  // a save is on its way already (Ctrl+S), and more is typed before Back
+  start(); type(" one"); saveFile(true); await until(() => log.length); type(" two"); back(); await left();
+  assert.equal(disk, "T one two"); assert.deepEqual(log, ["save", "compile", "save", "close"]);
+  // two saves in a row, the second with a compile: one save, and still compiled
+  start(); type(" one"); saveFile(false); await saveFile(true);
+  assert.deepEqual(log, ["save", "compile"]);
+  // no server: the text stays where it is, or goes when the author says so
+  start([], [false]); broken = true; type(" one"); back(); await stayed();
+  assert(ed.id === "a" && ed.dirty && text === "T one" && location.hash === "#edit=a" && !parts.editor.hidden); assert.deepEqual(log, ["save", "alert", "ask"]);
+  start([], [true]); broken = true; type(" one"); back(); await left();
+  assert.deepEqual(log, ["save", "alert", "ask", "close"]);
+  // settle(), before another file is opened or the server changes the paper
+  start([() => type(" two")]); type(" one"); assert(await settle()); assert(!ed.dirty && disk === "T one two");
+  start(); broken = true; type(" one"); assert(!(await settle())); assert(ed.dirty);
+  console.log("ok");
+})().catch(e => { console.error(e); process.exit(1); });
+"""
 node = shutil.which("node")
 if not node:
     print("SKIPPED: Node isn't installed")
     sys.exit(0)
-out = subprocess.run([node, "-"], input=PAGE + code + CASES, capture_output=True, text=True, encoding="utf-8", timeout=60)
-assert out.returncode == 0 and out.stdout.strip() == "ok", out.stderr or out.stdout
+for script in (PAGE + code + CASES, REAL + code + SAVE + BACK + MORE):
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert out.returncode == 0 and out.stdout.strip() == "ok", out.stderr or out.stdout
+# text that is typed during a save counts everywhere: nothing saves once and then replaces the text
+assert "ed.dirty && !(await saveFile(false))" not in app, "use settle()"
 # every way out goes through it: nothing else opens or closes the editor
 assert app.count("openEditor(") == 2 and app.count("closeEditor(") == 2, "a new way out of a paper must go through route()"
 print("ALL NAVIGATION TESTS PASSED")
