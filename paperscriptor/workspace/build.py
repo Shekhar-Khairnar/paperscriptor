@@ -1,5 +1,6 @@
 """Compiling: missing-figure placeholders, LaTeX errors, PDF<->source jumps (SyncTeX) and the .zip export."""
 
+import contextlib
 import gzip
 import hashlib
 import json
@@ -8,10 +9,12 @@ import posixpath
 import re
 import shutil
 import time
+import uuid
 import zipfile
 
 from .. import journal, latex, locking
 from .project import (
+    BUILD_EXT,
     MAX_TEXT,
     WorkspaceError,
     _abs,
@@ -179,23 +182,6 @@ def inputs_hash(files: dict, main: str, engine: str | None) -> str:
     return hashlib.sha256(json.dumps([sorted(files.items()), main, engine]).encode()).hexdigest()[:20]
 
 
-def compile_record(run: str, main: str) -> dict:
-    """Compile the project's main file. Returns the compile record kept in state["compile"] (without its version);
-    copies a fresh PDF to run/paper.pdf. Doesn't touch the state, so the chat can call it mid-request. "inputs" is
-    the hash of the files as they were when the build started."""
-    inputs = inputs_hash(_snapshot(run), main, latex.engine())
-    wrong = live.draw(run)
-    missing = missing_figures(run, main)
-    res = _compile_in(_paper(run), main, missing, _make_placeholders(run, missing))
-    if res["pdf"]:
-        shutil.copy(res["pdf"], os.path.join(run, "paper.pdf"))
-    return {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
-            "engine": res["engine"], "fonts": res.get("fonts") or [], "problems": wrong + res["problems"],
-            "seconds": res["seconds"], "time": time.time(),
-            "pdf": bool(res["pdf"]), "main": main, "missing": missing, "inputs": inputs,
-            "status": res.get("status") or ("ok" if res["pdf"] else "no_pdf")}
-
-
 STAGED_DIR = "staged"
 
 
@@ -258,8 +244,8 @@ DRAFT_DIR = "draft"
 
 def compile_draft(run: str, main: str, texts: dict[str, str], moves: dict[str, str], copies: dict[str, str]) -> dict:
     """Compile what a chat reply would make of the project, without touching the project: texts are all its text
-    files, moves {from: to} and copies {to: from} apply to its other files. Returns a compile record like
-    compile_record(); publish_draft() puts its PDF in the project once the reply is saved."""
+    files, moves {from: to} and copies {to: from} apply to its other files. Returns a compile record like that of
+    compile_run(); publish_draft() puts its PDF in the project once the reply is saved."""
     files = _all_files(run)
     all_set, own_pdf = set(files), os.path.basename(_pdf_for(run, main))
     others = {}
@@ -277,39 +263,88 @@ def _versioned(run: str, rel: str) -> bool:
     return is_text(rel) and os.path.getsize(_abs(run, rel)) <= MAX_TEXT
 
 
-def publish_draft(run: str, record: dict) -> bool:
-    """Show the PDF of the last compile_draft() as the project's, with its labels and jumps to the source. The caller
-    holds the lock and has written the draft. False when the project isn't what was compiled (something else changed
-    meanwhile) or the PDF can't be replaced: the project then has to be compiled again."""
-    main = record["main"]
-    if record["inputs"] != inputs_hash(_snapshot(run), main, latex.engine()):
+def publish_draft(run: str, state: dict, record: dict) -> bool:
+    """Show the PDF of the last compile_draft() as the project's, with its labels and jumps to the source, and note it in
+    state (the caller saves it). The caller holds the lock and has written the draft. False when the project isn't what
+    was compiled (something else changed meanwhile), and the project then has to be compiled again, or when the PDF can't
+    be replaced, which the record then says."""
+    if record["inputs"] != inputs_hash(_snapshot(run), record["main"], latex.engine()):
         return False
     live.draw(run)       # figures the edit made: the draft drew them in its copy
-    if not record["pdf"]:
-        return True
-    draft = os.path.join(run, "build", DRAFT_DIR)
-    built, target = os.path.splitext(_pdf_for(draft, main))[0], os.path.splitext(_pdf_for(run, main))[0]
+    return _publish(run, state, record, _next_build(state), state["version"], os.path.join(run, "build", DRAFT_DIR))
+
+
+# --------------------------------------------------------------------------- #
+# Which build is shown. Builds are numbered in the order in which they read the project, and each works in a folder of
+# its own, so a slow one can finish at any time without touching what a newer one made.
+# --------------------------------------------------------------------------- #
+def _next_build(state: dict) -> int:
+    state["builds"] = state.get("builds", 0) + 1
+    return state["builds"]
+
+
+def _publish(run: str, state: dict, record: dict, number: int, version: int, root: str) -> bool:
+    """Make this build the project's, under the project's lock: its record and its PDF, each only when no newer build
+    gave one (a newer build that failed keeps its errors, and this PDF is still the newest there is). root: the folder it
+    was built in. False when the PDF can't be put in place."""
+    if record["main"] != state["main"]:
+        return True                 # another main file was chosen meanwhile: this is a build of another paper
+    shown = True
+    if record["pdf"] and number > state.get("pdf_build", 0):
+        shown = _show(run, root, record["main"])
+        if shown:
+            state["pdf_build"], state["pdf_version"] = number, version
+        else:
+            record = {**record, "ok": False, "pdf": False, "status": "no_pdf",
+                      "message": "The new PDF couldn't replace the old one. Close the PDF in other programs and compile again."}
+    if number > (state.get("compile") or {}).get("build", 0):
+        state["compile"] = {**record, "version": version, "build": number}
+    return shown
+
+
+def _show(run: str, root: str, main: str) -> bool:
+    """Put the PDF built in root in the project, with its labels and its jumps to the source."""
+    built, target = os.path.splitext(_pdf_for(root, main))[0], os.path.splitext(_pdf_for(run, main))[0]
+    new = {}
     try:
-        if os.path.exists(built + ".synctex.gz"):    # it names the source files by their full paths
-            there = os.path.abspath(_paper(draft)).replace("\\", "/")
-            here = os.path.abspath(_paper(run)).replace("\\", "/")
-            with gzip.open(built + ".synctex.gz", "rt", encoding="utf-8", errors="surrogateescape", newline="") as f:
-                lines = f.read().split("\n")
-            for i, line in enumerate(lines):
-                if line.startswith("Input:"):
-                    tag, _, name = line[6:].partition(":")
-                    name = name.replace("\\", "/")
-                    if name.lower().startswith(there.lower() + "/"):
-                        lines[i] = f"Input:{tag}:{here}{name[len(there):]}"
-            with gzip.open(target + ".synctex.gz", "wt", encoding="utf-8", errors="surrogateescape", newline="") as f:
-                f.write("\n".join(lines))
-        if os.path.exists(built + ".aux"):
-            shutil.copyfile(built + ".aux", target + ".aux")
-        shutil.copyfile(built + ".pdf", target + ".pdf")
-        shutil.copyfile(built + ".pdf", os.path.join(run, "paper.pdf"))
+        for ext in (".pdf", ".synctex.gz", ".aux"):     # all of them are ready before the first one is replaced
+            if not os.path.exists(built + ext):
+                continue
+            new[ext] = f"{target}{ext}.{uuid.uuid4().hex[:8]}.tmp"
+            if ext == ".synctex.gz":
+                _retarget(built + ext, new[ext], _paper(root), _paper(run))
+            else:
+                shutil.copyfile(built + ext, new[ext])
+        for ext in (".pdf", ".synctex.gz", ".aux"):     # the PDF first: it is the one another program may hold
+            if ext in new:
+                journal.patiently(os.replace, new[ext], target + ext)
+            elif os.path.exists(target + ext):          # an older PDF's jumps would lead to the wrong lines
+                journal.patiently(os.remove, target + ext)
     except OSError:
         return False
+    finally:
+        for tmp in new.values():
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
+    with contextlib.suppress(OSError):                 # a second copy, for the author's own use
+        shutil.copyfile(target + ".pdf", os.path.join(run, "paper.pdf"))
     return True
+
+
+def _retarget(source: str, dest: str, there: str, here: str) -> None:
+    """A SyncTeX file names the source files by their full paths: those of the folder it was built in become the
+    project's."""
+    there, here = (os.path.abspath(p).replace("\\", "/") for p in (there, here))
+    with gzip.open(source, "rt", encoding="utf-8", errors="surrogateescape", newline="") as f:
+        lines = f.read().split("\n")
+    for i, line in enumerate(lines):
+        if line.startswith("Input:"):
+            tag, _, name = line[6:].partition(":")
+            name = name.replace("\\", "/")
+            if name.lower().startswith(there.lower() + "/"):
+                lines[i] = f"Input:{tag}:{here}{name[len(there):]}"
+    with gzip.open(dest, "wt", encoding="utf-8", errors="surrogateescape", newline="") as f:
+        f.write("\n".join(lines))
 
 
 def _error_key(e: dict) -> tuple:
@@ -370,21 +405,60 @@ def compile_check(run: str, changes: dict[str, str]) -> dict:
             "pdf_lost": pdf_before and not pdf_after, "problem": problem, "note": note}
 
 
+RUN_DIR = "compile-"
+
+
 def compile_run(run: str) -> dict:
-    """Build the PDF of the project as it is now. The record names the version it compiled (the text may change
-    while it runs); state["pdf_version"] names the version of the PDF on screen, which stays the last good one when
-    a build produces none."""
-    state = load_state(run)
-    main, version = state["main"], state["version"]
-    record = compile_record(run, main)
+    """Build the PDF of the project as it is now, in a copy of its own (run/build/compile-N), and show it unless a newer
+    build was faster. The record in state["compile"] names the version it compiled (the text may change while it runs)
+    and the hash of its files ("inputs"); state["pdf_version"] names the version of the PDF on screen, which stays the
+    last good one when a build produces none."""
+    live.draw(run)            # slow the first time, so before the lock; the copy then finds its pictures ready
     with locking.project_lock(run):
-        state = load_state(run)  # may have changed during a long compile
-        if main == state["main"]:
-            state["compile"] = {**record, "version": version}
-            if record["pdf"]:
-                state["pdf_version"] = version
+        state = load_state(run)
+        main, version, number = state["main"], state["version"], _next_build(state)
+        save_state(run, state)
+        root = os.path.join(run, "build", f"{RUN_DIR}{number}")
+        _sweep(run)
+        try:
+            own = os.path.splitext(os.path.basename(_pdf_for(run, main)))[0]
+            for rel in _all_files(run):      # all but this paper's own output (a shipped .bbl is input)
+                if rel in {own + ext for ext in (*BUILD_EXT, ".pdf")}:
+                    continue
+                dest = _abs(root, rel)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                shutil.copyfile(_abs(run, rel), dest)
+            inputs = inputs_hash(_snapshot(root), main, latex.engine())
+            wrong = live.draw(run, _paper(root))
+        except BaseException as e:
+            shutil.rmtree(root, ignore_errors=True)
+            if isinstance(e, OSError):
+                raise WorkspaceError(f"Couldn't copy the project to compile it ({e.strerror or e}). Free some disk space, then try again.", 409)
+            raise
+    try:
+        missing = missing_figures(root, main)
+        res = _compile_in(_paper(root), main, missing, _make_placeholders(root, missing, os.path.join(root, "placeholders")))
+        record = {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
+                  "engine": res["engine"], "fonts": res.get("fonts") or [], "problems": wrong + res["problems"],
+                  "seconds": res["seconds"], "time": time.time(),
+                  "pdf": bool(res["pdf"]), "main": main, "missing": missing, "inputs": inputs,
+                  "status": res.get("status") or ("ok" if res["pdf"] else "no_pdf")}
+        with locking.project_lock(run):
+            state = load_state(run)  # may have changed during a long compile
+            _publish(run, state, record, number, version, root)
             save_state(run, state)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
     return summary(run)
+
+
+def _sweep(run: str) -> None:
+    """Remove the folders of builds that a crash cut short: none runs for an hour."""
+    folder = os.path.join(run, "build")
+    for name in os.listdir(folder) if os.path.isdir(folder) else []:
+        full = os.path.join(folder, name)
+        if name.startswith(RUN_DIR) and time.time() - os.path.getmtime(full) > 3600:
+            shutil.rmtree(full, ignore_errors=True)
 
 
 def build_zip(run: str, anyway: bool = False) -> str:

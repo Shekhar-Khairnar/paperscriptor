@@ -13,6 +13,7 @@ import json
 import os
 import posixpath
 import re
+import uuid
 
 from .. import charts, diagnosis, diagrams, evidence, fit, journal, locking, tables
 from ..evidence import measures as meaning
@@ -63,6 +64,18 @@ def _wrong(path: str, message: str) -> dict:
                              "the Evidence tab.", path, 1, name=path, level="must", rule="")
 
 
+def _write(path: str, data: bytes) -> None:
+    """Whole or not at all, also when two builds draw the same picture at once."""
+    part = f"{path}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        with open(part, "wb") as f:
+            f.write(data)
+        journal.patiently(os.replace, part, path)
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+
+
 def draw(run: str, folder: str | None = None) -> list[dict]:
     """Draw the figures of a project, or of a copy of it in folder, that are missing or out of date. Returns the problems.
     A project without results (another computer) keeps the pictures it has."""
@@ -86,15 +99,11 @@ def draw(run: str, folder: str | None = None) -> list[dict]:
             kept = os.path.join(cache, key + ".pdf")
             if not os.path.exists(kept):
                 data, _ = charts.draw(spec, results.of(spec))
-                with open(kept + ".part", "wb") as f:
-                    f.write(data)
-                journal.patiently(os.replace, kept + ".part", kept)
+                _write(kept, data)
             with open(kept, "rb") as f:
                 data = f.read()
             if not os.path.exists(target) or open(target, "rb").read() != data:
-                with open(target + ".part", "wb") as f:
-                    f.write(data)
-                journal.patiently(os.replace, target + ".part", target)
+                _write(target, data)
         except charts.SpecError as e:
             out.append(_wrong(rel, str(e)))
         except OSError as e:
@@ -128,9 +137,7 @@ def _diagrams(folder: str) -> list[dict]:
                 if MARK not in end or end.endswith(mark):
                     continue
             data, _ = diagrams.draw(text)
-            with open(target + ".part", "wb") as f:
-                f.write(data.rstrip(b"\n") + b"\n" + mark)
-            journal.patiently(os.replace, target + ".part", target)
+            _write(target, data.rstrip(b"\n") + b"\n" + mark)
         except charts.SpecError as e:
             out.append(diagnosis.problem("paper", "live", f"The diagram {rel} can't be drawn: {e}", "Open it in draw.io and save it again, or export it there as PDF.",
                                          rel, None, name=rel, level="must", rule=""))

@@ -1342,9 +1342,6 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
             reply_msg["version"] = _commit(run, state, commit)
             if record and record["main"] == state["main"]:
                 from .build import publish_draft   # build imports this module
-                if publish_draft(run, record):  # the PDF shows this version: the page doesn't compile it again
-                    state["compile"] = {**record, "version": state["version"]}
-                    if record["pdf"]:
-                        state["pdf_version"] = state["version"]
+                publish_draft(run, state, record)    # the PDF shows this version: the page doesn't compile it again
             save_state(run, state)
     return summary(run)
