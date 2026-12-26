@@ -282,6 +282,8 @@ Works with any LaTeX project, including Overleaf downloads.
   Charter, Utopia, PT Sans, PT Sans Narrow, PT Serif, PT Mono and Inconsolata. The typewriter font of `txfonts` and
   `pxfonts` becomes Latin Modern Mono. Rarer ones (Bera, KP, CM Bright, DejaVu, Gentium) are still replaced.
   When LaTeX still replaces a missing font, the editor, the command line and the run log say which one.
+- **The newest build wins.** Each compile works in a copy of its own, so a slow one can't replace the PDF of a newer
+  version, also with two windows open. Text you save while a compile runs is compiled next.
 - **What went wrong, and why.** After each compile PaperScriptor reads the whole LaTeX log and names each problem with
   its cause (your setup, the paper, the AI model or an online service), its line and how to fix it. LaTeX doesn't
   call it an error when a figure covers the next column, a reference shows ?? or a font is replaced; PaperScriptor
