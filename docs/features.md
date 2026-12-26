@@ -151,6 +151,10 @@ Ask the chat for a drawing of your method, a pipeline or an architecture ("draw 
 the method section"). The model only names the boxes, groups and arrows. The app places them, so boxes don't overlap
 and arrows go around them, in the paper's column width and text size.
 
+- **Easy to read.** The model is told to use few boxes and names of one to three words. The app sizes the text and
+  the boxes (names are 8.7 pt in print when the diagram fits), and makes group names, the paper's own part and names
+  above a detail bold. It tells you when a label is too long or the text gets too small. The file opens without a grid
+  or a page view.
 - **It is a draw.io file.** The diagram is saved as `figures/NAME.drawio`, and the paper includes `figures/NAME.pdf`,
   a vector drawing that the app makes before each compile.
 - **Edit in draw.io** opens draw.io's own editor in a window. **Save & Exit** saves a new version and compiles the
