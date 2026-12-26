@@ -10,9 +10,9 @@
 
 </div>
 
-https://github.com/user-attachments/assets/e772b7b1-b608-4e2d-9f3e-b306376f2d78
+https://github.com/user-attachments/assets/e8db3af9-91ab-43f9-ab0c-be136373bf55
 
-<sub>Demo (2 minutes, made-up demo paper): from a study folder to a Nature-style paper, then chat edits in the editor.</sub>
+<sub>Version 2 demo (2 minutes, made-up data): add your files, fix the format, edit in the chat, find references and check every number.</sub>
 
 ![How PaperScriptor writes a paper: your materials go through six steps (outline, literature, sections, review, edit and fact check, package) to a LaTeX paper and PDF](docs/pipeline.png)
 
