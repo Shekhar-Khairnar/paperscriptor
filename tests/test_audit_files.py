@@ -236,7 +236,7 @@ def test_upload_write_failure_rolls_back():
         return real(src, dst)
     wproject.os.replace = replace
     try:
-        r = upload(pid, ("main.tex", b"new"), ("fig.png", b"new figure"), ("new/last.png", b"x"))
+        r = upload(pid, ("main.tex", DOC.replace("Text", "New").encode()), ("fig.png", b"new figure"), ("new/last.png", b"x"))
     finally:
         wproject.os.replace = real
     assert r.status_code == 409 and snapshot(run) == before, (r.text, names(run))
@@ -288,6 +288,67 @@ def test_set_main_is_a_version():
     with gzip.open(os.path.join(run, "paper", "main.synctex.gz"), "wt") as f:
         f.write("x")
     assert post(pid, "main", path="sub/main.tex").json()["pdf"] is False
+
+
+# ---------------------------------------------------------------- audit of ecfce42: one failed step changes nothing
+def everything(run):
+    out = {}
+    for d, _, files in os.walk(run):
+        for f in files:
+            if f == ".project.lock":              # made by the first change, holds nothing
+                continue
+            with open(os.path.join(d, f), "rb") as fh:
+                out[os.path.relpath(os.path.join(d, f), run)] = fh.read()
+    return out
+
+
+def test_failed_change_by_hand_leaves_nothing():
+    changes = (("file", dict(path="z.tex", text="New z.\n")), ("new", dict(path="new/a.tex")), ("delete", dict(path="z.tex")), ("delete", dict(path="sec")),
+               ("copy", dict(path="z.tex", new_path="copy/z.tex")), ("rename", dict(path="z.tex", new_path="moved/z.tex")),
+               ("rename", dict(path="sec", new_path="part")), ("main", dict(path="second.tex")))
+    real_commit, real_save = wproject._commit, wproject.save_state
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    def late(run, *a, **k):                       # the snapshot is written, then the state isn't
+        real_commit(run, *a, **k)
+        raise OSError(28, "No space left on device")
+    for what, body in changes:
+        for step, broken in (("_commit", full), ("_commit", late), ("save_state", full)):
+            pid, run = project({"second.tex": DOC, "sec/a.tex": "A\n", "sec/fig.png": b"picture"})
+            before = everything(run)
+            setattr(wproject, step, broken)
+            try:
+                r = post(pid, what, **body)
+            finally:
+                wproject._commit, wproject.save_state = real_commit, real_save
+            assert r.status_code == 409 and "nothing was changed" in r.json()["detail"], (what, step, r.status_code, r.text)
+            assert everything(run) == before, (what, body, step, set(everything(run)) ^ set(before))
+            r = post(pid, what, **body)
+            assert r.status_code == 200 and r.json()["version"] == 2, (what, r.text)
+
+
+# ---------------------------------------------------------------- the main file stays a complete document
+def test_upload_keeps_the_main_file_whole():
+    pid, run = project()
+    before = snapshot(run)
+    for name in ("main.tex", *(["MAIN.TEX"] if ONE_NAME else [])):
+        for data in (b"Just some text.\n", b"", DOC.replace("\\end{document}", "").encode()):
+            r = upload(pid, (name, data), ("fig.png", b"x"))
+            assert r.status_code in (400, 409, 422) and snapshot(run) == before, (name, data, r.status_code, r.text)
+
+
+def test_main_file_in_other_letters():
+    if not ONE_NAME:
+        return
+    pid, run = project({"sec/a.tex": "A\n"})
+    before = snapshot(run)
+    r = post(pid, "delete", path="MAIN.TEX")
+    assert r.status_code in (400, 409) and snapshot(run) == before, r.text
+    d = post(pid, "rename", path="MAIN.TEX", new_path="paper.tex").json()
+    assert d["main"] == "paper.tex" and names(run) == ["paper.tex", "sec/a.tex", "z.tex"], d
+    assert post(pid, "delete", path="SEC/A.TEX").status_code == 200 and "sec/a.tex" not in names(run)
 
 
 failed = []

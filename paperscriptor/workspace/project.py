@@ -19,7 +19,7 @@ from .merge import merge3, text_hash
 PID_RE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{8}$")
 TEXT_EXT = {".tex", ".bib", ".sty", ".cls", ".bst", ".txt", ".md", ".csv", ".tsv", ".json", ".cfg", ".def", ".clo",
             ".bbx", ".cbx", ".lbx", ".dtx", ".ins", ".ltx", ".tikz", ".yaml", ".yml", ".bbl", ".drawio"}
-BUILD_EXT = (".aux", ".log", ".out", ".blg", ".fls", ".fdb_latexmk", ".synctex.gz", ".toc", ".lof", ".lot", ".xdv",
+BUILD_EXT = (".aux", ".log", ".out", ".blg", ".brf", ".fls", ".fdb_latexmk", ".synctex.gz", ".toc", ".lof", ".lot", ".xdv",
              ".nav", ".snm", ".vrb", ".run.xml", ".bcf", ".tmp")
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"}
 MAX_TEXT = 2_000_000                 # larger text files are not versioned or edited
@@ -61,6 +61,17 @@ def _all_or_nothing(run: str, what: str, paths, results: dict | None = None):
         raise
 
 
+@contextlib.contextmanager
+def _by_hand(run: str, what: str, paths):
+    """_all_or_nothing for one change the author makes: a disk that is full or a file that is locked is told plainly."""
+    try:
+        with _all_or_nothing(run, what, paths):
+            yield
+    except OSError as e:
+        raise WorkspaceError(f"Couldn't finish {what} ({e.strerror or e}), so nothing was changed. Free some disk space or close "
+                             "programs that have the file open, then try again.", 409)
+
+
 # --------------------------------------------------------------------------- #
 # Paths and files
 # --------------------------------------------------------------------------- #
@@ -90,6 +101,17 @@ def safe_rel(rel: str) -> str:
 
 def _abs(run: str, rel: str) -> str:
     return os.path.join(_paper(run), *safe_rel(rel).split("/"))
+
+
+def _there(run: str, rel: str) -> str:
+    """rel as the disk spells it: on Windows and macOS MAIN.TEX is main.tex."""
+    rel = safe_rel(rel)
+    return journal.on_disk(_paper(run), rel) or rel
+
+
+def _inside(run: str, folder: str) -> list[str]:
+    """Every file in a folder of the project, also hidden ones."""
+    return [os.path.relpath(os.path.join(d, f), _paper(run)).replace("\\", "/") for d, _, files in os.walk(_abs(run, folder)) for f in files]
 
 
 def _ext(rel: str) -> str:
@@ -696,21 +718,23 @@ def restore_part(run: str, version: int, key: str, line: int = 0) -> dict:
         if (now and now != rel) or renamed:
             raise WorkspaceError(f"Only upper and lower case differ between {rel} and {now if now != rel else renamed[0]}"
                                  ", which are the same file on this computer. Rename the file in the Files pane.", 409)
-    if change.get("deleted"):
-        _write(_abs(run, rel), change["old"])
-    elif change.get("created"):
+    text = change["old"]
+    if change.get("created"):
         if rel == state["main"]:
             raise WorkspaceError("This file is the main file now, so it can't be removed.")
-        os.remove(_abs(run, rel))
-    else:
+    elif not change.get("deleted"):
         text = guards.revert(_read(_abs(run, rel)), change)
         if text is None:
             raise WorkspaceError("That part has changed since. Compare the versions again.", 409)
         _check_main(state, rel, text)
-        _write(_abs(run, rel), text)
-    n = _commit(run, state, f"Restored part of {rel} from version {version}")
-    _event(state, f"Brought back one part of {rel} from version {version} (saved as version {n}).", n)
-    save_state(run, state)
+    with _by_hand(run, f"restoring part of {rel}", [rel]):
+        if change.get("created"):
+            os.remove(_abs(run, rel))
+        else:
+            _write(_abs(run, rel), text)
+        n = _commit(run, state, f"Restored part of {rel} from version {version}")
+        _event(state, f"Brought back one part of {rel} from version {version} (saved as version {n}).", n)
+        save_state(run, state)
     return summary(run)
 
 
@@ -810,10 +834,11 @@ def save_file(run: str, rel: str, text: str, base: str | None = None, by: str = 
                              f"{MAX_TEXT / 1e6:g} MB, so it was not saved. Split it into smaller files.", 413)
     _check_main(state, rel, text)
     if current != text:
-        _write(path, text)
-        n = _commit(run, state, f"Edited {rel}")
-        _event(state, f"{by or 'You'} edited {rel} (version {n}).", n)
-        save_state(run, state)
+        with _by_hand(run, f"saving {rel}", [rel]):
+            _write(path, text)
+            n = _commit(run, state, f"Edited {rel}")
+            _event(state, f"{by or 'You'} edited {rel} (version {n}).", n)
+            save_state(run, state)
     return {**summary(run), "saved": {"path": rel, "text": text, "hash": text_hash(text)}}
 
 
@@ -837,10 +862,11 @@ def new_file(run: str, rel: str) -> dict:
     path = _abs(run, rel)
     if os.path.exists(path):
         raise WorkspaceError(f"'{rel}' already exists.")
-    _write(path, f"% {rel}\n" if rel.endswith(".tex") else diagrams.EMPTY if rel.lower().endswith(".drawio") else "")
-    n = _commit(run, state, f"Created {rel}")
-    _event(state, f"Created {rel} (version {n}).", n)
-    save_state(run, state)
+    with _by_hand(run, f"creating {rel}", [rel]):
+        _write(path, f"% {rel}\n" if rel.endswith(".tex") else diagrams.EMPTY if rel.lower().endswith(".drawio") else "")
+        n = _commit(run, state, f"Created {rel}")
+        _event(state, f"Created {rel} (version {n}).", n)
+        save_state(run, state)
     return summary(run)
 
 
@@ -848,7 +874,7 @@ def new_file(run: str, rel: str) -> dict:
 def delete_file(run: str, rel: str) -> dict:
     """Delete a file, or a folder with everything in it."""
     state = load_state(run)
-    rel = safe_rel(rel)
+    rel = _there(run, rel)
     path = _abs(run, rel)
     if rel == state["main"]:
         raise WorkspaceError("This is the main file. Choose another main file first.")
@@ -856,21 +882,25 @@ def delete_file(run: str, rel: str) -> dict:
         inside = [f["path"] for f in list_files(run) if f["path"].startswith(rel + "/")]
         if state["main"] in inside:
             raise WorkspaceError(f"The main file ({state['main']}) is in this folder. Move it or choose another main file first.")
-        try:
-            shutil.rmtree(path)
-        except OSError as e:
-            raise WorkspaceError(f"Couldn't delete all of {rel}: {e.strerror}. Close any program that has a file in it open.", 409)
         if not inside:  # an empty folder: nothing to keep a version of
+            with _by_hand(run, f"deleting {rel}", _inside(run, rel)):
+                shutil.rmtree(path)
             return summary(run)
+        paths = _inside(run, rel)
         what, lost = f"the folder {rel} ({len(inside)} file{'s' if len(inside) > 1 else ''})", not all(map(is_text, inside))
     elif os.path.isfile(path):
-        os.remove(path)
+        paths = [rel]
         what, lost = rel, not is_text(rel)
     else:
         raise WorkspaceError(f"'{rel}' doesn't exist.", 404)
-    n = _commit(run, state, f"Deleted {what}")
-    _event(state, f"Deleted {what} (version {n})." + (" Undo can't bring back non-text files." if lost else ""), n)
-    save_state(run, state)
+    with _by_hand(run, f"deleting {rel}", paths):
+        if os.path.isdir(path):
+            shutil.rmtree(path)
+        else:
+            os.remove(path)
+        n = _commit(run, state, f"Deleted {what}")
+        _event(state, f"Deleted {what} (version {n})." + (" Undo can't bring back non-text files." if lost else ""), n)
+        save_state(run, state)
     return summary(run)
 
 
@@ -886,17 +916,18 @@ def new_folder(run: str, rel: str) -> dict:
 @_locked
 def copy_file(run: str, rel: str, new_rel: str) -> dict:
     state = load_state(run)
-    rel, new_rel = safe_rel(rel), _new_path(new_rel)
+    rel, new_rel = _there(run, rel), _new_path(new_rel)
     src, dst = _abs(run, rel), _abs(run, new_rel)
     if not os.path.isfile(src):
         raise WorkspaceError(f"'{rel}' doesn't exist.", 404)
     if os.path.exists(dst):
         raise WorkspaceError(f"'{new_rel}' already exists.")
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
-    shutil.copy2(src, dst)
-    n = _commit(run, state, f"Copied {rel} to {new_rel}")
-    _event(state, f"Copied {rel} to {new_rel} (version {n}).", n)
-    save_state(run, state)
+    with _by_hand(run, f"copying {rel}", [new_rel]):
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(src, dst)
+        n = _commit(run, state, f"Copied {rel} to {new_rel}")
+        _event(state, f"Copied {rel} to {new_rel} (version {n}).", n)
+        save_state(run, state)
     return summary(run)
 
 
@@ -920,6 +951,8 @@ def upload(run: str, uploads: list[tuple[str, bytes]], folder: str = "") -> dict
             raise WorkspaceError(f"Two of the files would be saved as '{rel}', so nothing was uploaded.")
         if actual and not is_text(rel):
             replaced.append(rel)
+        if rel == state["main"]:
+            _check_main(state, rel, data.decode("utf-8", "replace"))
         files[rel] = data
     parents = {p[:i] for p in files for i, ch in enumerate(p) if ch == "/"}
     for parent in sorted(parents):
@@ -948,10 +981,11 @@ def set_main(run: str, rel: str) -> dict:
         raise WorkspaceError("Choose a .tex file.")
     rel = journal.on_disk(_paper(run), rel) or rel
     if rel != state["main"]:
-        _use_main(run, state, rel)
-        n = _commit(run, state, f"Main file: {rel}")
-        _event(state, f"Main file is now {rel} (version {n}).", n)
-        save_state(run, state)
+        with _by_hand(run, "choosing the main file", []):
+            _use_main(run, state, rel)
+            n = _commit(run, state, f"Main file: {rel}")
+            _event(state, f"Main file is now {rel} (version {n}).", n)
+            save_state(run, state)
     return summary(run)
 
 
@@ -1152,7 +1186,7 @@ def _seed_auto_edits(run: str, state: dict):
 def rename_file(run: str, rel: str, new_rel: str) -> dict:
     """Rename or move a file, or a folder with everything in it. The main file stays the main file."""
     state = load_state(run)
-    rel, new_rel = safe_rel(rel), _new_path(new_rel)
+    rel, new_rel = _there(run, rel), _new_path(new_rel)
     src, dst = _abs(run, rel), _abs(run, new_rel)
     folder = os.path.isdir(src)
     if not folder and not os.path.isfile(src):
@@ -1163,20 +1197,19 @@ def rename_file(run: str, rel: str, new_rel: str) -> dict:
         raise WorkspaceError("A folder can't be moved into itself.")
     if os.path.exists(dst) and not os.path.samefile(src, dst):  # the same file: only upper/lower case changes
         raise WorkspaceError(f"'{new_rel}' already exists.")
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
-    try:
-        os.replace(src, dst)
-    except OSError as e:
-        raise WorkspaceError(f"Couldn't move {rel}: {e.strerror}. Close any program that has it open.", 409)
-    if state["main"] == rel:
-        state["main"], state["compile"] = new_rel, None
-    elif folder and state["main"].startswith(rel + "/"):
-        state["main"], state["compile"] = new_rel + state["main"][len(rel):], None
-    if folder and not any(f["path"].startswith(new_rel + "/") for f in list_files(run)):
-        return summary(run)  # an empty folder: nothing to keep a version of
-    moved = posixpath.basename(rel) == posixpath.basename(new_rel)
-    what = f"{'Moved' if moved else 'Renamed'} {'the folder ' if folder else ''}{rel} to {new_rel}"
-    n = _commit(run, state, what)
-    _event(state, f"{what} (version {n}). References to it in other files were not changed.", n)
-    save_state(run, state)
+    here = _inside(run, rel) if folder else [rel]
+    with _by_hand(run, f"moving {rel}", [*here, *(new_rel + p[len(rel):] for p in here)]):
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        journal.patiently(os.replace, src, dst)
+        if state["main"] == rel:
+            state["main"], state["compile"] = new_rel, None
+        elif folder and state["main"].startswith(rel + "/"):
+            state["main"], state["compile"] = new_rel + state["main"][len(rel):], None
+        if folder and not any(f["path"].startswith(new_rel + "/") for f in list_files(run)):
+            return summary(run)  # an empty folder: nothing to keep a version of
+        moved = posixpath.basename(rel) == posixpath.basename(new_rel)
+        what = f"{'Moved' if moved else 'Renamed'} {'the folder ' if folder else ''}{rel} to {new_rel}"
+        n = _commit(run, state, what)
+        _event(state, f"{what} (version {n}). References to it in other files were not changed.", n)
+        save_state(run, state)
     return summary(run)
