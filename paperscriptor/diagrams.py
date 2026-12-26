@@ -331,6 +331,22 @@ class Layout:
                         if abs(o.v - n.v) < 22 and fits(n, o.v):
                             n.v = o.v
                             break
+        placed = [n for row in rows for n in row]                # no room: everything on that side moves out by the step
+        for n in placed:
+            near = [self.nodes[m] for m, _ in self.near[n.id] if m in inside]
+            if n.dummy or any(abs(o.v - n.v) < 0.5 for o in near):
+                continue
+            for o in sorted(near, key=lambda o: abs(o.v - n.v)):
+                step, before = o.v - n.v, [x.v for x in placed]
+                if abs(step) >= 22:
+                    break
+                for x in placed:
+                    if x is n or (x.v - o.v) * step > 0.5 * abs(step):
+                        x.v += step
+                if all(fits(x, x.v) for x in placed):
+                    break
+                for x, v in zip(placed, before):
+                    x.v = v
 
     def _along(self) -> None:
         self.channel: list[float] = []        # the middle of the space after each layer

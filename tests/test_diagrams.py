@@ -77,6 +77,11 @@ for name, spec in SPECS.items():
 made = layout(SPECS["chain"])
 assert len({n.v for n in made.nodes.values()}) == 1 and all(len(e.points) == 2 for e in made.edges), "a chain is a straight line"
 
+wide = {"nodes": [{"id": "n", "label": "Clinical note", "kind": "input"}, {"id": "v", "label": "Table of values", "kind": "input"}, {"id": "t", "label": "Text encoder", "group": "e"},
+                  {"id": "b", "label": "Table encoder", "group": "e"}, box("gate", kind="decision"), box("fusion")], "edges": arrows("n>t", "v>b", "t>fusion", "b>fusion", "gate>fusion")}
+made = layout(wide, False)
+assert all(len(e.points) == 2 for e in made.edges if e.a in "nv") and not crosses(made) and not made._collide(), "wide boxes side by side don't bend the arrows below them"
+
 # ---- the file: every box and arrow, sound XML, the author's part marked ----
 spec = {**SPECS["two streams"], "highlight": "s2"}
 spec["edges"][0]["label"] = "x < 3 & \"y\""
