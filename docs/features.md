@@ -116,6 +116,14 @@ leave it behind. **New figure** in the Evidence tab shows a preview while you ch
   text in the paper's size.
 - **Tables:** one or more measures, mean ± spread, the best value in bold. Values that the repeated runs can't tell
   apart are bold together.
+- **One unit:** 0.92 (fraction) and 80 (percent) are drawn, averaged and ranked as 92% and 80%, and seconds go with
+  milliseconds. Units that don't go together are refused with their names.
+- **Which way is better** is read from the measure's name (F1: higher, error rate or latency: lower). When the name
+  doesn't say it, nothing is bold and no claim is judged until you choose it under **Better** in the same panel. The
+  choice counts for the whole project, also for claims such as "outperforms".
+- **Captions:** your words are plain text, so `95% recall & precision` works as typed; LaTeX commands and `$math$`
+  stay. The sentence the app adds ("Error bars are ...") follows the figure when you choose another chart, and your own
+  words stay.
 - **A rerun updates everything.** Refresh a results file, and the text, the tables and the figures change in one step
   and one Undo.
 
@@ -282,5 +290,8 @@ Works with any LaTeX project, including Overleaf downloads.
   It is tried on a copy and kept only when the PDF gets better. New papers get this at the end of writing; for other
   papers run `paperscriptor fix`. No model is used, and numbers and words never change.
 - Every version of the whole project is saved with the results it used: restoring a version brings back both.
-  A change cut short by a crash or power loss is rolled back the next time the project opens. Export a `.zip`
-  for Overleaf any time.
+  A change cut short by a crash or power loss is rolled back the next time the project opens.
+- **Export a `.zip`** for Overleaf any time. Figures and tables from your results are made again for it. When one can't
+  be made, the export says which and why, and you choose whether to go on.
+- **Unsaved text is saved when you leave a paper**, also with the browser's Back button. If it can't be saved, you are
+  asked first.

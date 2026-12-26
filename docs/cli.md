@@ -32,7 +32,8 @@ paperscriptor gaps last --no-model       # only what the results show: missing r
 paperscriptor fix last                   # fix what needs no model: wide figures, hidden characters, missing packages, changed margins
 paperscriptor undo last
 paperscriptor restore last 4                                   # version 4: its text and its results
-paperscriptor export last -o paper.zip
+paperscriptor export last -o paper.zip   # figures and tables from the results are made again for it
+paperscriptor export last --anyway       # also when one of them can't be made
 ```
 
 `compile` first draws the figures and tables that come from your results (see [Features](features.md)).
@@ -62,6 +63,7 @@ See [configuration](configuration.md) for what each network mode allows.
 paperscriptor evidence last import results.csv --mapping mapping.json --confirm   # keep results as evidence
 paperscriptor evidence last import rerun.csv --name results.csv       # new results: shows what changed
 paperscriptor evidence last show results.csv                          # every value and where it is
+paperscriptor evidence last better error_rate lower                   # or higher, neither, auto (what its name says)
 paperscriptor verify last                                             # check the paper's numbers against them
 paperscriptor verify last --strict --format json                      # for scripts: exit code 1 on any finding
 ```

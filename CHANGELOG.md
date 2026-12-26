@@ -21,6 +21,12 @@ rules, figures, sources, missing experiments. It also draws figures from your re
 - Diagrams of a method or a pipeline from a chat request. They are draw.io files: **Edit in draw.io** opens them in
   the browser, and the paper follows.
 
+- Results in different units (0.92 and 80%) are compared in one unit, or refused when the units don't go together.
+- Which value is the best follows the measure: a lower error rate wins. For a measure whose name doesn't say it,
+  nothing is called the best until you choose.
+- Captions can contain `%`, `&` and `_` as typed, and the sentence about error bars follows the chart you choose.
+- The exported `.zip` always has the current figures and tables, also when the paper wasn't compiled.
+
 ### Is the claim true?
 
 - A difference between two results is tested over your seeds, folds or runs, and a claim the runs can't support is
@@ -38,6 +44,7 @@ rules, figures, sources, missing experiments. It also draws figures from your re
 - New **Reviews** tab: paste the reviews, and each point gets its reply and its change in the paper. A reply that
   claims a change, a number or an experiment that isn't there is flagged.
 - The model that writes a reply is told which results are missing and which differences your runs settle.
+- A reply that arrives after the reviews were cleared is never put under another reviewer's point.
 
 ### Format
 
@@ -65,7 +72,10 @@ rules, figures, sources, missing experiments. It also draws figures from your re
 - **Reject** on a moved file moves it back. A new or moved file you edited since is never removed.
 - **Bring back** restores the change you see, or says that the files changed since.
 - Restoring a version after a rename that changed only upper and lower case no longer removes the file.
-- An upload is saved completely or not at all.
+- An upload is saved completely or not at all, and so is every other change: saving, renaming, moving, copying and
+  deleting. When the disk is full, the files and the version history stay as they were.
+- The browser's Back and Forward save your text first, and ask when it can't be saved.
+- An upload can't replace the main file with an incomplete one, and `MAIN.TEX` is the main file too on Windows.
 - Saving a file that someone renamed or deleted meanwhile asks first, and keeps your draft. Text over 2 MB is refused
   instead of being left out of the history.
 - Choosing another main file is a version of its own.
