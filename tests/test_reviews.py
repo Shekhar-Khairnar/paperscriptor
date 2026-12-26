@@ -181,6 +181,30 @@ REPLIES.append("I have no answer.")
 r = c.post(f"{url}/{seeds}/answer", json={"model": "x/y", "api_key": "k"})
 assert r.status_code == 502 and "wrote no reply" in r.json()["detail"] and reviews.view(run)["points"][2]["reply"]
 
+# ---- an answer about a result that nobody has, and about a difference the runs don't settle ----
+rows = [f"{m},{d},test,{i},f1,{v + e:.3f}" for m, d, v in (("baseline", "notes", .78), ("fusion", "notes", .82), ("late fusion", "notes", .796),
+        ("baseline", "letters", .741), ("fusion", "letters", .752)) for i, e in enumerate((.02, -.01, 0, -.02, .01) if m == "fusion" else (-.01, .02, .01, 0, -.02), 1)]
+other = project("model,dataset,split,seed,metric,value\n" + "\n".join(rows) + "\n")
+ourl = f"/api/projects/{os.path.basename(other)}/reviews"
+got = reviews.add(other, "Reviewer 1\n1. Late fusion is reported only on the notes dataset. Please add the letters dataset.\n2. Is the gain of fusion over the baseline on letters real?")
+late, gain = [p["id"] for p in got["points"]]
+FALSE = "The letters-dataset late-fusion result is now reported in Table 1. The requested comparison is included."      # what a real model wrote
+SPEC = "tables/main.table.json\n<<<<<<< SEARCH\n=======\n" + json.dumps({"measures": ["f1"], "rows": "model", "columns": "dataset"}) + "\n>>>>>>> REPLACE\n"
+REPLIES.append(f"REPLY TO REVIEWER:\n{FALSE}\nEND OF REPLY\n\nmain.tex\n<<<<<<< SEARCH\nan F1 of 0.822.\n=======\nan F1 of 0.820.\n\\begin{{table}}\n\\input{{tables/main}}\n"
+               f"\\caption{{x}}\n\\end{{table}}\n>>>>>>> REPLACE\n\n{SPEC}")
+p = c.post(f"{ourl}/{late}/answer", json={"model": "x/y", "api_key": "k"}).json()["reviews"]["points"][0]
+assert "NOT RUN: there is no result for late fusion on letters." in SEEN[-1], SEEN[-1][-3000:]
+assert p["status"] == "check" and "nothing for late fusion on letters" in p["problems"][0]["what"], p
+assert p["places"] == ["Results"], p                                             # never the name of a .json file
+for said, wrong in (("Late fusion has no result on the letters dataset.", 0), ("We report late fusion on notes and letters.", 1), ("Late fusion was only run on notes.", 0),
+                    ("Fusion reaches 0.752 on letters, and late fusion 0.796 on notes.", 0), ("On letters, fusion is better than late fusion.", 1)):
+    p = c.put(f"{ourl}/{late}", json={"reply": said}).json()["points"][0]
+    assert sum("have nothing for" in x["what"] for x in p["problems"]) == wrong, (said, p["problems"])
+REPLIES.append("REPLY TO REVIEWER:\nThe runs do not settle it.\nEND OF REPLY")
+c.post(f"{ourl}/{gain}/answer", json={"model": "x/y", "api_key": "k"})
+fact = next(x for x in SEEN[-1].split("\n") if "baseline and fusion on letters" in x)
+assert "over 5 seeds, 95% interval" in fact and "do NOT settle" in fact and "on notes, F1" not in SEEN[-1], fact
+
 # ---- the letter ----
 md = c.get(f"{url}/letter").text
 assert md.startswith("# Response to the reviews of \"Fusion of Notes\"") and md.index("## Reviewer AbCd") < md.index("## Reviewer 2")

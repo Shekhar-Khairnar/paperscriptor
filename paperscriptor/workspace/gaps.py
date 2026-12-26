@@ -167,6 +167,45 @@ def _in_grid(g: Grid, named) -> list[dict]:
     return out
 
 
+def _datasets(g: Grid, model: str) -> set:
+    return {o["dims"].get("dataset") for row in g.cells[model].values() for found in row.values() for o in found}
+
+
+def absent(grids: list[Grid], models: set, datasets: set) -> list[tuple[str, str]]:
+    """The (model, dataset) pairs of these that no results file has a result for."""
+    out = []
+    for m in sorted(models):
+        own = [g for g in grids if m in g.cells]
+        out += [(m, d) for d in sorted(datasets) if own and not any(d in _datasets(g, m) for g in own)]
+    return out
+
+
+def facts(grids: list[Grid], models: set, datasets: set) -> list[str]:
+    """What the results do and don't say about these models and datasets (all of them when none is named), for a prompt:
+    what was never run, and which differences the repeated runs settle."""
+    missing, tests = [], []
+    for g in grids:
+        every = {d for m in g.cells for d in _datasets(g, m) if _known(d)}
+        for m in g.cells:
+            if gone := [d for _, d in absent(grids, {m}, every)]:
+                missing.append(f"NOT RUN: there is no result for {m} on {_and(gone)}.")
+        for at in g.conditions:
+            if datasets and "dataset" in g.where and at[g.where.index("dataset")] not in datasets:
+                continue
+            here = [m for m in g.cells if at in g.cells[m]]
+            for i, a in enumerate(here):
+                for b in here[i + 1:]:
+                    if len(models) > 1 and not {a, b} <= models or len(models) == 1 and not models & {a, b}:
+                        continue
+                    for metric in g.cells[a][at]:
+                        pools = [variation.pool(g.cells[m][at].get(metric, [])) for m in (a, b)]
+                        verdict = variation.compare(pools[0], pools[1]) if pools[0] and pools[1] else None
+                        if verdict and verdict.calculation:
+                            tests.append(f"{a} and {b} on {g.label(at)}, {charts.pretty(metric)}: {verdict.calculation}. "
+                                         + ("The runs show a difference." if verdict.real else "The runs do NOT settle which is better."))
+    return missing[:20] + tests[:12]
+
+
 def _in_repeats(g: Grid, named) -> list[dict]:
     """Too few repeated runs to tell a difference from chance."""
     file, models = g.source["display_name"], [m for m in g.cells if named(m)]
