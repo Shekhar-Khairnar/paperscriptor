@@ -44,6 +44,7 @@ REASON_TEXT = {
     "approximate_without_tolerance": "approximate wording; the value doesn't match at the precision shown",
     "unit_mismatch": "the units don't match",
     "comparison_needs_context": "the comparison names no clear pair of models and one measure",
+    "direction_unknown": "for this measure the app doesn't know if a high or a low value is better; say it under New figure",
     "significance_without_test": "significance is claimed but your results have no test",
     "nonpositive_baseline": "a relative change needs a positive baseline",
     "value_mismatch": "your results give a different value",
@@ -71,7 +72,8 @@ def manuscript_revision(files: dict) -> str:
 def evidence_version(store) -> str:
     if store is None:
         return "none"
-    return _hash(f"{s['id']}={s['active_snapshot_id']}" for s in store.list_sources())
+    said = evidence.measures.own(store.dir)
+    return _hash([f"{s['id']}={s['active_snapshot_id']}" for s in store.list_sources()] + [f"{m}: {b} is better" for m, b in sorted(said.items())])
 
 
 def _report_path(run: str) -> str:

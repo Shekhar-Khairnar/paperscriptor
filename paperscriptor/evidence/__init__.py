@@ -5,6 +5,7 @@ the manuscript that rely on them. One SQLite database per project, outside the e
 - ingestion.py  CSV / TSV / JSON parsing into observations, with exact locations
 - mapping.py    which column is the dataset, model, metric...; guessing a mapping; logical keys
 - store.py      the project store: sources, snapshots, observations, excerpts; diffs between snapshots
+- measures.py   what a measure's numbers mean: units that go together, and which way is better
 - capture.py    turning a run's input documents into snapshots (web app and CLI)
 - experiments.py  experiment runs exported from a tracker (W&B first) as one results source, with checkpoint rules
 """

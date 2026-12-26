@@ -17,10 +17,11 @@ from dataclasses import replace
 from typing import Any
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
+from ..evidence import measures as meaning
 from ..evidence.mapping import INAPPLICABLE, UNKNOWN
 from . import variation
 
-ALIASES_VERSION = 3
+ALIASES_VERSION = 4
 FORMULA_VERSION = 2
 
 # phrase -> metric names it can mean (only those present in the evidence count)
@@ -50,7 +51,6 @@ METRIC_ALIASES = [
     (r"\bmrr\b|mean reciprocal rank", ("mrr",)),
     (r"\bspecificity\b", ("specificity",)),
 ]
-LOWER_IS_BETTER = {"mae", "rmse", "mse", "loss", "perplexity", "ppl", "wer", "cer", "latency", "latency_ms"}
 COUNT_NOUNS = {"fold": "folds", "folds": "folds", "seed": "seeds", "seeds": "seeds", "run": "runs", "runs": "runs",
                "repetition": "repetitions", "repetitions": "repetitions"}
 _COUNT_AFTER = re.compile(r"[- ]?(fold|folds|seeds?|runs?|repetitions?)\b", re.I)
@@ -240,8 +240,14 @@ class Evidence:
             dims = {k: v for k, v in out.one["dims"].items() if k != "metric"}
             same = [o for o in self.obs if variation.spread_of(o["metric"]) == metric and o["decimal_value"] is not None
                     and {k: v for k, v in o["dims"].items() if k != "metric"} == dims]
-            out.spread = float(same[0]["decimal_value"]) if len(same) == 1 else None
+            try:
+                out.spread = meaning.spread(same[0], out.one) if len(same) == 1 else None
+            except meaning.UnitError:
+                out.spread = None
         return out
+
+    def better(self, metric: str) -> str:
+        return meaning.better(metric, self.obs)
 
 
 def _ordered_values(hits: list) -> list:
@@ -274,6 +280,7 @@ def _context_for(ev: Evidence, unit, index: int, same_metric: list) -> tuple[dic
 
 
 def _evidence_ref(o: dict) -> dict:
+    o = o.get("original", o)      # as the results file has it, not as it was converted for a comparison
     ref = {"observation_id": o["id"], "snapshot_id": o["snapshot_id"], "source_id": o.get("source_id"),
            "value": o["raw_value"], "decimal": o["decimal_value"], "unit": o["unit"], "dims": o["dims"]}
     if o.get("pointer"):
@@ -355,7 +362,7 @@ def _compare_runs(n, runs: list) -> dict:
         return _compare_value(n, dict(runs[0], decimal_value=str(value)))[0] == "direct"
     count, avg = variation.repeats_word(runs), variation.mean(runs)
     values = [num(o["decimal_value"]) for o in runs]
-    best = min(values) if runs[0]["metric"].lower() in LOWER_IS_BETTER else max(values)
+    better = meaning.better(runs[0]["metric"], runs)
     out: dict[str, Any] = {"evidence": [_evidence_ref(o) for o in runs[:20]], "calculation": {
         "operation": "mean", "operands": [o["id"] for o in runs], "formula_version": FORMULA_VERSION,
         "expression": f"mean of {count} = {avg:f}", "result": f"{avg:f}"}}
@@ -363,7 +370,7 @@ def _compare_runs(n, runs: list) -> dict:
         return dict(out, status="derived", reason="mean_of_runs")
     if fits(variation.middle(runs)):
         return dict(out, status="derived", reason="median_of_runs")
-    if fits(best):
+    if better != "higher" and fits(min(values)) or better != "lower" and fits(max(values)):
         return dict(out, status="review", reason="best_of_runs", message=f"This is the best of {count}, not their mean ({avg:f}). "
                     "Report the mean, or say that it is the best run.")
     return dict(out, status="review", reason="not_mean_of_runs", message=f"The mean of {count} is {avg:f}. Say what this number is.")
@@ -557,13 +564,20 @@ def _comparisons(unit, ev: Evidence, mentions: list, deltas: list, files: dict, 
     else:
         claim = None
     resolved: Any = None
+    clash = False                 # the two results are in units that can't be compared
     refs: list = []
     verdict: variation.Verdict | None = None
     if pair and len(metrics) == 1 and len(next(iter(metrics))) == 1:
         metric = next(iter(metrics))[0]
         context, _ = _context_for(ev, unit, 0, [None])
         context.pop("model", None)
-        left, right = (ev.pool(metric, ev.candidates(metric, dict(context, model={name}))) for name in pair)
+        found = [ev.candidates(metric, dict(context, model={name})) for name in pair]
+        try:
+            both = meaning.common([*found[0], *found[1]])
+            left, right = ev.pool(metric, both[:len(found[0])]), ev.pool(metric, both[len(found[0]):])
+        except meaning.UnitError:
+            left = right = None
+            clash = True
         if left and right:
             a, b = left.value, right.value
             if a and b and a["decimal_value"] is not None and b["decimal_value"] is not None:
@@ -577,11 +591,13 @@ def _comparisons(unit, ev: Evidence, mentions: list, deltas: list, files: dict, 
     if claim is not None:
         claim["context"] = ctx
         if not resolved:
-            claim.update(status="review", reason="comparison_needs_context")
+            claim.update(status="review", reason="unit_mismatch" if clash else "comparison_needs_context")
+        elif claim["reported"]["direction"] in ("better", "worse") and not ev.better(resolved[0]):
+            claim.update(status="review", reason="direction_unknown", evidence=refs)
         else:
             metric, a, b = resolved
             va, vb = num(a["decimal_value"]), num(b["decimal_value"])
-            lower_better = metric.lower() in LOWER_IS_BETTER
+            lower_better = ev.better(metric) == "lower"
             kind = claim["reported"]["direction"]
             if kind in ("higher", "lower"):
                 holds = va > vb if kind == "higher" else va < vb
@@ -591,7 +607,7 @@ def _comparisons(unit, ev: Evidence, mentions: list, deltas: list, files: dict, 
             claim["evidence"] = refs
             claim["calculation"] = {"operation": "compare", "operands": [a["id"], b["id"]], "formula_version":
                                     FORMULA_VERSION, "expression": f"{pair[0]} {a['decimal_value']} vs {pair[1]} "
-                                    f"{b['decimal_value']} ({'lower' if lower_better else 'higher'} is better)"}
+                                    f"{b['decimal_value']}" + (f" ({ev.better(metric)} is better)" if ev.better(metric) else "")}
             claim.update(status="derived" if holds else "contradicted",
                          reason="comparison_supported" if holds else "comparison_contradicted")
             if verdict and holds:
@@ -613,7 +629,7 @@ def _comparisons(unit, ev: Evidence, mentions: list, deltas: list, files: dict, 
             d.update(status="review", reason="attributed_result")
             continue
         if not resolved:
-            d.update(status="review", reason="comparison_needs_context")
+            d.update(status="review", reason="unit_mismatch" if clash else "comparison_needs_context")
             continue
         metric, a, b = resolved
         va, vb = num(a["decimal_value"]), num(b["decimal_value"])

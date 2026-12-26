@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable
 
 from .. import locking
-from . import schema
+from . import measures, schema
 from .ingestion import PARSER_VERSION, TABLE_FORMATS, decode, format_of, parse
 from .mapping import Mapping, guess_mapping, logical_key
 
@@ -317,7 +317,9 @@ class EvidenceStore:
         if key:
             sql += " AND o.logical_key = ?"
             args.append(key)
-        return self._query(sql + " ORDER BY o.snapshot_id, o.record, o.metric", args)
+        found = self._query(sql + " ORDER BY o.snapshot_id, o.record, o.metric", args)
+        said = measures.own(self.dir)
+        return [{**o, "better": said[o["metric"]]} if o["metric"] in said else o for o in found] if said else found
 
     def resolve(self, key: str) -> dict:
         """The active observation for a logical key. Several rows with the same identity are ambiguous: all are listed

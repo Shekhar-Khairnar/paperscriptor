@@ -571,6 +571,9 @@ def fix(run: str, ids: list[str] | None = None) -> dict:
         for path in [p["file"] for p in chosen if p["kind"] == "table" and p["file"] in new]:
             now[path] = new[path]
             done.append(f"{path} written again from the results")
+    if about := {p["about"] for p in chosen if p["kind"] == "live_caption"}:
+        now |= live.captions(now, live.Results(run), about)
+        done += [f"caption of {live.out_of(p)} written again" for p in sorted(about)]
 
     def compiled(new):
         return compile_staged(run, main, {rel: text for rel, text in new.items() if text != texts.get(rel)}, name=FIX_DIR)

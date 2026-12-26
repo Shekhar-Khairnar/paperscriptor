@@ -334,11 +334,13 @@ def _replaced(prop: dict, patches: list, files: dict) -> dict:
 
 
 def _new_texts(run: str, prop: dict, patches: list, files: dict, store) -> dict:
-    """The accepted replacements, and the tables written from the results as the new results give them."""
+    """The accepted replacements, and the tables and captions written from the results as the new results give them."""
     after = [o for o in store.observations() if o["source_id"] != prop["source_id"]] + store.observations(snapshot_id=prop["new_snapshot"])
     specs = {p: t for p, t in wsp._snapshot(run).items() if wlive.kind_of(p) == "table"}
     made = wlive.written({**specs, **files}, wlive.Results(run, after))[0] if specs else {}
-    return {**_replaced(prop, patches, files), **{p: t for p, t in made.items() if p in files}}
+    texts = {**_replaced(prop, patches, files), **{p: t for p, t in made.items() if p in files}}
+    said = wlive.captions({**wsp._snapshot(run), **texts}, wlive.Results(run, after))
+    return {**texts, **{p: t for p, t in said.items() if p in files}}
 
 
 def _still_current(run: str, prop: dict, store) -> dict:

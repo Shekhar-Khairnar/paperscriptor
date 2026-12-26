@@ -40,7 +40,6 @@ ORIGINALS_DIR = "experiments"
 STATES = ("finished", "running", "crashed", "failed", "killed", "pending")
 SPLIT_WORDS = {"val": "validation", "valid": "validation", "validation": "validation", "dev": "validation",
                "test": "test", "train": "train", "training": "train"}
-LOWER_IS_BETTER = re.compile(r"loss|error|err\b|mae|mse|rmse|wer|cer|perplexity|ppl|latency|time", re.I)
 STEP_COLUMNS = ("_step", "step", "global_step", "trainer/global_step")
 RUN_COLUMNS = ("run_id", "run", "id", "run_name", "name")
 NOT_METRICS = {"_step", "_runtime", "_timestamp", "epoch", "step", "global_step", "trainer/global_step", "lr",

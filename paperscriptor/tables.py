@@ -5,7 +5,8 @@ with \\input). Like a figure (charts.py) it says what to show and never the numb
 
     {"measures": ["f1", "recall"], "rows": "model", "columns": "dataset", "where": {"split": "test"}}
 
-The best value of each column is bold, and so is every value that the repeated runs can't tell apart from it."""
+The best value of each column is bold, and so is every value that the repeated runs can't tell apart from it. A measure that
+is neither known as "higher is better" nor as "lower is better" gets no bold value and no arrow."""
 
 import hashlib
 import re
@@ -13,8 +14,8 @@ from dataclasses import dataclass
 
 from . import charts
 from .charts import Row, SpecError
+from .evidence import measures as meaning
 from .verification import variation
-from .verification.numerical import LOWER_IS_BETTER
 
 KEYS = {"measures", "rows", "columns", "where", "order", "names", "percent", "decimals", "best", "spread", "results"}
 _HEAD = re.compile(r"% Written by PaperScriptor from (\S+) \((\w+)\)\. Change that file, not this one\.\n")
@@ -43,6 +44,30 @@ def escape(text: str) -> str:
     return "".join(_CHARS.get(c, c) for c in text)
 
 
+_TEX = re.compile(r"\\(?:[A-Za-z]*(?:cite|ref)[A-Za-z]*|label|url|href)\*?(?:\[[^\]]*\])*\{[^{}]*\}|\\[A-Za-z]+\*?|\\.|(?<!\\)\$(?=\S)(?:\\.|[^$\\])*(?<=\S)\$(?!\d)", re.S)
+
+
+def caption(text: str) -> str:
+    """An author's caption as LaTeX. Commands (\\emph{...}, \\cite{...}, \\%) and math ($F_1$) stay; every other special
+    character is plain text: "95% recall & precision"."""
+    text = " ".join(text.split())
+    if not _TEX.search(text):
+        return escape(text)
+    depth = 0
+    for c in re.sub(r"\\.", "", text):
+        depth += (c == "{") - (c == "}")
+        if depth < 0:
+            break
+    if depth:
+        raise SpecError("A brace in the caption has no partner. Close it, or write \\{ for the character.")
+    out, at = [], 0
+    for m in [*_TEX.finditer(text), None]:
+        plain = text[at:m.start() if m else len(text)]
+        out.append("".join(c if c in "{}" else _CHARS.get(c, c) for c in plain) + (m.group(0) if m else ""))
+        at = m.end() if m else at
+    return "".join(out)
+
+
 def make(spec: dict, observations: list[dict]) -> Table:
     spec = charts.checked(spec, KEYS)
     names, where = spec.get("names") or {}, spec.get("where") or {}
@@ -60,16 +85,18 @@ def make(spec: dict, observations: list[dict]) -> Table:
     rows = [v for v in rows if any(k[0] == v for k in at)]
     groups = [v for v in charts.values_of(observations, col_dim) if any(k[1] == v for k in at)] if col_dim else [""]
     columns = [(g, m) for g in groups for m in measures if any((r, g, m) in at for r in rows)]
-    scale = {m: charts.scale_of(observations, m, spec.get("percent")) for m in measures}
+    scale = {m: charts.scale_of(data, m, spec.get("percent")) for m in measures}
     places = {}
     for m in measures:
         found = [r.value * scale[m] for r in data if r.at["measure"] == m]
         places[m] = spec["decimals"] if isinstance(spec.get("decimals"), int) else charts._decimals(found, scale[m])
 
+    way = {m: meaning.better(m, observations) for m in measures}
+
     def head(m: str) -> str:
-        unit = charts.unit_of(observations, m, scale[m])
+        unit = charts.unit_of(data, m, scale[m])
         name = charts.pretty(m, names)
-        return name + (f" ({unit})" if unit and unit not in name else "") + (" ↓" if m in LOWER_IS_BETTER else " ↑")
+        return name + (f" ({unit})" if unit and unit not in name else "") + {"lower": " ↓", "higher": " ↑"}.get(way[m], "")
     if col_dim and len(measures) > 1:
         heads = [[("", 1)] + [(charts.pretty(g, names), sum(c[0] == g for c in columns)) for g in groups],
                  [(charts.pretty(row_dim, names), 1)] + [(head(m), 1) for _, m in columns]]
@@ -77,7 +104,7 @@ def make(spec: dict, observations: list[dict]) -> Table:
         heads = [[(charts.pretty(row_dim, names), 1)] + [(charts.pretty(g, names), 1) for g, _ in columns]]
     else:
         heads = [[(charts.pretty(row_dim, names), 1)] + [(head(m), 1) for _, m in columns]]
-    winners = {c: _winners({r: at[(r, c[0], c[1])] for r in rows if (r, c[0], c[1]) in at}, c[1]) for c in columns} if best else {}
+    winners = {c: _winners({r: at[(r, c[0], c[1])] for r in rows if (r, c[0], c[1]) in at}, way[c[1]]) for c in columns} if best else {}
     body = []
     for r in rows:
         line = [{"text": charts.pretty(r, names), "best": False}]
@@ -88,14 +115,14 @@ def make(spec: dict, observations: list[dict]) -> Table:
                 text += f" ± {cell.spread * scale[c[1]]:.{places[c[1]]}f}"
             line.append({"text": text, "best": r in winners.get(c, ())})
         body.append(line)
-    return Table(heads, body, _note(data, measures, bool(col_dim) and len(measures) == 1, head, bool(best), spec.get("spread", True)))
+    return Table(heads, body, _note(data, measures, bool(col_dim) and len(measures) == 1, head, way, bool(best) and any(way.values()), spec.get("spread", True)))
 
 
-def _winners(column: dict[str, Row], measure: str) -> set[str]:
+def _winners(column: dict[str, Row], better: str) -> set[str]:
     """The best row, and the rows its repeated runs can't be told apart from."""
-    if len(column) < 2:
+    if len(column) < 2 or not better:
         return set()
-    top = (min if measure in LOWER_IS_BETTER else max)(column, key=lambda r: column[r].value)
+    top = (min if better == "lower" else max)(column, key=lambda r: column[r].value)
     out = {r for r in column if column[r].value == column[top].value}
     for r, row in column.items():
         a, b = column[top].pool, row.pool
@@ -106,10 +133,11 @@ def _winners(column: dict[str, Row], measure: str) -> set[str]:
     return set() if len(out) == len(column) else out
 
 
-def _note(data: list[Row], measures: list[str], name_measure: bool, head, best: bool, spread: bool) -> str:
+def _note(data: list[Row], measures: list[str], name_measure: bool, head, way: dict, best: bool, spread: bool) -> str:
     parts = []
     if name_measure:
-        parts.append(f"{escape(re.sub(' [↑↓]$', '', head(measures[0])))}, {'lower' if measures[0] in LOWER_IS_BETTER else 'higher'} is better.")
+        said = f", {way[measures[0]]} is better" if way[measures[0]] else ""
+        parts.append(f"{escape(re.sub(' [↑↓]$', '', head(measures[0])))}{said}.")
     runs = sorted({len(r.values) for r in data if len(r.values) > 1})
     if spread and any(r.spread is not None for r in data):
         kinds = {variation.repeats_word(r.pool.runs).split()[-1] for r in data if r.pool and len(r.values) > 1}

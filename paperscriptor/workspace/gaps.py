@@ -16,6 +16,7 @@ from collections import Counter
 from typing import Any
 
 from .. import charts, evidence, journal, llm, locking
+from ..evidence import measures as meaning
 from ..evidence.ingestion import format_of
 from ..evidence.mapping import CORE_DIMENSIONS, INAPPLICABLE, UNKNOWN
 from ..verification import gate, variation
@@ -198,7 +199,12 @@ def facts(grids: list[Grid], models: set, datasets: set) -> list[str]:
                     if len(models) > 1 and not {a, b} <= models or len(models) == 1 and not models & {a, b}:
                         continue
                     for metric in g.cells[a][at]:
-                        pools = [variation.pool(g.cells[m][at].get(metric, [])) for m in (a, b)]
+                        one, two = (g.cells[m][at].get(metric, []) for m in (a, b))
+                        try:
+                            both = meaning.common([*one, *two])
+                        except meaning.UnitError:
+                            continue
+                        pools = [variation.pool(both[:len(one)]), variation.pool(both[len(one):])]
                         verdict = variation.compare(pools[0], pools[1]) if pools[0] and pools[1] else None
                         if verdict and verdict.calculation:
                             tests.append(f"{a} and {b} on {g.label(at)}, {charts.pretty(metric)}: {verdict.calculation}. "

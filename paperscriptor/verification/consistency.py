@@ -25,15 +25,15 @@ import os
 import re
 from decimal import Decimal
 
+from ..evidence import measures as meaning
 from .extract import NUMBER_WORDS, Scan, _group_end, blank_latex, blank_latex_comments_only
-from .numerical import (LOWER_IS_BETTER, SPLIT_ALIASES, Evidence, _evidence_ref, check_scan, dec, norm, num, show,
+from .numerical import (SPLIT_ALIASES, Evidence, _evidence_ref, check_scan, dec, norm, num, show,
                         utf16_len)
 
 CONSISTENCY_VERSION = 1
-HIGHER_IS_BETTER = {"accuracy", "acc", "f1", "f1_score", "macro_f1", "micro_f1", "precision", "recall", "sensitivity",
-                    "tpr", "auc", "auroc", "roc_auc", "bleu", "rouge_l", "em", "exact_match", "throughput",
-                    "specificity", "iou", "miou", "jaccard", "dice", "ndcg", "mrr"}
-_BOUNDED = HIGHER_IS_BETTER - {"bleu", "throughput"}
+_BOUNDED = {"accuracy", "acc", "f1", "f1_score", "macro_f1", "micro_f1", "precision", "recall", "sensitivity",
+            "tpr", "auc", "auroc", "roc_auc", "rouge_l", "em", "exact_match", "specificity", "iou", "miou", "jaccard", "dice",
+            "ndcg", "mrr"}
 SUMMARY_SECTIONS = ("abstract", "introduction", "conclusion", "conclusions", "discussion", "summary", "front matter")
 _DECIDED = ("direct", "derived", "contradicted")
 
@@ -112,7 +112,8 @@ def _is_summary(section: str) -> bool:
 # ---------------------------------------------------------------- anchors and findings
 
 class _Ctx:
-    def __init__(self, scan: Scan, claims: list):
+    def __init__(self, scan: Scan, claims: list, obs: list):
+        self.obs = obs                # the results, which carry the author's word on what is better
         self.scan = scan
         self.sections = Sections(scan)
         self.by_path: dict = {}
@@ -689,13 +690,15 @@ def metric_name(m: str) -> str:
     return _ACRONYMS.get(str(m).lower(), str(m).replace("_", " "))
 
 
-def _direction(names) -> str:
-    keys = {norm(n).replace(" ", "_") for n in names}
-    if keys & LOWER_IS_BETTER:
-        return "lower"
-    if keys & HIGHER_IS_BETTER:
-        return "higher"
-    return ""
+def _direction(names, obs: list) -> str:
+    """Which way is better for a measure with one of these names; "" when they don't agree or nobody knows."""
+    known = {d for d in (meaning.better(n, obs) for n in names) if d}
+    return known.pop() if len(known) == 1 else ""
+
+
+def _as_given(o: dict) -> str:
+    """A value as the author wrote it, with its unit when it was converted."""
+    return f"{o['raw_value']} {o['original']['unit'] or ''}".strip() if "original" in o else o["raw_value"]
 
 
 def _metric_before(text: str, pos: int, window: int = 60):
@@ -719,7 +722,7 @@ def _directions(cx: _Ctx) -> None:
                 d = "higher" if arrow in ("uparrow", "↑") else "lower"
                 stated.setdefault(names[0], []).append((d, cx.anchor(path, s, e + am.end(), "table")))
     for metric, items in stated.items():
-        known = _direction((metric,))
+        known = _direction((metric,), cx.obs)
         if known:
             for d, a in items:
                 if d != known:
@@ -744,7 +747,7 @@ def _directions(cx: _Ctx) -> None:
             verb = m.group("verb").lower()
             mentions = _BASE.metric_mentions(m.group("mid"))
             names = mentions[-1][2] if mentions else _metric_before(u.text, m.start())
-            direction = _direction(names) if names else ""
+            direction = _direction(names, cx.obs) if names else ""
             message = ""
             if verb.startswith(("improv", "boost")) and direction:
                 better = b < a if direction == "lower" else b > a
@@ -810,7 +813,11 @@ def _superiority(cx: _Ctx, obs: list, ours: set) -> None:
         losses, checked = [], 0
         for key, items in groups.items():
             metric = items[0]["metric"]
-            direction = _direction((metric,))
+            direction = _direction((metric,), obs)
+            try:
+                items = meaning.common(items)
+            except meaning.UnitError:
+                continue
             mine = [o for o in items if o["dims"]["model"] == subject and dec(o["decimal_value"]) is not None]
             rivals = [o for o in items if o["dims"]["model"] != subject and dec(o["decimal_value"]) is not None]
             if not direction or not mine or not rivals:
@@ -826,7 +833,7 @@ def _superiority(cx: _Ctx, obs: list, ours: set) -> None:
             where = ", ".join(f"{v}" for k, v in rest.items())
             cx.add("superiority", "contradicted", "superiority_contradicted", a,
                    f"{r['dims']['model']} has a better {metric_name(metric)} "
-                   f"({r['raw_value']} against {me['raw_value']}"
+                   f"({_as_given(r)} against {_as_given(me)}"
                    + (f", {where}" if where else "") + f"), from {r.get('pointer') or 'your results'}.",
                    [], {"model": subject, "metric": metric},
                    evidence=[_evidence_ref(r), _evidence_ref(me)])
@@ -841,7 +848,7 @@ def _superiority(cx: _Ctx, obs: list, ours: set) -> None:
 def check_consistency(scan: Scan, ev: Evidence, claims: list) -> list:
     """Findings of type "consistency" for a scanned manuscript. claims: the results check of the same scan (its
     decided claims are never reported again here)."""
-    cx = _Ctx(scan, claims)
+    cx = _Ctx(scan, claims, ev.obs)
     decided = [c["anchor"] for c in claims if c["status"] in _DECIDED and (c.get("evidence") or c["type"] != "value")]
     tobs, where, ours = table_observations(scan, cx.sections)
     tev = Evidence(tobs, all_splits=True)

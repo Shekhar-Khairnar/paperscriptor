@@ -16,9 +16,9 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from .evidence import measures as meaning
 from .evidence.mapping import INAPPLICABLE, UNKNOWN
 from .verification import variation
-from .verification.numerical import LOWER_IS_BETTER
 
 FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 CHARTS = ("bar", "dot", "line", "strip", "heatmap")
@@ -49,6 +49,7 @@ class Row:
     high: float | None = None
     values: list[float] = field(default_factory=list)
     spread: float | None = None
+    unit: str = ""
     pool: variation.Pool | None = None
 
 
@@ -79,7 +80,8 @@ def measures_of(observations: list[dict]) -> list[str]:
 
 
 def gather(observations: list[dict], measures: list[str], dims: list[str], where: dict) -> list[Row]:
-    """One row for each measure and combination of dims, in the order of the results file."""
+    """One row for each measure and combination of dims, in the order of the results file. The values of a measure are all
+    in one unit."""
     have = measures_of(observations)
     for m in measures:
         if m not in have:
@@ -99,6 +101,15 @@ def gather(observations: list[dict], measures: list[str], dims: list[str], where
             groups.setdefault((o["metric"], *(str(o["dims"][d]) for d in dims)), []).append(o)
     if not groups:
         raise SpecError("No result fits. Check the measure and \"where\".")
+    for m in measures:
+        mine = [(key, o) for key, found in groups.items() if key[0] == m for o in found]
+        try:
+            same_unit = meaning.common([o for _, o in mine])
+        except meaning.UnitError as e:
+            raise SpecError(f"The values of {m} are in different units ({e}), so they can't be compared. Give them one unit in the results file, "
+                            "or choose the ones that belong together with \"where\".")
+        for key in {key for key, _ in mine}:
+            groups[key] = [o for (k, _), o in zip(mine, same_unit) if k == key]
     out = []
     for key, found in groups.items():
         pool = variation.pool(found) if len(found) > 1 else variation.Pool(one=found[0])
@@ -113,8 +124,11 @@ def gather(observations: list[dict], measures: list[str], dims: list[str], where
         if pool.spread is None and pool.one:
             same = [o for o in observations if variation.spread_of(o["metric"]) == key[0] and o["decimal_value"] is not None and
                     {**o["dims"], "metric": ""} == {**pool.one["dims"], "metric": ""}]
-            pool.spread = float(same[0]["decimal_value"]) if len(same) == 1 else None
-        row = Row(dict(zip(dims, key[1:]), measure=key[0]), float(value["decimal_value"]), spread=pool.spread, pool=pool)
+            try:
+                pool.spread = meaning.spread(same[0], pool.one) if len(same) == 1 else None
+            except meaning.UnitError as e:
+                raise SpecError(f"The spread of {name} is in another unit than its value ({e}). Correct the unit in the results file.")
+        row = Row(dict(zip(dims, key[1:]), measure=key[0]), float(value["decimal_value"]), spread=pool.spread, unit=(value["unit"] or "").strip().lower(), pool=pool)
         row.values = [float(o["decimal_value"]) for o in pool.runs]
         if len(row.values) > 1:
             avg, n = sum(row.values) / len(row.values), len(row.values)
@@ -137,17 +151,16 @@ def note_on(rows: list[Row]) -> str:
     return "Error bars are one standard deviation." if any(r.spread is not None for r in rows) else ""
 
 
-def scale_of(observations: list[dict], measure: str, percent) -> int:
+def scale_of(rows: list[Row], measure: str, percent) -> int:
     """100 when a fraction is shown in percent."""
-    found = [o for o in observations if o["metric"] == measure and o["decimal_value"] is not None]
-    fraction = all((o["unit"] or "").lower() == "fraction" for o in found)
-    return 100 if found and (percent is True or (percent is None and fraction)) else 1
+    units = {r.unit for r in rows if r.at["measure"] == measure}
+    return 100 if units and not units & {"percent", "%", "pct"} and (percent is True or (percent is None and units == {"fraction"})) else 1
 
 
-def unit_of(observations: list[dict], measure: str, scale: int) -> str:
+def unit_of(rows: list[Row], measure: str, scale: int) -> str:
     if scale == 100:
         return "%"
-    units = {(o["unit"] or "").lower() for o in observations if o["metric"] == measure}
+    units = {r.unit for r in rows if r.at["measure"] == measure}
     unit = units.pop() if len(units) == 1 else ""
     return "%" if unit in ("percent", "%", "pct") else "" if unit in ("fraction", "coefficient", "count", "ratio") else unit
 
@@ -202,7 +215,9 @@ def vega_spec(spec: dict, observations: list[dict]) -> tuple[dict, str]:
     rows = gather(observations, measures, [x] + ([color] if color else []), spec.get("where") or {})
     if chart == "strip" and not any(len(r.values) > 1 for r in rows):
         raise SpecError("A strip chart shows single runs, and these results have one row each. Use dot or bar.")
-    scales = {m: scale_of(observations, m, spec.get("percent")) for m in measures}
+    scales = {m: scale_of(rows, m, spec.get("percent")) for m in measures}
+
+    best = {m: meaning.better(m, observations) for m in measures}
 
     def put(r: Row, v: float | None) -> float | None:
         return None if v is None else round(v * scales[r.at["measure"]], 6)
@@ -210,16 +225,16 @@ def vega_spec(spec: dict, observations: list[dict]) -> tuple[dict, str]:
               _decimals([put(r, r.value) or 0 for r in rows if r.at["measure"] == m], scales[m]) for m in measures}
 
     def title(m: str) -> str:
-        unit = unit_of(observations, m, scales[m])
+        unit = unit_of(rows, m, scales[m])
         text = pretty(m, names) + (f" ({unit})" if unit and unit not in pretty(m, names) else "")
-        return text + (", lower is better" if m in LOWER_IS_BETTER and chart != "line" else "")
+        return text + (", lower is better" if best[m] == "lower" and chart != "line" else "")
     data = [{"x": float(r.at[x]) if chart == "line" else pretty(r.at[x], names), "color": pretty(r.at.get(color, ""), names) if color else "",
              "key": r.at[x], "measure": title(r.at["measure"]), "value": put(r, r.value), "low": put(r, r.low), "high": put(r, r.high),
              "end": max(put(r, r.high) or -math.inf, put(r, r.value) or 0), "label": f"{put(r, r.value):.{places[r.at['measure']]}f}"}
             for r in rows if chart != "line" or _number(r.at[x], x)]
     order = [pretty(v, names) for v in spec.get("order") or []]
-    if not order and chart in ("bar", "dot", "strip") and not color and len(measures) == 1:
-        order = [d["x"] for d in sorted(data, key=lambda d: d["value"], reverse=measures[0] not in LOWER_IS_BETTER)]
+    if not order and chart in ("bar", "dot", "strip") and not color and len(measures) == 1 and best[measures[0]]:
+        order = [d["x"] for d in sorted(data, key=lambda d: d["value"], reverse=best[measures[0]] == "higher")]
     order += [n for n in (pretty(v, names) for v in values_of(observations, x)) if n not in order and any(d["x"] == n for d in data)]
     series = [n for n in dict.fromkeys(pretty(v, names) for v in values_of(observations, color)) if any(d["color"] == n for d in data)] if color else []
     palette = [str(c) for c in spec.get("colors") or (GREYS if style == "mono" else COLORS)]
@@ -273,7 +288,8 @@ def vega_spec(spec: dict, observations: list[dict]) -> tuple[dict, str]:
         if re.search(r'"(?:url|href)"\s*:', json.dumps(extra)):
             raise SpecError("\"vega\" can't load anything from an address.")
         full = _merged(full, extra)
-    return full, note_on(rows) if chart != "heatmap" else f"Each cell shows {' and '.join(title(m) for m in measures)}.".replace("%", "\\%")
+    from .tables import escape
+    return full, note_on(rows) if chart != "heatmap" else f"Each cell shows {' and '.join(escape(title(m)) for m in measures)}."
 
 
 def _number(text: str, name: str) -> bool:

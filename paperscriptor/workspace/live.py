@@ -15,7 +15,8 @@ import posixpath
 import re
 
 from .. import charts, diagnosis, diagrams, evidence, fit, journal, locking, tables
-from .project import (WorkspaceError, _abs, _commit, _event, _paper, _put_files, _read, _snapshot, _all_or_nothing, load_state,
+from ..evidence import measures as meaning
+from .project import (WorkspaceError, _abs, _braced, _commit, _event, _paper, _put_files, _read, _snapshot, _all_or_nothing, load_state,
                       safe_rel, save_state)
 
 SUFFIX = {"figure": ".figure.json", "table": ".table.json"}
@@ -196,17 +197,107 @@ def written(texts: dict[str, str], results: Results) -> tuple[dict[str, str], li
     return new, wrong
 
 
+# --------------------------------------------------------------------------- #
+# Captions: the sentences the app wrote ("Error bars are ...") follow the figure, the author's own words stay
+# --------------------------------------------------------------------------- #
+_FLOAT = re.compile(r"\\begin\{(figure|table)(\*?)\}.*?\\end\{\1\2\}", re.S)
+_OVER = r"\d+(?: to \d+)? \w+"
+_BARS = re.compile(r"\berror bars?\b|\bconfidence intervals?\b|\b95\s*\\?%\s*(?:CIs?|intervals?)\b", re.I)
+
+
+def _note(path: str, text: str, results: Results) -> str | None:
+    """What the app says about a figure or table in its caption; None when it can't be made."""
+    try:
+        spec = _spec(text)
+        return _table(path, text, results)[1] if kind_of(path) == "table" else charts.vega_spec(spec, results.of(spec))[1]
+    except charts.SpecError:
+        return None
+
+
+def _ours(text: str, results: Results) -> re.Pattern:
+    """The sentences the app writes about this figure or table, whatever it showed before."""
+    names = _spec(text).get("names") or {}
+    every = {tables.escape(charts.pretty(m, n)) for m in charts.measures_of(results.all) for n in (names, None)}
+    one = rf"(?:{'|'.join(sorted(map(re.escape, every), key=len, reverse=True)) or '(?!)'})(?: \([^()]{{1,14}}\))?"
+    return re.compile("(?:" + "|".join((
+        rf"Error bars are 95\\% confidence intervals of the mean over {_OVER}\.", r"Error bars are one standard deviation\.",
+        rf"Each cell shows {one}(?:, lower is better)?(?: and {one}(?:, lower is better)?)*\.", rf"(?<![^\s]){one}(?:, (?:lower|higher) is better)?\.(?=\s*(?:Mean \$|Bold:|$))",
+        rf"Mean \$\\pm\$ standard deviation(?: over {_OVER})?\.",
+        r"Bold: the best value(?: and those within the variation between runs \(t-test, \$p \\geq 0\.05\$\))?\.")) + r")\s*")
+
+
+def _caption(texts: dict[str, str], path: str) -> tuple[str, int, int] | None:
+    """(file, start, end) of the caption of this figure or table; None when it shares its float with another."""
+    parts = out_of(path)[:-4].split("/")
+    refs = {"/".join(parts[i:]) for i in range(max(1, len(parts) - 1))}
+    for p, text in texts.items():
+        for m in _FLOAT.finditer(text) if p.endswith(".tex") and not is_written(p, texts) else ():
+            shown = re.findall(r"\\(?:includegraphics|input)\*?\s*(?:\[[^\]]*\]\s*)?\{([^{}]+)\}", m.group(0))
+            if not any(re.sub(r"\.(?:pdf|tex)$", "", s.strip()).removeprefix("./") in refs for s in shown):
+                continue
+            head = re.search(r"\\caption\*?\s*(?:\[[^\]]*\]\s*)?(?=\{)", m.group(0))
+            if len(shown) == 1 and head:
+                start = m.start() + head.end() + 1
+                return p, start, start + len(_braced(text, start - 1))
+            return None
+    return None
+
+
+def captions(texts: dict[str, str], results: Results, only=None, add: bool = False) -> dict[str, str]:
+    """{file: text} with the app's sentences in the captions as the figures and tables (only: these) are now. add: put
+    the sentence there when the caption has none."""
+    new: dict[str, str] = {}
+    for path in [p for p in texts if kind_of(p) and (only is None or p in only)] if results.all else []:
+        now, at = _note(path, texts[path], results), _caption({**texts, **new}, path)
+        if now is None or at is None:
+            continue
+        file, start, end = at
+        text = new.get(file, texts[file])
+        said, ours = text[start:end], _ours(texts[path], results)
+        first = ours.search(said)
+        if first:
+            rest = ours.sub("", said[first.start():])
+            words = " ".join(x for x in (said[:first.start()].rstrip(), now, rest.strip()) if x)
+            if " ".join(words.split()) == " ".join(said.split()):
+                continue
+        elif add and now:
+            words = said.rstrip() + ("" if said.rstrip()[-1:] in ".!?" else ".") + " " + now
+        else:
+            continue
+        new[file] = text[:start] + words + text[end:]
+    return new
+
+
+def _outdated(texts: dict[str, str], results: Results) -> list[dict]:
+    """Captions that describe a figure or table as it was."""
+    out = []
+    for path in [p for p in texts if kind_of(p)] if results.all else []:
+        name = out_of(path)
+        at = _caption(texts, path)
+        if not at:
+            continue
+        line = texts[at[0]].count("\n", 0, at[1]) + 1
+        if captions(texts, results, {path}):
+            out.append(diagnosis.problem("paper", "live_caption", f"The caption of {name} describes it as it was before.", "Write the app's sentence in it again.",
+                                         at[0], line, True, name=path, about=path, level="must", rule=""))
+        elif kind_of(path) == "figure" and "Error bars" not in (_note(path, texts[path], results) or "Error bars") and _BARS.search(texts[at[0]][at[1]:at[2]]):
+            out.append(diagnosis.problem("paper", "live_caption", f"The caption of {name} describes error bars, but the figure has none.",
+                                         "Take that out of the caption, or choose another chart.", at[0], line, name=path, about=path, level="must", rule=""))
+    return out
+
+
 def issues(run: str, texts: dict[str, str]) -> list[dict]:
-    """Tables that no longer say what the results say."""
-    if not any(kind_of(p) == "table" for p in texts):
+    """Tables and captions that no longer say what the results say."""
+    if not any(kind_of(p) for p in texts):
         return []
-    new, wrong = written(texts, Results(run))
-    return wrong + [diagnosis.problem("paper", "table", f"The table {out} no longer matches the results.", "Write it again from the results.",
+    results = Results(run)
+    new, wrong = written(texts, results)
+    return wrong + _outdated(texts, results) + [diagnosis.problem("paper", "table", f"The table {out} no longer matches the results.", "Write it again from the results.",
                                       out, 1, True, name=out, level="must", rule="") for out in new]
 
 
 def fill(run: str, new: dict[str, str], old: dict[str, str]) -> tuple[dict[str, str], list[str]]:
-    """What a chat edit's figures and tables give: (the written tables of the files it changed, notes for the author)."""
+    """What a chat edit's figures and tables give: (the written tables and the captions of the files it changed, notes for the author)."""
     changed = {p for p, t in new.items() if kind_of(p) and t != old.get(p)}
     if not changed:
         return {}, []
@@ -219,6 +310,7 @@ def fill(run: str, new: dict[str, str], old: dict[str, str]) -> tuple[dict[str, 
                 charts.vega_spec(spec, results.of(spec))
             except charts.SpecError as e:
                 wrong.append(_wrong(p, str(e)))
+    wrote |= captions({**new, **wrote}, results, changed)
     return wrote, [w["what"] for w in wrong]
 
 
@@ -242,9 +334,22 @@ def options(run: str) -> dict:
             except charts.SpecError as e:
                 spec, wrong = {}, str(e)
             items.append({"path": path, "kind": kind, "out": out_of(path), "spec": spec, "problem": wrong})
-    return {"measures": [{"id": m, "label": charts.pretty(m)} for m in charts.measures_of(results.all)],
+    said = meaning.own(evidence.open_store(run).dir) if results.all else {}
+    return {"measures": [{"id": m, "label": charts.pretty(m), "better": said.get(m), "name_says": meaning.direction(m)} for m in charts.measures_of(results.all)],
             "columns": {d: v for d, v in dims.items() if v}, "repeats": [d for d in ("seed", "fold", "run") if dims.get(d)],
             "sources": sorted(set(results.names.values())), "charts": charts.CHARTS, "styles": charts.STYLES, "items": items}
+
+
+def say_better(run: str, metric: str, value: str | None) -> dict:
+    """The author says which way is better for a measure: higher, lower, "" (neither) or None (as its name says)."""
+    results = Results(run)
+    if metric not in charts.measures_of(results.all):
+        raise WorkspaceError(f"The results have no measure \"{metric}\". They have: {', '.join(charts.measures_of(results.all)) or 'none'}.", 404)
+    if value is not None and value not in meaning.BETTER:
+        raise WorkspaceError("Say higher, lower or neither.")
+    with locking.project_lock(run):
+        meaning.say(evidence.open_store(run).dir, metric, value)
+    return options(run)
 
 
 def preview(run: str, kind: str, spec: dict) -> dict:
@@ -315,8 +420,11 @@ def save(run: str, kind: str, spec: dict, name: str, caption: str = "", path: st
                    for ref in {out[:-4], posixpath.relpath(out[:-4], posixpath.dirname(main) or ".")})
         if insert and not used:
             target = file if file in texts and file.endswith(".tex") and not is_written(file, texts) else main
-            words = " ".join(x for x in (caption.strip() or name.strip(), said["note"]) if x)
-            words = words if not caption.strip() or caption.strip()[-1:] in ".!?" else words.replace(caption.strip(), caption.strip() + ".", 1)
+            try:
+                words = tables.caption(caption.strip() or name.strip())
+            except charts.SpecError as e:
+                raise WorkspaceError(str(e), 422)
+            words = " ".join(x for x in (words + ("." if caption.strip() and words[-1:] not in ".!?" else ""), said["note"]) if x)
             ref = posixpath.relpath(out[:-4], posixpath.dirname(main) or ".")
             star = "*" if kind == "figure" and spec.get("width") == "full" else ""
             if kind == "figure":
@@ -328,6 +436,9 @@ def save(run: str, kind: str, spec: dict, name: str, caption: str = "", path: st
             text = texts[target]
             new[target] = text[:at].rstrip("\n") + "\n\n" + block + "\n\n" + text[at:].lstrip("\n")
             new[main] = fit.with_package(new.get(main, texts[main]), "graphicx" if kind == "figure" else "booktabs")
+        elif path in texts:
+            results = Results(run)
+            new |= captions({**texts, **new}, results, {path}, add=_note(path, texts[path], results) == "")
         changed = {p: t for p, t in new.items() if t != texts.get(p)}
         if changed:
             what = f"{kind.capitalize()} {posixpath.basename(out)[:-4]} from the results"
