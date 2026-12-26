@@ -120,7 +120,8 @@ leave it behind. **New figure** in the Evidence tab shows a preview while you ch
   milliseconds. Units that don't go together are refused with their names.
 - **Which way is better** is read from the measure's name (F1: higher, error rate or latency: lower). When the name
   doesn't say it, nothing is bold and no claim is judged until you choose it under **Better** in the same panel. The
-  choice counts for the whole project, also for claims such as "outperforms".
+  choice counts for the whole project, also for claims such as "outperforms". The tables and captions that show the
+  measure change with it in one version, and going back to an older version brings back its choice.
 - **Captions:** your words are plain text, so `95% recall & precision` works as typed; LaTeX commands and `$math$`
   stay. The sentence the app adds ("Error bars are ...") follows the figure when you choose another chart, and your own
   words stay.

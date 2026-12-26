@@ -23,7 +23,7 @@ rules, figures, sources, missing experiments. It also draws figures from your re
 
 - Results in different units (0.92 and 80%) are compared in one unit, or refused when the units don't go together.
 - Which value is the best follows the measure: a lower error rate wins. For a measure whose name doesn't say it,
-  nothing is called the best until you choose.
+  nothing is called the best until you choose. The choice and the tables it changes are one version.
 - Captions can contain `%`, `&` and `_` as typed, and the sentence about error bars follows the chart you choose.
 - The exported `.zip` always has the current figures and tables, also when the paper wasn't compiled.
 
@@ -44,7 +44,8 @@ rules, figures, sources, missing experiments. It also draws figures from your re
 - New **Reviews** tab: paste the reviews, and each point gets its reply and its change in the paper. A reply that
   claims a change, a number or an experiment that isn't there is flagged.
 - The model that writes a reply is told which results are missing and which differences your runs settle.
-- A reply that arrives after the reviews were cleared is never put under another reviewer's point.
+- A reply that arrives after the reviews were cleared is never put under another reviewer's point, and one that
+  arrives after you wrote your own or marked it done doesn't replace yours.
 
 ### Format
 
@@ -74,7 +75,8 @@ rules, figures, sources, missing experiments. It also draws figures from your re
 - Restoring a version after a rename that changed only upper and lower case no longer removes the file.
 - An upload is saved completely or not at all, and so is every other change: saving, renaming, moving, copying and
   deleting. When the disk is full, the files and the version history stay as they were.
-- The browser's Back and Forward save your text first, and ask when it can't be saved.
+- The browser's Back and Forward save your text first, and ask when it can't be saved. Text you type while a save, a
+  fix or a move is still running is kept too.
 - An upload can't replace the main file with an incomplete one, and `MAIN.TEX` is the main file too on Windows.
 - Saving a file that someone renamed or deleted meanwhile asks first, and keeps your draft. Text over 2 MB is refused
   instead of being left out of the history.
