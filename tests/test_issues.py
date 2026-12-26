@@ -3,6 +3,7 @@ camera-ready versions, and rules a model reads from author guidelines. Offline: 
 Run: python tests/test_issues.py"""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -239,5 +240,12 @@ workspace.save_file(run, "main.tex", plain.replace("It was found that fusion", "
 assert "writing" not in {p["kind"] for p in workspace.list_issues(run)["issues"]}                # gone with the passage
 d = client.post(f"/api/projects/{pid}/guidelines", json={"text": ""}).json()
 assert not d["guidelines"] and d["issues"] == []
+
+# the built-in guidelines also tell the app's own writer to use a made-up author: no rule of the venue, so a model never sees it
+for name in ("cvpr2025", "iclr2025", "nature"):
+    given = read(os.path.join(config.TEMPLATES_DIR, name, "guidelines.md"))
+    seen = wi._OURS.sub("", given)
+    assert re.search(r"Ambitious|placeholder author|will reside", given) and not re.search(r"Ambitious|placeholder author|author information placeholder|will reside", seen), name
+    assert len(given) - len(seen) < 700 and "blind" in seen.lower() + "blind" * (name == "nature"), name
 
 print("ALL ISSUES TESTS PASSED")

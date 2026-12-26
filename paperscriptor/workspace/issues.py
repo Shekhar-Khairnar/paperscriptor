@@ -388,6 +388,10 @@ def _save(run: str, data: dict) -> None:
     journal.patiently(os.replace, tmp, _rules_path(run))
 
 
+# Lines in the built-in guidelines that tell the app's own writer how to use the template. The venue never said them.
+_OURS = re.compile(r"^.*(?:author information placeholder|researcher@institute\.ai|all figures will reside in the).*\n?|^\* Keep the template's placeholder author.*\n(?:  .*\n)?|, use \"Ambitious AI Researcher\" instead", re.M)
+
+
 def guidelines(run: str, main_text: str) -> str:
     """The venue's author guidelines: those the author gave, else those of the template the paper uses."""
     given = _saved(run).get("guidelines")
@@ -396,7 +400,7 @@ def guidelines(run: str, main_text: str) -> str:
     name = venue.current(run, main_text)
     folder = os.path.join(config.TEMPLATES_DIR, name) if name in config.TEMPLATE_LABELS else \
         os.path.join(run, "template_src") if _template_name(run) == "template_src" else ""
-    return _read(os.path.join(folder, "guidelines.md"), 60_000) if folder else ""
+    return _OURS.sub("", _read(os.path.join(folder, "guidelines.md"), 60_000)) if folder else ""
 
 
 def _venue(run: str, main_text: str) -> tuple[str, str, list[dict]]:
