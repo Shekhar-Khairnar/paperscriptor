@@ -1,13 +1,18 @@
 """Working together: merged saves, conflicts, who is here, changes seen by others, clearing the chat, and the
 password page when the app is shared on the network. No network, no LaTeX. Run: python tests/test_sharing.py"""
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 os.environ["OPENROUTER_API_KEY"] = ""
+import uvicorn  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from paperscriptor import config, latex, server, workspace  # noqa: E402
@@ -67,6 +72,72 @@ r = save(text=DOC.replace("Intro.", "Intro, by Cleo."), base=DOC, by="Cleo")
 assert r.status_code == 409 and "changed by someone else" in r.json()["detail"] and read() == both
 r = save(text=DOC.replace("Intro.", "Intro, by Cleo."), base=DOC, by="Cleo", force=True)
 assert r.status_code == 200 and "Intro, by Cleo." in read() and len(r.json()["versions"]) == versions + 1
+# ---- 4b. typed on while a save is on its way, and that save comes back merged: the page's own code, against the server
+JS = r"""
+const assert = require("node:assert");
+const [port, pid] = process.argv.slice(2), START = "Alice\nMiddle\nBob\n", real = fetch;
+let text, during = [], log = [];
+const api = (path, body) => real(`http://127.0.0.1:${port}/api/projects/${pid}/file${path}`, body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json());
+const disk = async () => (await api("?path=notes.txt")).text;
+const bob = async (from, to) => { const base = await disk(); await api("", { path: "notes.txt", text: base.replace(from, to), base, by: "Bob" }); };
+const $ = () => ({}), renderEditor = () => {}, compile = () => {}, me = { name: "Alice" }, netMessage = e => e.message;
+const alert = t => log.push(t), confirm = t => { log.push(t); return false; };
+const ed = {}, editor = { get: () => text, set: t => { text = t; } };
+const type = (from, to) => { text = text.replace(from, to); ed.dirty = text !== ed.openText; };
+PAGE_FETCH
+SAVE_CODE
+async function start(...steps) {
+  await api("", { path: "notes.txt", text: START, force: true });
+  const d = await api("?path=notes.txt");
+  Object.assign(ed, { id: pid, open: "notes.txt", openText: d.text, openHash: d.hash, dirty: false, data: { latex: {} } });
+  text = d.text; during = steps; log = [];
+}
+(async () => {
+  // the audit's sequence
+  await start(() => type("Middle", "Alice typed while saving"));
+  await bob("Bob", "Bob wrote this");
+  type("Alice", "Alice started"); await saveFile(false);
+  assert(ed.dirty); assert(await saveFile(false));
+  const want = "Alice started\nAlice typed while saving\nBob wrote this\n";
+  assert.equal(await disk(), want); assert.equal(text, want); assert(!ed.dirty); assert.deepEqual(log, []);
+  // Bob writes again meanwhile, and Alice doesn't stop typing
+  await start(() => type("Middle", "Middle 1"), async () => { type("Middle 1", "Middle 2"); });
+  await bob("Bob", "Bob 1"); type("Alice", "Alice 1"); await saveFile(false);
+  await bob("Bob 1", "Bob 2"); assert(await settle());
+  assert.equal(await disk(), "Alice 1\nMiddle 2\nBob 2\n"); assert.equal(text, await disk());
+  // typed on the line that Bob changed: asked, and nothing is lost on either side
+  await start(() => type("Bob", "Alice here"));
+  await bob("Bob", "Bob wrote this"); type("Alice", "Alice started"); await saveFile(false);
+  assert(!(await saveFile(false))); assert(/changed by someone else/.test(log[0]));
+  assert.equal(await disk(), "Alice started\nMiddle\nBob wrote this\n"); assert(text.includes("Alice here") && ed.dirty);
+  // what was typed is taken back: nothing to save, but the page still sees that the file has something new
+  await start(() => type("Middle", "Middle!"));
+  await bob("Bob", "Bob wrote this"); type("Alice", "Alice started"); await saveFile(false); type("Middle!", "Middle");
+  assert(!ed.dirty); assert.notEqual(ed.openHash, (await api("?path=notes.txt")).hash);
+  // nothing typed: the merged text is shown at once
+  await start(); await bob("Bob", "Bob wrote this"); type("Alice", "Alice started"); assert(await saveFile(false));
+  assert.equal(text, "Alice started\nMiddle\nBob wrote this\n"); assert(!ed.dirty);
+  console.log("ok");
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+FETCH = """globalThis.fetch = async (url, o) => { const r = await real(`http://127.0.0.1:${port}${url}`, o); await during.shift()?.(); return r; };"""
+if node := shutil.which("node"):
+    with open(os.path.join(os.path.dirname(HERE), "paperscriptor", "static", "js", "app.js"), encoding="utf-8") as f:
+        app = f.read()
+    at = app.index("  // One save at a time:")
+    script = JS.replace("PAGE_FETCH", FETCH).replace("SAVE_CODE", app[at:app.index("  // ----- sharing: who else is here", at)])
+    web = uvicorn.Server(uvicorn.Config(server.app, host="127.0.0.1", port=0, log_level="error"))
+    thread = threading.Thread(target=web.run, daemon=True)
+    thread.start()
+    while not web.started:
+        assert thread.is_alive()
+        time.sleep(0.02)
+    typed, _ = project({"main.tex": DOC, "notes.txt": "x\n"})
+    out = subprocess.run([node, "-", str(web.servers[0].sockets[0].getsockname()[1]), typed], input=script, capture_output=True, text=True, encoding="utf-8", timeout=60)
+    web.should_exit = True
+    thread.join(10)
+    assert out.returncode == 0 and out.stdout.strip() == "ok", out.stderr or out.stdout
+
 # an old editor without base still saves as before
 r = c.post(f"/api/projects/{pid}/file", json={"path": "main.tex", "text": both})
 assert r.status_code == 200 and read() == both

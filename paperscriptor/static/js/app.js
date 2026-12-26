@@ -3629,9 +3629,13 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       ed.data = d;
       const s = d.saved || { text, hash: "" };
       if (ed.open === path) {
-        if (s.text !== text && editor.get() === text) editor.set(s.text, true);   // merged with someone else's changes
-        ed.openText = s.text; ed.openHash = s.hash; ed.remote = "";
-        ed.dirty = editor.get() !== s.text;
+        const merged = s.text !== text, typed = editor.get() !== text;     // someone else's changes are in it; typed on during the save
+        if (merged && !typed) editor.set(s.text, true);
+        // Text typed on top of what was sent doesn't have their changes, so the next save starts from what was sent and
+        // the server merges again. The old hash stays: the page then still sees that the file on the disk is another one.
+        if (merged && typed) ed.openText = text;
+        else { ed.openText = s.text; ed.openHash = s.hash; ed.remote = ""; }
+        ed.dirty = editor.get() !== ed.openText;
       }
       renderEditor();
       if (compileAfter && ed.data.latex.engine) compile();
