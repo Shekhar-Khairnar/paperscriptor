@@ -258,6 +258,26 @@ c.post(url, json={"kind": "figure", "spec": grid, "path": "figures/figure.figure
 found = [i for i in workspace.list_issues(run)["issues"] if i["kind"] == "live_caption"]
 assert "Our error bars show the spread." in shown() and len(found) == 1 and not found[0]["auto"], (shown(), found)
 
+# ---- what the author wrote is never taken for the app's sentence, however it ends ----
+run = project()
+url = f"/api/projects/{os.path.basename(run)}"
+MEAN = "Mean $\\pm$ standard deviation over 5 seeds. Bold: the best value and those within the variation between runs (t-test, $p \\geq 0.05$)."
+for spec in ({"measures": ["f1", "latency_ms"], "where": NOTES}, {"measures": ["f1"], "columns": "dataset"}, {"measures": ["f1"], "where": NOTES}):
+    shows = "Each cell shows F1 (\\%), higher is better. " if spec.get("columns") else ""
+    for said in ("Results on notes for F1.", "F1.", "F1", "Which model has the best F1? F1.", "We report the mean. F1, higher is better.", "Model A vs. F1.",
+                 "Results on notes for F1 (in percent).", "Latency (ms).", "Here Error bars are one standard deviation."):
+        c.post(url + "/live", json={"kind": "table", "spec": spec, "name": "cap", "caption": said})
+        path = [p for p in workspace.project._snapshot(run) if p.endswith(".table.json")][-1]
+        want = f"\\caption{{{said.rstrip('.')}. {shows}{MEAN}}}"
+        assert want in read(run, "main.tex"), (said, read(run, "main.tex"))
+        assert want.encode() in zipped(run)["main.tex"], (said, spec, zipped(run)["main.tex"].decode())
+        # also when the table changes: only the app's part is another one
+        other = {"measures": ["f1"], "columns": "dataset"} if not shows else {"measures": ["f1"], "where": NOTES}
+        c.post(url + "/live", json={"kind": "table", "spec": other, "path": path})
+        now = "" if shows else "Each cell shows F1 (\\%), higher is better. "
+        assert f"\\caption{{{said.rstrip('.')}. {now}Mean" in read(run, "main.tex"), (said, read(run, "main.tex"))
+        workspace.restore(run, 1)
+
 # ---- no results: nothing to draw from, and pictures that are there stay ----
 empty = project("")
 assert c.post(f"/api/projects/{os.path.basename(empty)}/live/preview", json={"kind": "figure", "spec": {}}).status_code == 409

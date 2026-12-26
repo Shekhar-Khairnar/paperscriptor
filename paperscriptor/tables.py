@@ -137,7 +137,7 @@ def _note(data: list[Row], measures: list[str], name_measure: bool, head, way: d
     parts = []
     if name_measure:
         said = f", {way[measures[0]]} is better" if way[measures[0]] else ""
-        parts.append(f"{escape(re.sub(' [↑↓]$', '', head(measures[0])))}{said}.")
+        parts.append(f"Each cell shows {escape(re.sub(' [↑↓]$', '', head(measures[0])))}{said}.")
     runs = sorted({len(r.values) for r in data if len(r.values) > 1})
     if spread and any(r.spread is not None for r in data):
         kinds = {variation.repeats_word(r.pool.runs).split()[-1] for r in data if r.pool and len(r.values) > 1}

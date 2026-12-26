@@ -16,7 +16,7 @@ import re
 
 from .. import charts, diagnosis, diagrams, evidence, fit, journal, locking, tables
 from ..evidence import measures as meaning
-from .project import (WorkspaceError, _abs, _braced, _commit, _event, _paper, _put_files, _read, _snapshot, _all_or_nothing, load_state,
+from .project import (BETTER_FILE, WorkspaceError, _abs, _braced, _by_hand, _commit, _event, _paper, _put_files, _read, _snapshot, _all_or_nothing, load_state,
                       safe_rel, save_state)
 
 SUFFIX = {"figure": ".figure.json", "table": ".table.json"}
@@ -221,9 +221,14 @@ def _ours(text: str, results: Results) -> re.Pattern:
     one = rf"(?:{'|'.join(sorted(map(re.escape, every), key=len, reverse=True)) or '(?!)'})(?: \([^()]{{1,14}}\))?"
     return re.compile("(?:" + "|".join((
         rf"Error bars are 95\\% confidence intervals of the mean over {_OVER}\.", r"Error bars are one standard deviation\.",
-        rf"Each cell shows {one}(?:, lower is better)?(?: and {one}(?:, lower is better)?)*\.", rf"(?<![^\s]){one}(?:, (?:lower|higher) is better)?\.(?=\s*(?:Mean \$|Bold:|$))",
+        rf"Each cell shows {one}(?:, (?:lower|higher) is better)?(?: and {one}(?:, (?:lower|higher) is better)?)*\.",
         rf"Mean \$\\pm\$ standard deviation(?: over {_OVER})?\.",
         r"Bold: the best value(?: and those within the variation between runs \(t-test, \$p \\geq 0\.05\$\))?\.")) + r")\s*")
+
+
+def _own_sentences(said: str, ours: re.Pattern) -> list[re.Match]:
+    """Where the app's sentences are in a caption: whole sentences only, never the end of one the author wrote."""
+    return [m for m in ours.finditer(said) if re.search(r"(?:^|[.!?][)}\]'\"]*)\s*$", said[:m.start()])]
 
 
 def _caption(texts: dict[str, str], path: str) -> tuple[str, int, int] | None:
@@ -253,11 +258,12 @@ def captions(texts: dict[str, str], results: Results, only=None, add: bool = Fal
             continue
         file, start, end = at
         text = new.get(file, texts[file])
-        said, ours = text[start:end], _ours(texts[path], results)
-        first = ours.search(said)
-        if first:
-            rest = ours.sub("", said[first.start():])
-            words = " ".join(x for x in (said[:first.start()].rstrip(), now, rest.strip()) if x)
+        said = text[start:end]
+        found = _own_sentences(said, _ours(texts[path], results))
+        if found:
+            ends = [m.end() for m in found]
+            rest = "".join(said[a:b] for a, b in zip(ends, [m.start() for m in found[1:]] + [len(said)]))
+            words = " ".join(x for x in (said[:found[0].start()].rstrip(), now, rest.strip()) if x)
             if " ".join(words.split()) == " ".join(said.split()):
                 continue
         elif add and now:
@@ -340,15 +346,38 @@ def options(run: str) -> dict:
             "sources": sorted(set(results.names.values())), "charts": charts.CHARTS, "styles": charts.STYLES, "items": items}
 
 
+def _shows(text: str, metric: str) -> bool:
+    try:
+        spec = _spec(text)
+    except charts.SpecError:
+        return False
+    return isinstance(spec, dict) and metric in charts.as_list(spec.get("measures")) + charts.as_list(spec.get("measure"))
+
+
 def say_better(run: str, metric: str, value: str | None) -> dict:
-    """The author says which way is better for a measure: higher, lower, "" (neither) or None (as its name says)."""
+    """The author says which way is better for a measure: higher, lower, "" (neither) or None (as its name says). The
+    tables and captions that show it are written again, and all of it is one version, so going back brings it back."""
     results = Results(run)
     if metric not in charts.measures_of(results.all):
         raise WorkspaceError(f"The results have no measure \"{metric}\". They have: {', '.join(charts.measures_of(results.all)) or 'none'}.", 404)
     if value is not None and value not in meaning.BETTER:
         raise WorkspaceError("Say higher, lower or neither.")
+    folder = evidence.open_store(run).dir
     with locking.project_lock(run):
-        meaning.say(evidence.open_store(run).dir, metric, value)
+        if meaning.own(folder).get(metric) != value:
+            state, texts = load_state(run), _snapshot(run)
+            way = meaning.direction(metric) if value is None else value
+            results.all = [{**o, "better": way} if o["metric"] == metric else o for o in results.all]
+            about = {p for p, t in texts.items() if kind_of(p) and _shows(t, metric)}
+            new = written({p: t for p, t in texts.items() if kind_of(p) != "table" or p in about}, results)[0]
+            new |= captions({**texts, **new}, results, about)
+            what = f"Better {charts.pretty(metric)}: {way or 'neither'}"
+            with _by_hand(run, "choosing which way is better", list(new), [BETTER_FILE]):
+                meaning.say(folder, metric, value)
+                _put_files(run, new)
+                version = _commit(run, state, what)
+                _event(state, f"{what}{', so ' + ', '.join(sorted(new)) + ' changed' if new else ''} (version {version}).", version)
+                save_state(run, state)
     return options(run)
 
 

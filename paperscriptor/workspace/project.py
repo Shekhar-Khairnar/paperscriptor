@@ -49,10 +49,10 @@ def _locked(fn):
 
 
 @contextlib.contextmanager
-def _all_or_nothing(run: str, what: str, paths, results: dict | None = None):
-    """A change to several project files (paths) and the history, inside the project's lock: an error or a crash part
-    way puts everything back as it was."""
-    journal.begin(run, what, [], results, blobs=["paper/" + rel for rel in paths])
+def _all_or_nothing(run: str, what: str, paths, results: dict | None = None, more=()):
+    """A change to several project files (paths; more: files outside paper/) and the history, inside the project's lock:
+    an error or a crash part way puts everything back as it was."""
+    journal.begin(run, what, list(more), results, blobs=["paper/" + rel for rel in paths])
     try:
         yield
         journal.done(run)
@@ -62,10 +62,10 @@ def _all_or_nothing(run: str, what: str, paths, results: dict | None = None):
 
 
 @contextlib.contextmanager
-def _by_hand(run: str, what: str, paths):
+def _by_hand(run: str, what: str, paths, more=()):
     """_all_or_nothing for one change the author makes: a disk that is full or a file that is locked is told plainly."""
     try:
-        with _all_or_nothing(run, what, paths):
+        with _all_or_nothing(run, what, paths, more=more):
             yield
     except OSError as e:
         raise WorkspaceError(f"Couldn't finish {what} ({e.strerror or e}), so nothing was changed. Free some disk space or close "
@@ -324,7 +324,7 @@ def load_state(run: str, main: str | None = None) -> dict:
     if not main:
         raise WorkspaceError("No .tex file with \\documentclass was found in this project.", 404)
     state = {"format": 2, "main": main, "messages": [], "version": 1, "cost": 0.0, "compile": None,
-             "versions": [{"n": 1, "note": "Original", "time": time.time(), "results": _results(run),
+             "versions": [{"n": 1, "note": "Original", "time": time.time(), "results": _results(run), "better": _better(run),
                            "main": main}]}
     _write_version(run, 1, _snapshot(run))
     _seed_auto_edits(run, state)
@@ -337,11 +337,19 @@ def _results(run: str) -> dict:
     return evidence.open_store(run).active_results() if evidence.has_store(run) else {}
 
 
+BETTER_FILE = f"evidence/{evidence.measures.FILE}"
+
+
+def _better(run: str) -> dict:
+    """{measure: which way the author said is better}: it decides the bold values, so each version keeps it."""
+    return evidence.measures.own(os.path.join(run, "evidence"))
+
+
 def _commit(run: str, state: dict, note: str) -> int:
     """A new version: every text file, and the active results that go with them."""
     n = max(v["n"] for v in state["versions"]) + 1
     _write_version(run, n, _snapshot(run))
-    state["versions"].append({"n": n, "note": note[:120], "time": time.time(), "results": _results(run),
+    state["versions"].append({"n": n, "note": note[:120], "time": time.time(), "results": _results(run), "better": _better(run),
                               "main": state["main"]})  # restoring this version makes it the main file again
     state["version"] = n
     return n
@@ -1033,7 +1041,10 @@ def restore(run: str, n: int, text_only: bool = False) -> dict:
         added_later = sorted(names[sid] for sid in current_results if sid not in target)
     current = _snapshot(run)
     touched = sorted(set(files) | (set(current) if complete else set()))
-    with _all_or_nothing(run, f"restoring version {n}", touched, {sid: current_results[sid] for sid in changes}):
+    better = entry.get("better") if store and not text_only else None      # None: a version from before this was kept
+    if better == _better(run):
+        better = None
+    with _all_or_nothing(run, f"restoring version {n}", touched, {sid: current_results[sid] for sid in changes}, [BETTER_FILE]):
         for rel in files:   # main.tex and Main.tex can be one file: give it the version's spelling first
             journal.match_case(_paper(run), rel)
         if entry.get("main") in files and entry["main"] != state["main"]:
@@ -1047,6 +1058,8 @@ def restore(run: str, n: int, text_only: bool = False) -> dict:
                                  "nothing was restored. Close other programs that have the files open and try again.", 409)
         for sid, snap in changes.items():
             store.activate(sid, snap, notify=False)
+        if better is not None:
+            evidence.measures.keep(store.dir, better)
         if state["main"] not in files and complete:
             state["main"] = _find_main(run) or state["main"]
         note = ""
@@ -1055,6 +1068,8 @@ def restore(run: str, n: int, text_only: bool = False) -> dict:
         elif added_later:
             note = (f" {', '.join(added_later)} {'was' if len(added_later) == 1 else 'were'} added after version {n} "
                     f"and {'stays' if len(added_later) == 1 else 'stay'} active.")
+        if better is not None:
+            note += " Which way is better for a measure is also as it was then."
         m = _commit(run, state, f"Restored version {n}")
         what = " and its results" if changes else ""
         _event(state, f"Went back to version {n}{what} (saved as version {m}).{note}", m)

@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import uuid
+import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from fastapi.testclient import TestClient  # noqa: E402
@@ -16,6 +17,7 @@ from paperscriptor.evidence import measures  # noqa: E402
 from paperscriptor.evidence.ingestion import parse  # noqa: E402
 from paperscriptor.evidence.mapping import guess_mapping  # noqa: E402
 from paperscriptor.verification import report as vreport  # noqa: E402
+from paperscriptor.workspace import live  # noqa: E402
 
 config.RUNS_DIR = tempfile.mkdtemp()
 latex.engine = lambda: None
@@ -72,6 +74,21 @@ run = project("model,split,seed,metric,value,unit\nfusion,test,1,f1,0.90,fractio
 marks = {d["x"]: d["value"] for d in charts.vega_spec({"measure": "f1"}, obs(run))[0]["data"]["values"]}
 assert abs(marks["Fusion"] - 91) < 1e-6, marks
 
+# every name of percent is percent, also when the figure asks for percent: 92 stays 92
+for unit in ("percent", "percentage", "Percentage", "pct", "%"):
+    run = project(HEAD + f"fusion,test,f1,92,{unit}\nbaseline,test,f1,80,{unit}\n", "Fusion reaches a test F1 of 92\\% and the baseline a test F1 of 80\\%.")
+    for more in ({}, {"percent": True}, {"percent": False}):
+        full = charts.vega_spec({"measure": "f1", **more}, obs(run))[0]["data"]["values"]
+        assert {d["x"]: (d["value"], d["label"]) for d in full} == {"Fusion": (92, "92.0"), "Baseline": (80, "80.0")} and "(%)" in full[0]["measure"], (unit, more, full)
+        table = tables.make({"measures": "f1", **more}, obs(run))
+        assert [r[1]["text"] for r in table.rows] == ["92.0", "80.0"] and "(%)" in table.heads[0][1][0], (unit, more, table)
+    assert all(x["status"] == "direct" for x in vreport.verify_project(run)["claims"]), (unit, claims(run))
+# "percent": true is for the measure it fits: milliseconds stay milliseconds, and 92 without a unit isn't 9200%
+run = project(HEAD + "a,test,f1,0.92,fraction\nb,test,f1,0.80,fraction\na,test,latency,15,ms\nb,test,latency,12,ms\na,test,tokens,92,\nb,test,tokens,80,\na,test,em,0.5,\nb,test,em,0.4,\n")
+table = tables.make({"measures": ["f1", "latency", "tokens", "em"], "percent": True}, obs(run))
+assert [c["text"] for c in table.rows[0]] == ["A", "92.0", "15.0", "92.0", "50.0"], table.rows
+assert [h[0] for h in table.heads[0]][1:] == ["F1 (%) ↑", "Latency (ms) ↓", "Tokens", "EM (%) ↑"], table.heads
+
 # ---- units that don't go together, or that nobody can tell, are refused with their names ----
 for other in ("80,ms", "80,"):
     run = project(HEAD + f"fusion,test,f1,0.92,{'fraction' if other[-1] == 's' else 'percent'}\nbaseline,test,f1,{other}\n")
@@ -112,4 +129,53 @@ assert "no value is called the best" in out.getvalue() and best(run, "zorbness")
 with contextlib.redirect_stdout(io.StringIO()) as out:
     assert cli.main(["evidence", pid, "better", "zorbness", "auto"]) == 0
 assert measures.own(evidence.open_store(run).dir) == {}
+
+# ---- the choice, the table, the caption and the history are one change ----
+latex.compile_project = lambda *a, **k: {"ok": False, "pdf": None, "engine": "", "errors": [], "seconds": 0, "message": "", "status": "failed"}
+run = project(HEAD + "fusion,test,zorbness,3,\nbaseline,test,zorbness,7,\nfusion,test,f1,0.9,\nbaseline,test,f1,0.8,\n")
+pid = os.path.basename(run)
+url = f"/api/projects/{pid}/evidence/better"
+for name, spec in (("z", {"measures": ["zorbness"], "columns": "split"}), ("f", {"measures": ["f1"]})):
+    assert c.post(f"/api/projects/{pid}/live", json={"kind": "table", "spec": spec, "name": name, "caption": "Test."}).status_code == 200
+
+
+def text(rel: str) -> str:
+    with open(os.path.join(run, "paper", *rel.split("/")), encoding="utf-8") as f:
+        return f.read()
+
+
+def zipped(rel: str) -> str:
+    with zipfile.ZipFile(io.BytesIO(c.get(f"/api/projects/{pid}/zip").content)) as z:
+        return z.read(rel).decode()
+
+
+other = text("tables/f.tex")
+assert "textbf" not in text("tables/z.tex") and "caption{Test. Each cell shows Zorbness.}" in text("main.tex")
+n = workspace.load_state(run)["version"]
+for way, bold in (("lower", "3.00"), ("higher", "7.00")):
+    d = c.put(url, json={"measure": "zorbness", "better": way}).json()
+    n += 1
+    assert d["project"]["version"] == n and d["project"]["versions"][-1]["better"] == {"zorbness": way}
+    assert f"\\textbf{{{bold}}}" in text("tables/z.tex") and text("tables/z.tex").count("textbf") == 1 and text("tables/f.tex") == other
+    assert f"caption{{Test. Each cell shows Zorbness, {way} is better. Bold: the best value.}}" in text("main.tex"), text("main.tex")
+    assert all(zipped(p) == text(p) for p in ("tables/z.tex", "main.tex")) and not [i for i in workspace.list_issues(run)["issues"] if i["kind"] in ("table", "live_caption")]
+assert c.put(url, json={"measure": "zorbness", "better": "higher"}).json()["project"]["version"] == n        # said already: nothing new
+workspace.restore(run, n - 1)
+assert "\\textbf{3.00}" in text("tables/z.tex") and measures.own(evidence.open_store(run).dir) == {"zorbness": "lower"} and zipped("tables/z.tex") == text("tables/z.tex")
+workspace.restore(run, n - 2)
+assert "textbf" not in text("tables/z.tex") and measures.own(evidence.open_store(run).dir) == {}
+# a full disk: neither the choice nor the table changes
+before = (text("tables/z.tex"), text("main.tex"), workspace.load_state(run)["versions"])
+real = live.save_state
+
+
+def full_disk(*a, **k):
+    raise OSError(28, "No space left on device")
+
+
+live.save_state = full_disk
+r = c.put(url, json={"measure": "zorbness", "better": "lower"})
+live.save_state = real
+assert r.status_code == 409 and "nothing was changed" in r.json()["detail"], r.text
+assert (text("tables/z.tex"), text("main.tex"), workspace.load_state(run)["versions"]) == before and measures.own(evidence.open_store(run).dir) == {}
 print("ALL UNIT AND DIRECTION TESTS PASSED")

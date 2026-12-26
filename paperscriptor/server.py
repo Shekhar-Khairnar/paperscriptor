@@ -1386,7 +1386,9 @@ class BetterBody(BaseModel):
 @app.put("/api/projects/{pid}/evidence/better")
 def evidence_better(pid: str, body: BetterBody):
     """Which way is better for a measure: higher, lower, "" (neither) or null (what its name says)."""
-    return _ws(workspace.live.say_better, _run(pid), body.measure, body.better)
+    run = _run(pid)
+    have = _ws(workspace.live.say_better, run, body.measure, body.better)
+    return {**have, "project": _ws(workspace.summary, run)}
 
 
 @app.post("/api/projects/{pid}/live/preview")
