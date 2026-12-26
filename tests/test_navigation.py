@@ -130,11 +130,32 @@ MORE = r"""
   console.log("ok");
 })().catch(e => { console.error(e); process.exit(1); });
 """
+# a save while a build runs: that text is built next, once, and in the paper that is open then
+at = app.index("  async function compile() {")
+COMPILE = app[at:app.index('  $("compileBtn").addEventListener', at)] + r"""
+const assert = require("node:assert");
+let log = [], waiting = [];
+const ed = { id: "a", compiling: false, data: { version: 1, latex: { engine: "x" } } };
+const $ = () => ({}), renderPdf = () => {}, renderBanner = renderPdf, renderEditor = renderPdf, loadDocInfo = renderPdf, flashPill = t => log.push(t);
+const api = async () => { log.push(`build ${ed.id}${ed.data.version}`); await new Promise(r => waiting.push(r)); return { ...ed.data }; };
+const tick = () => new Promise(r => setTimeout(r, 1));
+(async () => {
+  compile(); ed.data.version = 2; compile(); ed.data.version = 3; compile();
+  waiting.shift()(); await tick(); waiting.shift()(); await tick();
+  assert.deepEqual(log, ["build a1", "build a3"]); assert(!waiting.length && !ed.compiling);
+  log = []; compile(); Object.assign(ed, { id: "b" }); compile();              // another paper was opened meanwhile
+  waiting.shift()(); await tick(); waiting.shift()(); await tick();
+  assert.deepEqual(log, ["build a3", "build b3"]);
+  log = []; Object.assign(ed, { id: "a" }); compile(); compile(); ed.id = null; waiting.shift()(); await tick();
+  assert.deepEqual(log, ["build a3"]);                                         // the paper was closed: nothing to build
+  console.log("ok");
+})().catch(e => { console.error(e); process.exit(1); });
+"""
 node = shutil.which("node")
 if not node:
     print("SKIPPED: Node isn't installed")
     sys.exit(0)
-for script in (PAGE + code + CASES, REAL + code + SAVE + BACK + MORE):
+for script in (PAGE + code + CASES, REAL + code + SAVE + BACK + MORE, COMPILE):
     out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0 and out.stdout.strip() == "ok", out.stderr or out.stdout
 # text that is typed during a save counts everywhere: nothing saves once and then replaces the text

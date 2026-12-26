@@ -4296,7 +4296,8 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   }
 
   async function compile() {
-    if (ed.compiling || !ed.data) return;
+    if (!ed.data) return;
+    if (ed.compiling) { ed.again = ed.id; return; }        // the running build has the text as it was when it started
     if (!ed.data.latex.engine) {
       if (!ed.data.latex.installing && ed.data.latex.can_install &&
           confirm("Compiling needs a LaTeX engine, which isn't set up yet.\n\nDownload Tectonic now? It's free, about 21 MB from GitHub, and only needed once. The first compile then downloads the LaTeX packages it needs, which can take a few minutes.")) {
@@ -4311,7 +4312,9 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       if (ed.id === id) ed.data = d;
     } catch (err) { if (ed.id === id) flashPill(err.message); }
     ed.compiling = false;
+    const again = ed.again && ed.again === ed.id; ed.again = null;
     if (ed.id === id) { renderEditor(); loadDocInfo(); }  // figure and table numbers come from the compile
+    if (again) await compile();
   }
   $("compileBtn").addEventListener("click", async () => { if (ed.dirty) await saveFile(true); else compile(); showPdf(); });
 
