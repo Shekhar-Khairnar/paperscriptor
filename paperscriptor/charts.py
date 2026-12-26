@@ -152,9 +152,13 @@ def note_on(rows: list[Row]) -> str:
 
 
 def scale_of(rows: list[Row], measure: str, percent) -> int:
-    """100 when a fraction is shown in percent."""
-    units = {r.unit for r in rows if r.at["measure"] == measure}
-    return 100 if units and not units & {"percent", "%", "pct"} and (percent is True or (percent is None and units == {"fraction"})) else 1
+    """100 when a fraction is shown in percent. "percent": true changes nothing for values that are in percent already, or
+    in ms."""
+    found = [r for r in rows if r.at["measure"] == measure]
+    units = {r.unit for r in found}
+    if percent is None:
+        return 100 if units == {"fraction"} else 1
+    return 100 if percent is True and found and all(meaning.is_fraction(u, [r.value for r in found]) for u in units) else 1
 
 
 def unit_of(rows: list[Row], measure: str, scale: int) -> str:
@@ -162,7 +166,7 @@ def unit_of(rows: list[Row], measure: str, scale: int) -> str:
         return "%"
     units = {r.unit for r in rows if r.at["measure"] == measure}
     unit = units.pop() if len(units) == 1 else ""
-    return "%" if unit in ("percent", "%", "pct") else "" if unit in ("fraction", "coefficient", "count", "ratio") else unit
+    return "%" if meaning.plain(unit) == "percent" else "" if unit in ("fraction", "coefficient", "count", "ratio", "proportion") else unit
 
 
 def _decimals(values: list[float], scale: int) -> int:

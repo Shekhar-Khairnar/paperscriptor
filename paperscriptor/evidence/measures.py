@@ -42,6 +42,16 @@ def _kind(unit: str) -> tuple[str, Decimal]:
     return kind, Decimal(size)
 
 
+def plain(unit: str | None) -> str | None:
+    """"%", "pct" and "Percentage" are all percent; every other unit stays as the file has it."""
+    return "percent" if _kind((unit or "").strip().lower()) == ("share", Decimal("0.01")) else unit
+
+
+def is_fraction(unit: str, values) -> bool:
+    """Can these values be shown in percent by multiplying them by 100? Without a unit, only when none is above 1."""
+    return _kind(unit) == ("share", 1) or not unit and all(abs(v) <= 1 for v in values)
+
+
 def _unit(o: dict) -> str:
     unit = (o["unit"] or "").strip().lower()
     return "" if unit == "count" else unit
@@ -128,10 +138,10 @@ def own(folder: str) -> dict[str, str]:
 
 def say(folder: str, metric: str, value: str | None) -> None:
     """Keep the author's word on a measure; None goes back to what its name says."""
-    said = own(folder)
-    said.pop(metric, None)
-    if value is not None:
-        said[metric] = value
+    keep(folder, {**{m: b for m, b in own(folder).items() if m != metric}, **({} if value is None else {metric: value})})
+
+
+def keep(folder: str, said: dict[str, str]) -> None:
     path = os.path.join(folder, FILE)
     with open(path + ".part", "w", encoding="utf-8") as f:
         json.dump(said, f, indent=1, ensure_ascii=False)

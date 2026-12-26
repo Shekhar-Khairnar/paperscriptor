@@ -319,7 +319,7 @@ class EvidenceStore:
             args.append(key)
         found = self._query(sql + " ORDER BY o.snapshot_id, o.record, o.metric", args)
         said = measures.own(self.dir)
-        return [{**o, "better": said[o["metric"]]} if o["metric"] in said else o for o in found] if said else found
+        return [{**o, "unit": measures.plain(o["unit"]), **({"better": said[o["metric"]]} if o["metric"] in said else {})} for o in found]
 
     def resolve(self, key: str) -> dict:
         """The active observation for a logical key. Several rows with the same identity are ambiguous: all are listed
