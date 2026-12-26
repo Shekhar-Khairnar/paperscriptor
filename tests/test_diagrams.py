@@ -40,6 +40,19 @@ def refused(make, *args):
     raise AssertionError("accepted")
 
 
+# a field of the wrong type is said plainly, so the model can correct it; never an error of the program
+for field in ("edges", "groups", "highlight"):
+    for wrong in (True, 3, {"a": "b"}, "x"):
+        if (field, wrong) != ("highlight", "x"):
+            assert f'"{field}" must be a list' in refused(diagrams.make, {"nodes": [box("x")], field: wrong}), (field, wrong)
+    for empty in (None, [], ""):
+        diagrams.make({"nodes": [box("x")], field: empty})
+notes = live.described({"figures/a.diagram.json": '{"nodes": [{"id": "x", "label": "Test"}], "highlight": true}'}, {})
+assert len(notes) == 1 and "must be a list of box ids" in notes[0], notes
+notes = live.described({"figures/a.diagram.json": "[1]", "main.tex": "\\begin{figure}\\includegraphics{figures/a}\\end{figure}"}, {})
+assert len(notes) == 1 and "wasn't made" in notes[0], notes
+
+
 def layout(spec, right=True):
     return diagrams.Layout(spec, right, 110)
 

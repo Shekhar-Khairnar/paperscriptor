@@ -166,6 +166,8 @@ def described(new: dict[str, str], old: dict[str, str]) -> list[str]:
         target = path[:-len(DESCRIBED)] + DIAGRAM
         try:
             spec, room = _spec(text), _room(posixpath.basename(target)[:-len(DIAGRAM)], new)
+            if not isinstance(spec, dict):
+                raise charts.SpecError("A diagram is a JSON object with \"nodes\" and \"edges\".")
             if room and not (room == "text" and spec.get("width") == "column"):
                 spec["width"] = room              # the figure it stands in decides, not the model
             new[target], width, said = diagrams.make(spec)

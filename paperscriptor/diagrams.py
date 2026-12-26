@@ -96,6 +96,14 @@ def _words(v, most: int) -> str:
     return " ".join(re.sub(r"\$|\\(?:text|mathrm|mathbf|mathit)\b|[{}]", "", str(v or "")).split())[:most]
 
 
+def _list(spec: dict, name: str, of: str) -> list:
+    """A part of a description that is a list, or left out."""
+    value = spec.get(name) or []
+    if not isinstance(value, list):
+        raise SpecError(f"\"{name}\" must be a list of {of}.")
+    return value
+
+
 def _wordy(spec: dict) -> list[str]:
     """The texts of a description that are too long for a drawing."""
     rows = [(n.get(k), WORDS[k]) for n in spec["nodes"] for k in ("label", "detail")] + [(e.get("label"), WORDS["arrow"]) for e in spec.get("edges") or []]
@@ -120,11 +128,11 @@ def read(spec: Any) -> tuple[list[Node], list[Edge], dict[str, str], dict]:
         raise SpecError("The diagram has no boxes.")
     if len(nodes) > MAX_NODES:
         raise SpecError(f"{len(nodes)} boxes are too many to read. Use at most {MAX_NODES}; a figure in a paper has 5 to 15.")
-    ours = {str(x) for x in ([spec["highlight"]] if isinstance(spec.get("highlight"), str) else spec.get("highlight") or [])}
+    ours = {spec["highlight"]} if isinstance(spec.get("highlight"), str) else {str(x) for x in _list(spec, "highlight", "box ids")}
     ours |= {str(n["id"]) for n in spec["nodes"] if n.get("highlight") is True}     # models write it there too
     for n in nodes.values():
         n.ours = n.id in ours and n.kind != "note"
-    groups = {str(g["id"]): _words(g.get("label"), 80) for g in spec.get("groups") or [] if isinstance(g, dict) and g.get("id")}
+    groups = {str(g["id"]): _words(g.get("label"), 80) for g in _list(spec, "groups", "groups, each with an id and a label") if isinstance(g, dict) and g.get("id")}
     members = [n.group for n in nodes.values()]
     for n in nodes.values():
         if members.count(n.group) < 2:                  # a frame around one box says nothing
@@ -132,7 +140,7 @@ def read(spec: Any) -> tuple[list[Node], list[Edge], dict[str, str], dict]:
         if n.group:
             groups.setdefault(n.group, n.group)
     edges: list[Edge] = []
-    for e in spec.get("edges") or []:
+    for e in _list(spec, "edges", "arrows, each with \"from\" and \"to\""):
         a, b = (str(e.get(k) or "").strip() for k in ("from", "to")) if isinstance(e, dict) else ("", "")
         for x in (a, b):
             if x not in nodes:
