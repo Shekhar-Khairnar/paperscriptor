@@ -1522,6 +1522,16 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       row.append(l, sel); box.appendChild(row);
     };
     const put = (key, v) => { if (v) s[key] = v; else delete s[key]; };
+    // which way is better, once for the whole project: bold values, arrows and claims such as "outperforms" follow it
+    const better = id => {
+      const m = h.measures.find(x => x.id === id); if (!m) return;
+      const from = { higher: "Higher (from its name)", lower: "Lower (from its name)" }[m.name_says] || "Not known: nothing is called the best";
+      pick(`figBetter-${id}`, `Better ${m.label}`, [["auto", from], ["higher", "Higher"], ["lower", "Lower"], ["", "Neither"]], m.better ?? "auto", async v => {
+        m.better = v === "auto" ? null : v;
+        try { const have = await api("/evidence/better", { measure: id, better: m.better }, "PUT"); if (fig.have) { fig.have = have; figPreview(); } if (ev.report) evScan(); }
+        catch (err) { if ($("figNote")) $("figNote").textContent = netMessage(err); }
+      });
+    };
     const head = document.createElement("b"); head.textContent = "Figure or table from the results"; box.appendChild(head);
     pick("figPick", "Edit", [["", "New"], ...h.items.map(i => [i.path, i.out])], fig.path, v => figStart(v));
     if (!fig.path) pick("figKind", "Make a", [["figure", "Figure"], ["table", "Table"]], fig.kind, v => { fig.kind = v; figStart(""); });
@@ -1537,6 +1547,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
         put("color", s.color);
       });
       pick("figMeasure", "Measure", measures, Array.isArray(s.measure) ? s.measure[0] : s.measure, v => { s.measure = v; });
+      if (s.chart !== "line") [].concat(s.measure || []).forEach(better);
       pick("figX", s.chart === "line" ? "Along the bottom" : "Compare", s.chart === "line" ? all : cols, s.x || "model", v => { s.x = v; if (s.color === v) delete s.color; });
       pick("figColor", s.chart === "heatmap" ? "Against" : "Color by", [["", "Nothing"], ...cols.filter(c => c[0] !== s.x)], s.color, v => put("color", v));
     } else {
@@ -1544,10 +1555,11 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       const on = [].concat(s.measures || []);
       for (const [id, label] of measures) {
         const l = document.createElement("label"), c = document.createElement("input"), t = document.createElement("span"); l.className = "ev-map-check";
-        c.type = "checkbox"; c.checked = on.includes(id); t.textContent = label; l.append(c, t); set.appendChild(l);
-        c.addEventListener("change", () => { s.measures = measures.map(m => m[0]).filter(m => m === id ? c.checked : [].concat(s.measures || []).includes(m)); $("figCaption")?.setAttribute("placeholder", figTitle()); figPreview(); });
+        c.type = "checkbox"; c.id = `figMeasure-${id}`; c.checked = on.includes(id); t.textContent = label; l.append(c, t); set.appendChild(l);
+        c.addEventListener("change", () => { s.measures = measures.map(m => m[0]).filter(m => m === id ? c.checked : [].concat(s.measures || []).includes(m)); figRender(); figPreview(); });
       }
       box.appendChild(set);
+      on.forEach(better);
       pick("figRows", "Rows", cols, s.rows || "model", v => { s.rows = v; if (s.columns === v) delete s.columns; });
       pick("figCols", "Columns", [["", "Measures only"], ...cols.filter(c => c[0] !== (s.rows || "model"))], s.columns, v => put("columns", v));
     }
@@ -1593,7 +1605,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
         for (const r of d.rows) { const tr = t.insertRow(); for (const x of r) { const td = tr.insertCell(); td.textContent = x.text; if (x.best) td.className = "fig-best"; } }
         view.appendChild(t);
       }
-      $("figNote").textContent = d.note.replace(/\\%/g, "%").replace(/\$\\pm\$/g, "±").replace(/\$p \\geq 0.05\$/g, "p ≥ 0.05");
+      $("figNote").textContent = d.note.replace(/\\([%_&#])/g, "$1").replace(/\$\\pm\$/g, "±").replace(/\$p \\geq 0.05\$/g, "p ≥ 0.05");
       $("figSave").disabled = fig.busy;
     }, 250);
   }
@@ -2988,9 +3000,25 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     },
   };
 
-  function route() {
-    const m = location.hash.match(/edit=([\w-]+)/);
-    if (m) openEditor(m[1]); else closeEditor();
+  // Every way out of a paper comes through here, also the browser's own Back and Forward: its unsaved text is saved
+  // first, and when that fails the author decides. The editor still shows that paper meanwhile.
+  let leaving = false;
+  const wanted = () => location.hash.match(/edit=([\w-]+)/)?.[1] || "";
+  async function route() {
+    if (leaving) return;                     // the loop below reads the address again after each save
+    if (ed.id && wanted() !== ed.id) document.activeElement?.blur?.();      // a reply being typed is saved when its field loses the focus
+    leaving = true;
+    try {
+      while (ed.id && ed.dirty && wanted() !== ed.id) {
+        if (await saveFile(false)) continue;       // still dirty when more was typed during the save
+        if (confirm(`Your changes to ${ed.open} are not saved.\n\nOK: leave the paper and lose them.\nCancel: stay in the paper.`)) { ed.dirty = false; ed.id = null; break; }      // opened again, it shows what was saved
+        history.pushState("", "", `${location.pathname}#edit=${ed.id}`);
+        return;
+      }
+    } finally { leaving = false; }
+    const id = wanted();
+    if (id && id === ed.id && !$("editor").hidden) return;       // back again before it had left
+    if (id) openEditor(id); else closeEditor();
   }
   window.addEventListener("hashchange", route);
 
@@ -3046,6 +3074,27 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     history.pushState("", "", location.pathname); route();
   });
   window.addEventListener("beforeunload", (e) => { if (ed.dirty) { e.preventDefault(); e.returnValue = ""; } });
+
+  // the .zip is made from what is on the screen; figures and tables from the results are made again for it
+  $("zipLink").addEventListener("click", async (e) => {
+    e.preventDefault();
+    const url = $("zipLink").href;
+    if (ed.dirty && !(await saveFile(false))) return;
+    $("zipLink").setAttribute("aria-busy", "true");
+    try {
+      let r = await fetch(url);
+      if (r.status === 409) {
+        const d = await r.json();
+        if (!confirm(`${d.detail}\n\nOK: export anyway, with the files as they are.\nCancel: don't export.`)) return;
+        r = await fetch(`${url}?anyway=true`);
+      }
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "The export failed.");
+      const a = document.createElement("a"), blob = URL.createObjectURL(await r.blob());
+      a.href = blob; a.download = "paper.zip"; a.click();
+      setTimeout(() => URL.revokeObjectURL(blob), 10000);
+    } catch (err) { alert(netMessage(err)); }
+    finally { $("zipLink").removeAttribute("aria-busy"); }
+  });
 
   // ----- panes -----
   function setPane(p) {   // phones: one pane at a time
