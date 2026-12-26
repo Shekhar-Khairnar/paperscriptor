@@ -158,8 +158,10 @@ and arrows go around them, in the paper's column width and text size.
 - **It is a draw.io file.** The diagram is saved as `figures/NAME.drawio`, and the paper includes `figures/NAME.pdf`,
   a vector drawing that the app makes before each compile.
 - **Edit in draw.io** opens draw.io's own editor in a window. **Save & Exit** saves a new version and compiles the
-  paper. The editor runs in your browser and is loaded from embed.diagrams.net, so it needs the internet. Offline,
-  download the file, change it in the draw.io desktop app and upload it again.
+  paper. The editor runs in your browser and is loaded from embed.diagrams.net, so it needs the internet.
+- **The draw.io desktop app** works too, also offline. Open the file from the paper's folder
+  (`runs/<id>/paper/figures/NAME.drawio`) and save it. The open editor shows the change within a few seconds;
+  **Compile** puts it into the PDF. On another computer, download the file, change it and upload it again.
 - **Your own draw.io files** work too: upload one to the project and include its PDF. Shapes that the app can't draw
   are named in the preview. If you export the PDF from draw.io yourself, the app leaves your PDF alone.
 
