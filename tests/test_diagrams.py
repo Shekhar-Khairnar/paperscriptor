@@ -257,4 +257,8 @@ assert width_in(TWO, "")[0] == "full" and "use figure*" in width_in(TWO, "")[1][
 assert width_in(TWO, "figure") == width_in(TWO, "figure", width="full") == ("column", [])
 assert width_in(TWO, "figure*") == width_in(TWO, "figure*", width="column") == ("full", [])
 assert width_in(ONE, "figure") == width_in(ONE, "figure", width="full") == ("text", []) and width_in(ONE, "figure", width="column")[0] == "column"
+# a real model marks the paper's own part inside its box: the same drawing as with the list
+two = {"nodes": [{"id": "a", "label": "Encoder"}, {"id": "b", "label": "Gate"}], "edges": [{"from": "a", "to": "b"}]}
+inside = {**two, "nodes": [two["nodes"][0], {**two["nodes"][1], "highlight": True}]}
+assert diagrams.make(inside)[0] == diagrams.make({**two, "highlight": ["b"]})[0] != diagrams.make(two)[0]
 print("ALL DIAGRAM TESTS PASSED")

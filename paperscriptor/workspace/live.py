@@ -348,6 +348,7 @@ app places the boxes, draws them and keeps the result as figures/NAME.drawio, wh
 - kind: step, model (learned), data (a store), input, output, decision, note (text alone). highlight: the paper's own part, one or two boxes.
 - width: "column", "text" (one-column paper) or "full" (figure*). Leave it out to let the app choose. direction: "right" or "down", optional.
 - 4 to 12 boxes, labels of 1 to 4 words, plain text with Unicode for symbols (no LaTeX). Only what the paper says, nothing invented.
+- Refer to the figure in the text, in the sentence that describes what it shows.
 - To change an existing diagram, write its whole description again: the new one replaces the .drawio file. For a new word in a label,
   edit the text in the .drawio file instead, so the author's own arrangement stays.
 Never draw with TikZ unless the author asks for it.
@@ -364,7 +365,9 @@ The project has checked results, so you can add a figure or a table that the app
 - Table: create tables/NAME.table.json and use \\input{tables/NAME} inside a table environment (needs booktabs). Example:
   {"measures": ["f1", "recall"], "rows": "model", "columns": "dataset", "where": {"split": "test"}}
   The app writes tables/NAME.tex, with the best values in bold. Never edit that file.
-- "where" must leave one result for each mark or cell; repeated seeds, folds or runs are averaged by themselves.
+- "where" must leave one result for each mark or cell; repeated seeds, folds or runs are averaged by themselves, and every figure then shows their
+  95% intervals without being asked: there is no option for it. "percent": false keeps 0.82 instead of 82.0; use it when the text does.
+- Refer to each new figure or table in the text.
 """
 
 

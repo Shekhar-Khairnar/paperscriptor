@@ -489,6 +489,7 @@ def _xml(made: Layout, spec: dict, width: str) -> str:
     names = {k: f"box-{i}" for i, k in enumerate(rects, 1)}
     zones = {g: f"group-{i}" for i, g in enumerate(made.groups, 1)}
     ours = {str(x) for x in ([spec["highlight"]] if isinstance(spec.get("highlight"), str) else spec.get("highlight") or [])}
+    ours |= {str(n.get("id")) for n in spec["nodes"] if isinstance(n, dict) and n.get("highlight") is True}     # models write it there too
     everything = [*rects.values(), *made.boxes.values(), *((x, y, 0, 0) for e in made.edges for x, y in e.points)]
     left, top = min(r[0] for r in everything) - 20, min(r[1] for r in everything) - 20
     cells = []
