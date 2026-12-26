@@ -28,6 +28,7 @@ from .project import (
     _read,
     _size,
     _snapshot,
+    _use_main,
     drop_empty_folders,
     is_text,
     list_files,
@@ -1332,16 +1333,16 @@ def _chat(run, job, message, selection, open_path, model, api_key, attachments, 
             save_state(run, state)
             return summary(run)
         gone = [p for p in removed if p in old]
-        with _all_or_nothing(run, "a chat edit", [*writes, *gone, *moves, *moves.values(), *copies]):
+        from .build import publish_draft, shown_files   # build imports this module
+        with _all_or_nothing(run, "a chat edit", [*writes, *gone, *moves, *moves.values(), *copies, *shown_files(run, main_now)]):
             _place_files(run, moves, copies)
             _put_files(run, writes, gone)
             drop_empty_folders(run, moves)
             if main_now != old_main:  # the main file was moved, or another one was chosen
-                state["main"], state["compile"] = main_now, None
+                _use_main(run, state, main_now, moved=origins.get(main_now) == old_main)
             reply_msg["prev_version"] = state["version"]
             reply_msg["version"] = _commit(run, state, commit)
             if record and record["main"] == state["main"]:
-                from .build import publish_draft   # build imports this module
                 publish_draft(run, state, record)    # the PDF shows this version: the page doesn't compile it again
             save_state(run, state)
     return summary(run)

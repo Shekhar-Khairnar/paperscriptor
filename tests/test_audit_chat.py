@@ -192,7 +192,7 @@ def test_the_checked_pdf_is_shown():
     assert "/build/" in BUILT[0], BUILT
     with open(workspace.pdf_path(run), "rb") as f:
         assert b"New text." in f.read()
-    assert os.path.isfile(os.path.join(run, "build", "draft", "paper", "fig.pdf")), "a figure beside its .tex is needed"
+    assert os.path.isfile(os.path.join(run, "build", f"draft-{os.getpid()}", "paper", "fig.pdf")), "a figure beside its .tex is needed"
     hit = c.get(f"/api/projects/{pid}/synctex/inverse", params={"page": 1, "x": 80, "y": 143})
     assert hit.status_code == 200 and hit.json() == {"path": "main.tex", "line": 3}, hit.text
 

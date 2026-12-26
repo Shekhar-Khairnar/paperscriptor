@@ -19,12 +19,14 @@ from .project import (
     WorkspaceError,
     _abs,
     _all_files,
-    _hidden,
+    _all_or_nothing,
+    _file_hash,
     _paper,
     _pdf_for,
     _put_files,
     _read,
     _snapshot,
+    _source_files,
     is_text,
     load_state,
     safe_rel,
@@ -182,24 +184,38 @@ def inputs_hash(files: dict, main: str, engine: str | None) -> str:
     return hashlib.sha256(json.dumps([sorted(files.items()), main, engine]).encode()).hexdigest()[:20]
 
 
+def assets_hash(run: str, copy: str | None = None) -> str:
+    """The figures and other files a build depends on that aren't versioned text, in the project or in a copy of it. A
+    picture drawn from a .drawio file counts as that text."""
+    root = copy or run
+    return hashlib.sha256(json.dumps([[rel, "drawn" if rel.lower().endswith(".pdf") and live.is_drawn(_abs(root, rel)) else _file_hash(_abs(root, rel))]
+                                      for rel in _source_files(run, copy) if not _versioned(root, rel)]).encode()).hexdigest()[:20]
+
+
 STAGED_DIR = "staged"
 
 
-def compile_staged(run: str, main: str, changes: dict[str, str], name: str = STAGED_DIR) -> dict:
-    """Compile the project with some files replaced by new text (changes: path -> text), in a copy under
-    run/build/<name>. The project, its PDF and its compile record stay as they are. Returns a compile record
-    without "time"; "pdf" is True when a PDF was produced."""
-    root = os.path.join(run, "build", name)
+def compile_staged(run: str, main: str, changes: dict[str, str], name: str = STAGED_DIR, folder: str | None = None) -> dict:
+    """Compile the project with some files replaced by new text (changes: path -> text), in a copy: a new folder in
+    run/build/<name>, removed afterwards, or folder, which the caller removes. The project, its PDF and its compile record
+    stay as they are. Returns a compile record without "time"; "pdf" is True when a PDF was produced."""
+    root = folder or os.path.join(run, "build", name, uuid.uuid4().hex[:8])
+    _sweep(run)
+    try:
+        return _staged(run, main, changes, root)
+    finally:
+        if not folder:
+            shutil.rmtree(root, ignore_errors=True)
+
+
+def _staged(run: str, main: str, changes: dict[str, str], root: str) -> dict:
     shutil.rmtree(root, ignore_errors=True)
     copy = os.path.join(root, "paper")
-    files = _all_files(run)
-    all_set = set(files)
-    for rel in files:
-        if _hidden(rel, all_set):
-            continue   # old build outputs
-        dest = os.path.join(copy, *rel.split("/"))
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        shutil.copyfile(_abs(run, rel), dest)
+    with locking.project_lock(run):      # one state of the project, not half of a change
+        for rel in _source_files(run):
+            dest = os.path.join(copy, *rel.split("/"))
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copyfile(_abs(run, rel), dest)
     for rel, text in changes.items():
         dest = os.path.join(copy, *safe_rel(rel).split("/"))
         os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -213,11 +229,18 @@ def compile_staged(run: str, main: str, changes: dict[str, str], name: str = STA
             "status": res.get("status") or ("ok" if res["pdf"] else "no_pdf")}
 
 
+def _working(run: str, name: str) -> str:
+    """The folder for the chat's builds. One chat works on a project at a time in each process, and the command line can
+    be another one, so each has its own."""
+    return os.path.join(run, "build", f"{name}-{os.getpid()}")
+
+
 def compile_files(run: str, main: str, texts: dict[str, str], others: dict[str, str], name: str = "chat") -> dict:
     """Compile a working copy of the project in run/build/<name>: texts {path: text}, and others {path: the project
     file it comes from} for figures and other files that aren't text. The project stays as it is. Returns a record
     like compile_staged."""
-    root = os.path.join(run, "build", name)
+    root = _working(run, name)
+    _sweep(run)
     shutil.rmtree(root, ignore_errors=True)
     copy = _paper(root)
     for rel, source in others.items():
@@ -231,12 +254,13 @@ def compile_files(run: str, main: str, texts: dict[str, str], others: dict[str, 
         with open(dest, "w", encoding="utf-8", newline="") as f:
             f.write(text)
     live.draw(run, copy)
+    assets = assets_hash(run, root)
     missing = missing_figures(root, main)
     res = _compile_in(copy, main, missing, _make_placeholders(root, missing, os.path.join(root, "placeholders")))
     return {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
             "engine": res["engine"], "fonts": res.get("fonts") or [], "problems": res["problems"],
             "seconds": res["seconds"], "pdf": bool(res["pdf"]), "main": main,
-            "missing": missing, "status": res.get("status") or ("ok" if res["pdf"] else "no_pdf")}
+            "missing": missing, "assets": assets, "status": res.get("status") or ("ok" if res["pdf"] else "no_pdf")}
 
 
 DRAFT_DIR = "draft"
@@ -246,13 +270,7 @@ def compile_draft(run: str, main: str, texts: dict[str, str], moves: dict[str, s
     """Compile what a chat reply would make of the project, without touching the project: texts are all its text
     files, moves {from: to} and copies {to: from} apply to its other files. Returns a compile record like that of
     compile_run(); publish_draft() puts its PDF in the project once the reply is saved."""
-    files = _all_files(run)
-    all_set, own_pdf = set(files), os.path.basename(_pdf_for(run, main))
-    others = {}
-    for rel in files:     # a PDF beside a .tex file of the same name can be a figure: only the paper's own is output
-        figure = rel.lower().endswith(".pdf") and rel != own_pdf
-        if rel not in texts and (figure or not _hidden(rel, all_set)) and not _versioned(run, rel):
-            others[moves.get(rel, rel)] = rel
+    others = {moves.get(rel, rel): rel for rel in _source_files(run) if rel not in texts and not _versioned(run, rel)}
     others.update(copies)
     record = compile_files(run, main, texts, others, name=DRAFT_DIR)
     return {**record, "time": time.time(), "inputs": inputs_hash(texts, main, latex.engine())}
@@ -271,7 +289,9 @@ def publish_draft(run: str, state: dict, record: dict) -> bool:
     if record["inputs"] != inputs_hash(_snapshot(run), record["main"], latex.engine()):
         return False
     live.draw(run)       # figures the edit made: the draft drew them in its copy
-    return _publish(run, state, record, _next_build(state), state["version"], os.path.join(run, "build", DRAFT_DIR))
+    if record["assets"] != assets_hash(run):
+        return False     # a figure was replaced meanwhile
+    return _publish(run, state, record, _next_build(state), state["version"], _working(run, DRAFT_DIR))
 
 
 # --------------------------------------------------------------------------- #
@@ -302,28 +322,49 @@ def _publish(run: str, state: dict, record: dict, number: int, version: int, roo
     return shown
 
 
+SHOWN = (".pdf", ".synctex.gz", ".aux")     # the PDF first: it is the one another program may hold
+
+
+def shown_files(run: str, main: str) -> list[str]:
+    """The paths, in the project, of what a build of main shows: its PDF, its jumps to the source and its labels."""
+    stem = os.path.splitext(os.path.basename(_pdf_for(run, main)))[0]
+    return [stem + ext for ext in SHOWN]
+
+
 def _show(run: str, root: str, main: str) -> bool:
-    """Put the PDF built in root in the project, with its labels and its jumps to the source."""
+    """Put the PDF built in root in the project, with its labels and its jumps to the source: all of them, or none when
+    one can't be replaced (False)."""
     built, target = os.path.splitext(_pdf_for(root, main))[0], os.path.splitext(_pdf_for(run, main))[0]
-    new = {}
+    new, old, done = {}, {}, []
     try:
-        for ext in (".pdf", ".synctex.gz", ".aux"):     # all of them are ready before the first one is replaced
+        for ext in SHOWN:     # all of them are ready, and the old ones kept, before the first one is replaced
+            name = f"{target}{ext}.{uuid.uuid4().hex[:8]}"
+            if os.path.exists(target + ext):
+                old[ext] = name + ".old.tmp"
+                shutil.copyfile(target + ext, old[ext])
             if not os.path.exists(built + ext):
                 continue
-            new[ext] = f"{target}{ext}.{uuid.uuid4().hex[:8]}.tmp"
+            new[ext] = name + ".tmp"
             if ext == ".synctex.gz":
                 _retarget(built + ext, new[ext], _paper(root), _paper(run))
             else:
                 shutil.copyfile(built + ext, new[ext])
-        for ext in (".pdf", ".synctex.gz", ".aux"):     # the PDF first: it is the one another program may hold
+        for ext in SHOWN:
             if ext in new:
                 journal.patiently(os.replace, new[ext], target + ext)
-            elif os.path.exists(target + ext):          # an older PDF's jumps would lead to the wrong lines
+            elif ext in old:          # an older PDF's jumps would lead to the wrong lines
                 journal.patiently(os.remove, target + ext)
+            done.append(ext)
     except OSError:
+        for ext in done:
+            with contextlib.suppress(OSError):
+                if ext in old:
+                    journal.patiently(os.replace, old[ext], target + ext)
+                elif ext in new:
+                    journal.patiently(os.remove, target + ext)
         return False
     finally:
-        for tmp in new.values():
+        for tmp in [*new.values(), *old.values()]:
             with contextlib.suppress(OSError):
                 os.remove(tmp)
     with contextlib.suppress(OSError):                 # a second copy, for the author's own use
@@ -371,7 +412,7 @@ def compile_check(run: str, changes: dict[str, str]) -> dict:
     main = state["main"]
     last = state.get("compile") or {}
     current = inputs_hash(_snapshot(run), main, eng)
-    if last.get("inputs") == current and last.get("main") == main and last.get("engine") == eng:
+    if last.get("inputs") == current and last.get("main") == main and last.get("engine") == eng and last.get("assets") == assets_hash(run):
         base = last
     else:
         base = compile_staged(run, main, {}, name=STAGED_DIR + "-before")
@@ -413,6 +454,7 @@ def compile_run(run: str) -> dict:
     build was faster. The record in state["compile"] names the version it compiled (the text may change while it runs)
     and the hash of its files ("inputs"); state["pdf_version"] names the version of the PDF on screen, which stays the
     last good one when a build produces none."""
+    journal.recover(run)
     live.draw(run)            # slow the first time, so before the lock; the copy then finds its pictures ready
     with locking.project_lock(run):
         state = load_state(run)
@@ -430,6 +472,7 @@ def compile_run(run: str) -> dict:
                 shutil.copyfile(_abs(run, rel), dest)
             inputs = inputs_hash(_snapshot(root), main, latex.engine())
             wrong = live.draw(run, _paper(root))
+            assets = assets_hash(run, root)
         except BaseException as e:
             shutil.rmtree(root, ignore_errors=True)
             if isinstance(e, OSError):
@@ -441,32 +484,47 @@ def compile_run(run: str) -> dict:
         record = {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
                   "engine": res["engine"], "fonts": res.get("fonts") or [], "problems": wrong + res["problems"],
                   "seconds": res["seconds"], "time": time.time(),
-                  "pdf": bool(res["pdf"]), "main": main, "missing": missing, "inputs": inputs,
+                  "pdf": bool(res["pdf"]), "main": main, "missing": missing, "inputs": inputs, "assets": assets,
                   "status": res.get("status") or ("ok" if res["pdf"] else "no_pdf")}
+        journal.recover(run)
         with locking.project_lock(run):
             state = load_state(run)  # may have changed during a long compile
-            _publish(run, state, record, number, version, root)
-            save_state(run, state)
+            with _all_or_nothing(run, "showing the new PDF", shown_files(run, main)):    # the PDF and what is said about it
+                _publish(run, state, record, number, version, root)
+                save_state(run, state)
     finally:
         shutil.rmtree(root, ignore_errors=True)
     return summary(run)
 
 
 def _sweep(run: str) -> None:
-    """Remove the folders of builds that a crash cut short: none runs for an hour."""
-    folder = os.path.join(run, "build")
-    for name in os.listdir(folder) if os.path.isdir(folder) else []:
-        full = os.path.join(folder, name)
-        if name.startswith(RUN_DIR) and time.time() - os.path.getmtime(full) > 3600:
-            shutil.rmtree(full, ignore_errors=True)
+    """Remove what builds, trials and downloads left when a crash cut them short: none runs for an hour."""
+    build = os.path.join(run, "build")
+    for folder, starts in [(build, (RUN_DIR, ZIP_NAME, DRAFT_DIR, "chat", "before"))] + [
+            (os.path.join(build, n), ("",)) for n in (STAGED_DIR, STAGED_DIR + "-before", "fix")]:
+        for name in os.listdir(folder) if os.path.isdir(folder) else []:
+            full = os.path.join(folder, name)
+            with contextlib.suppress(OSError):
+                if name.startswith(starts) and time.time() - os.path.getmtime(full) > 3600:
+                    shutil.rmtree(full) if os.path.isdir(full) else os.remove(full)
 
 
-def build_zip(run: str, anyway: bool = False) -> str:
+ZIP_NAME = "download-"
+
+
+def download_zip(run: str, anyway: bool = False) -> str:
+    """build_zip() for one download, in a file of its own that the caller removes: a later one doesn't change it."""
+    os.makedirs(os.path.join(run, "build"), exist_ok=True)
+    _sweep(run)
+    return build_zip(run, anyway, os.path.join(run, "build", f"{ZIP_NAME}{uuid.uuid4().hex[:8]}.zip"))
+
+
+def build_zip(run: str, anyway: bool = False, out: str = "") -> str:
     """The project as a .zip. The figures, tables and captions that come from the results are made again for it, in a
     copy, so they say what the results say now, also when the paper wasn't compiled since. One that can't be made stops
     the export (409) unless anyway: the .zip then has the file as it is in the project, if there is one."""
     journal.recover(run)
-    out, root = os.path.join(run, "paper.zip"), os.path.join(run, "build", "export")
+    out, root = out or os.path.join(run, "paper.zip"), os.path.join(run, "build", "export")
     with locking.project_lock(run):
         texts = _snapshot(run)
         paper, wrong = _paper(run), []
@@ -482,12 +540,10 @@ def build_zip(run: str, anyway: bool = False) -> str:
                 wrong += live.draw(run, paper)
             if wrong and not anyway:
                 raise WorkspaceError("Not exported, because the .zip would be out of date or incomplete. " + " ".join(p["what"] for p in wrong[:5]), 409)
-            files = _all_files(os.path.dirname(paper))
-            all_set = set(files)
+            files = _source_files(run, os.path.dirname(paper))
             with zipfile.ZipFile(out + ".part", "w", zipfile.ZIP_DEFLATED) as z:
                 for rel in files:
-                    if not _hidden(rel, all_set):
-                        z.write(os.path.join(paper, *rel.split("/")), rel)
+                    z.write(os.path.join(paper, *rel.split("/")), rel)
             journal.patiently(os.replace, out + ".part", out)
         finally:
             shutil.rmtree(root, ignore_errors=True)

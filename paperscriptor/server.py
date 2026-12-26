@@ -1,6 +1,7 @@
 """Web server: the FastAPI app behind the browser UI. Start it with `python -m paperscriptor`."""
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -17,6 +18,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 
 from . import writing_guides
 from . import config, frontmatter, ingest, journal, latex, llm, locking, net, pipeline, sharing, voice, workspace
@@ -1415,11 +1417,16 @@ def project_pdf(pid: str, download: bool = False):
     return FileResponse(path, media_type="application/pdf", headers={"Cache-Control": "no-store"})
 
 
+def _remove(path: str) -> None:
+    with contextlib.suppress(OSError):
+        os.remove(path)
+
+
 @app.get("/api/projects/{pid}/zip")
 def project_zip(pid: str, anyway: bool = False):
     """anyway: also when a figure or table can't be made from the results."""
-    path = _ws(workspace.build_zip, _run(pid), anyway)
-    return FileResponse(path, filename="paper.zip")
+    path = _ws(workspace.download_zip, _run(pid), anyway)
+    return FileResponse(path, filename="paper.zip", background=BackgroundTask(_remove, path))
 
 
 @app.get("/api/latex")

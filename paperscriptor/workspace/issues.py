@@ -8,6 +8,8 @@ import json
 import os
 import posixpath
 import re
+import shutil
+import uuid
 from typing import Any, Callable
 
 from .. import citations, config, diagnosis, fit, frontmatter, journal, latex, llm, locking, net, pagecheck, pdfmeasure, venues
@@ -545,9 +547,8 @@ def repair(texts: dict[str, str], chosen: list[dict], main: str = "main.tex") ->
     return new, done
 
 
-def _pages(run: str) -> int | None:
-    """Pages of main text in the last trial."""
-    copy = os.path.join(run, "build", FIX_DIR)
+def _pages(run: str, copy: str) -> int | None:
+    """Pages of main text in the last trial, built in copy."""
     main = load_state(run)["main"]
     rules = {r["check"]: r for r in _venue(run, _read(os.path.join(run, "paper", main), 60_000))[2]}
     if "pages" not in rules or not os.path.exists(_pdf_for(copy, main)):
@@ -575,25 +576,30 @@ def fix(run: str, ids: list[str] | None = None) -> dict:
         now |= live.captions(now, live.Results(run), about)
         done += [f"caption of {live.out_of(p)} written again" for p in sorted(about)]
 
+    trial = os.path.join(run, "build", FIX_DIR, uuid.uuid4().hex[:8])     # two people can press Fix at once
+
     def compiled(new):
-        return compile_staged(run, main, {rel: text for rel, text in new.items() if text != texts.get(rel)}, name=FIX_DIR)
-    if latex.engine():
-        first = compiled(texts)
-        too_long = _pages(run)
-        if done:
-            after = compiled(now)
-            if len(after["errors"]) > len(first["errors"]) or (first["pdf"] and not after["pdf"]):
-                now, done = texts, []
-            else:
-                first = after
-        paper, only = os.path.join(run, "paper"), None if ids is None else set(ids)
-        changes, _, more = fit.settle(now, main, paper, first, compiled, only)
-        if changes and not too_long and _pages(run):     # both columns take more space: over the limit, stay in one
-            compiled(now)
-            narrow, _, less = fit.settle(now, main, paper, first, compiled, only, span=False)
-            if narrow and not _pages(run):
-                changes, more = narrow, less
-        now, done = {**now, **changes}, done + more
+        return compile_staged(run, main, {rel: text for rel, text in new.items() if text != texts.get(rel)}, folder=trial)
+    try:
+        if latex.engine():
+            first = compiled(texts)
+            too_long = _pages(run, trial)
+            if done:
+                after = compiled(now)
+                if len(after["errors"]) > len(first["errors"]) or (first["pdf"] and not after["pdf"]):
+                    now, done = texts, []
+                else:
+                    first = after
+            paper, only = os.path.join(run, "paper"), None if ids is None else set(ids)
+            changes, _, more = fit.settle(now, main, paper, first, compiled, only)
+            if changes and not too_long and _pages(run, trial):     # both columns take more space: over the limit, stay in one
+                compiled(now)
+                narrow, _, less = fit.settle(now, main, paper, first, compiled, only, span=False)
+                if narrow and not _pages(run, trial):
+                    changes, more = narrow, less
+            now, done = {**now, **changes}, done + more
+    finally:
+        shutil.rmtree(trial, ignore_errors=True)
     changed = {rel: text for rel, text in now.items() if text != texts.get(rel)}
     if not changed:
         raise WorkspaceError("Nothing here can be fixed automatically. Each issue says what to change.", 409)
