@@ -302,5 +302,7 @@ Works with any LaTeX project, including Overleaf downloads.
   A change cut short by a crash or power loss is rolled back the next time the project opens.
 - **Export a `.zip`** for Overleaf any time. Figures and tables from your results are made again for it. When one can't
   be made, the export says which and why, and you choose whether to go on.
+  Your own PDFs are included, also a figure beside its `.tex` source. The PDFs that the app compiled are left out, also
+  after you rename the main file, unless the paper includes one.
 - **Unsaved text is saved when you leave a paper**, also with the browser's Back button. If it can't be saved, you are
   asked first.
