@@ -351,6 +351,7 @@ def of_compile(res: dict, log: str, paper_dir: str, main: str) -> list[dict]:
 _MODEL_CAUSES = (
     ("setup", r"isn't running|start the ollama|ollama serve", "Start the Ollama app, then try again."),
     ("setup", r"isn't installed in ollama|ollama pull", "Download the model on the home page, then try again."),
+    ("setup", r"key has expired", "Enter the new key in the Models card, or in the .env file and start the app again."),
     ("setup", r"\(401\)|api key", "Check the OpenRouter key in the Models card."),
     ("setup", r"\(402\)|out of credits", "Add credits at openrouter.ai, or pick a local model."),
     ("setup", r"is off in \w+ mode|(?:offline|hybrid) mode allows", "Change the network mode in Settings, or pick a local model."),

@@ -467,6 +467,8 @@ class LLM:
 
             low = (msg or "").lower()
             if r.status_code == 401:
+                if "expired" in low:
+                    raise LLMError("Your OpenRouter API key has expired (401). Make a new one at openrouter.ai/settings/keys.")
                 raise LLMError("OpenRouter rejected the API key (401). Check the key.")
             if r.status_code == 402:
                 raise LLMError("OpenRouter says the account is out of credits (402).")

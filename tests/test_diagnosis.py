@@ -105,6 +105,7 @@ assert latex._errors("!pdfTeX error: pdflatex (file ./figures/a.png): libpng: in
 # ---- failed model calls ----
 for message, cause in (("Ollama isn't running at http://127.0.0.1:11434. Start the Ollama app", "setup"),
                        ("OpenRouter rejected the API key (401). Check the key.", "setup"),
+                       ("Your OpenRouter API key has expired (401). Make a new one at openrouter.ai/settings/keys.", "setup"),
                        ("OpenRouter says the account is out of credits (402).", "setup"),
                        ("the model used its whole output allowance thinking and gave no answer (twice)", "model"),
                        ("The local model 'x' failed: empty response from model", "model"),
