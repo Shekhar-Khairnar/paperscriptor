@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from paperscriptor import config, latex, llm, server, workspace  # noqa: E402
 from paperscriptor.workspace import build as wbuild  # noqa: E402
+from paperscriptor.workspace import project as wproject  # noqa: E402
 
 config.RUNS_DIR = tempfile.mkdtemp()
 llm.supports_tools = lambda model: False
@@ -24,7 +25,7 @@ DOC = "\\documentclass{article}\n\\begin{document}\nText one.\n\\end{document}\n
 hook = {}        # "during": called with the folder and the text while a build runs
 
 
-def fake_compile(folder, main="main.tex", timeout=600, search_dirs=()):
+def fake_compile(folder, main="main.tex", timeout=600, search_dirs=(), job=""):
     """The PDF is the text and the figure; a text with BROKEN gives an error."""
     path = os.path.join(folder, *main.split("/"))
     with open(path, encoding="utf-8") as f:
@@ -35,7 +36,7 @@ def fake_compile(folder, main="main.tex", timeout=600, search_dirs=()):
             text = f.read()
     figure = os.path.join(folder, "figures", "plot.png")
     seen = open(figure, "rb").read() if os.path.exists(figure) else b""
-    stem = os.path.join(folder, os.path.splitext(os.path.basename(main))[0])
+    stem = os.path.join(folder, job or os.path.splitext(os.path.basename(main))[0])
     with open(stem + ".pdf", "wb") as f:
         f.write(b"%PDF " + text.encode() + seen)
     with gzip.open(stem + ".synctex.gz", "wt", encoding="utf-8") as f:
@@ -96,10 +97,8 @@ assert names(run) == ["study.tex"] and listed(run) == {"study.tex"}, names(run)
 # a PDF the author adds under the old name is the author's
 put(run, "main.pdf", b"%PDF a figure")
 assert names(run) == ["main.pdf", "study.tex"]
-# a generated paper: its first PDF was made before the editor opened it
-run = project({"main.pdf": b"%PDF made by the pipeline"})
-workspace.rename_file(run, "main.tex", "study.tex")
-assert names(run) == ["study.tex"]
+
+
 # renamed with its folder, moved back by undoing, and another main file chosen
 run = project({"src/main.tex": DOC, "supp.tex": DOC}, main="src/main.tex")
 workspace.compile_run(run)
@@ -123,19 +122,111 @@ else:
 workspace.restore(run, 1)
 workspace.compile_run(run)
 assert names(run) == ["main.tex"], names(run)
-# a project from before this was recorded: the main files of its versions say which PDFs are output
-run = project({"study.pdf": b"%PDF older build"})
-workspace.rename_file(run, "main.tex", "study.tex")
-workspace.rename_file(run, "study.tex", "last.tex")
-state = workspace.load_state(run)
-state.pop("outputs")
-workspace.save_state(run, state)
-assert names(run) == ["last.tex"], names(run)
-# another document includes the output: then it is needed
-put(run, "last.tex", DOC.replace("Text one.", "\\includepdf[pages=-]{study.pdf}"))
-assert names(run) == ["last.tex", "study.pdf"]
-put(run, "last.tex", DOC.replace("Text one.", "% \\includepdf{study.pdf}"))
-assert names(run) == ["last.tex"]
+
+# ---- a project from before run/output: the PDFs of its builds are in paper/ ----
+def older(files: dict, main="main.tex", **more) -> str:
+    run = project(files)
+    state = workspace.load_state(run)
+    del state["separate"]
+    state.update({"main": main, **more})
+    for name in [n for n in files if n.endswith(".pdf")]:      # put back: a new project had none of this
+        put(run, name, files[name])
+        if name[:-4] + ".synctex.gz" in files:
+            put(run, name[:-4] + ".synctex.gz", files[name[:-4] + ".synctex.gz"])
+    workspace.save_state(run, state)
+    return run
+
+
+def output(run: str) -> list[str]:
+    top = os.path.join(run, "output")
+    return sorted(os.path.relpath(os.path.join(d, f), top).replace("\\", "/") for d, _, fs in os.walk(top) for f in fs)
+
+
+def built_one(stem: str) -> dict:
+    return {stem + ".pdf": b"%PDF " + stem.encode(), stem + ".synctex.gz": b"x", stem + ".aux": b"y"}
+
+
+# a generated paper that the editor never opened
+run = project(built_one("main"))
+assert names(run) == ["main.tex"] and output(run) == ["main.aux", "main.pdf", "main.synctex.gz"]
+assert c.get(url(run) + "/pdf").content == b"%PDF main"
+# earlier main files, one renamed outside the app (the history still says main.tex) while a figure has its name
+FIG = DOC.replace("Text one.", "\\includegraphics{figures/main}")
+run = older({**built_one("main"), **built_one("supp"), "supp.tex": DOC, "figures/main.png": b"PNG"})
+os.replace(os.path.join(run, "paper", "main.tex"), os.path.join(run, "paper", "study.tex"))
+put(run, "study.tex", FIG)
+os.remove(os.path.join(run, "paper", "supp.tex"))
+assert names(run) == ["figures/main.png", "study.tex"], names(run)
+assert {"main.pdf", "supp.pdf"} <= set(output(run))                       # moved, not deleted
+# no proof that a build made it: it is the author's, also with the name of the paper, and no build replaces it
+for files, more in (({"main.pdf": b"%PDF mine"}, {}), ({"plot.tex": DOC, "plot.pdf": b"%PDF mine"}, {"main": "plot.tex"})):
+    run = older(files, **more)
+    mine = next(n for n in files if n.endswith(".pdf"))
+    for _ in range(2):
+        workspace.compile_run(run)
+        assert zipped(run)[mine] == b"%PDF mine" and c.get(url(run) + "/pdf").content.startswith(b"%PDF \\documentclass")
+# open in another program: it is shown and kept out of the list, and moved another time
+run = older(built_one("main"))
+real_replace = os.replace
+
+
+def held(a, b):
+    if str(a).endswith("main.pdf") and "paper" in str(a):
+        raise PermissionError(13, "in use")
+    return real_replace(a, b)
+
+
+wproject.os.replace = held
+assert names(run) == ["main.tex"] and workspace.summary(run)["pdf"] and listed(run) == {"main.tex"}
+wproject.os.replace = real_replace
+assert workspace.summary(run)["pdf"] and names(run) == ["main.tex"] and not os.path.exists(os.path.join(run, "paper", "main.pdf"))
+assert workspace.load_state(run)["separate"] and output(run) == ["main.aux", "main.pdf", "main.synctex.gz"]
+
+# ---- a figure with the name of the paper is never replaced ----
+run = project({"plot.pdf": b"%PDF the figure", "main.tex": DOC.replace("Text one.", "\\includegraphics{plot}")})
+workspace.compile_run(run)
+workspace.rename_file(run, "main.tex", "plot.tex")
+used: list[bytes] = []
+hook["during"] = lambda folder, text: used.append(open(os.path.join(folder, "plot.pdf"), "rb").read())
+for _ in range(2):
+    d = workspace.compile_run(run)
+    assert d["pdf"] and d["pdf_version"] == d["version"]
+wbuild.compile_staged(run, "plot.tex", {})
+hook.clear()
+assert used == [b"%PDF the figure"] * 3                                  # and LaTeX finds it, not its own PDF
+assert zipped(run)["plot.pdf"] == b"%PDF the figure"
+assert b"includegraphics{plot}" in c.get(url(run) + "/pdf").content
+workspace.restore(run, 1)
+assert zipped(run)["plot.pdf"] == b"%PDF the figure"
+
+# ---- the PDF goes with its document; another document of that name never gets it ----
+run = project({"a/main.tex": DOC.replace("one", "A"), "b/main.tex": DOC.replace("one", "B")}, main="a/main.tex")
+workspace.compile_run(run)
+workspace.set_main(run, "b/main.tex")
+assert not workspace.summary(run)["pdf"]
+workspace.compile_run(run)
+assert output(run) == [f"{d}/main{e}" for d in "ab" for e in (".aux", ".pdf", ".synctex.gz")]
+d = workspace.rename_file(run, "b", "c")
+assert d["pdf"] and d["pdf_version"] == 2 and b"Text B." in c.get(url(run) + "/pdf").content
+workspace.delete_file(run, "a")
+workspace.new_file(run, "a/main.tex")
+assert not [n for n in output(run) if n.startswith("a/")]
+# the main file is renamed outside the app: its old PDF stays out of the paper, whatever its figures are called
+run = project({"figures/main.pdf": b"%PDF fig", "main.tex": FIG})
+workspace.compile_run(run)
+os.replace(os.path.join(run, "paper", "main.tex"), os.path.join(run, "paper", "study.tex"))
+assert zipped(run) == {"figures/main.pdf": b"%PDF fig", "study.tex": FIG.encode()}
+# a supplement that shows the paper, and uses its labels
+run = project({"supp.tex": DOC.replace("Text one.", "\\externaldocument{main}\\includepdf[pages=-]{main.pdf}")})
+workspace.compile_run(run)
+workspace.set_main(run, "supp.tex")
+hook["during"] = lambda folder, text: used.append(b" ".join(sorted(n.encode() for n in os.listdir(folder))))
+d = workspace.compile_run(run)
+hook.clear()
+assert used[-1] == b"main.aux main.pdf main.tex supp.tex" and not d["compile"]["missing"]
+assert names(run) == ["main.pdf", "main.tex", "supp.tex"] and listed(run) == {"main.tex", "supp.tex"}
+put(run, "supp.tex", DOC.replace("Text one.", "% \\includepdf{main.pdf}\n\\includegraphics{figures/main}"))
+assert names(run) == ["main.tex", "supp.tex"]
 
 # ---- a figure beside its source ----
 USES = DOC.replace("Text one.", "\\includegraphics{figures/score}")
@@ -153,9 +244,13 @@ assert seen == [True]
 
 # ---- one of the files of a PDF is locked: all of them stay as they were ----
 def parts(run: str) -> list[str]:
-    base = os.path.join(run, "paper", "main")
+    base = os.path.join(run, "output", "main")
     with open(base + ".pdf", "rb") as f, gzip.open(base + ".synctex.gz", "rt") as g, open(base + ".aux") as h:
-        return ["two" if "two" in t else "one" for t in (f.read().decode(), g.read(), h.read())]
+        out = ["two" if "two" in t else "one" for t in (f.read().decode(), g.read(), h.read())]
+    with open(os.path.join(run, "paper.pdf"), "rb") as f:         # the copy the home page offers
+        second = "two" if b"two" in f.read() else "one"
+    assert second == out[0], (second, out)
+    return out
 
 
 real = wbuild.journal.patiently
@@ -189,9 +284,29 @@ for ending in (".pdf", ".synctex.gz", ".aux", "state.json"):
         assert record is None and not wbuild.journal.pending(run)
     else:
         assert not record["pdf"] and "couldn't replace" in record["message"], record
-    assert not [n for n in os.listdir(os.path.join(run, "paper")) if n.endswith("tmp")]
+    assert not [n for d in ("output", ".") for n in os.listdir(os.path.join(run, d)) if n.endswith("tmp")]
     workspace.compile_run(run)
     assert parts(run) == ["two"] * 3 and workspace.load_state(run)["pdf_version"] == 2
+
+# only the second copy is open in another program: the new PDF is shown, and the home page gives that one
+run = project()
+workspace.compile_run(run)
+workspace.save_file(run, "main.tex", DOC.replace("one", "two"))
+
+
+def second_locked(action, *paths):
+    if os.path.basename(str(paths[-1])) == "paper.pdf":
+        raise PermissionError(13, "in use")
+    return real(action, *paths)
+
+
+wbuild.journal.patiently = second_locked
+assert workspace.compile_run(run)["pdf_version"] == 2
+wbuild.journal.patiently = real
+job = llm.Job("20990109-000000-aaaaaaaa", run)
+job.files["paper.pdf"] = os.path.join(run, "paper.pdf")
+server.JOBS[job.id] = job
+assert b"Text two." in c.get(f"/api/jobs/{job.id}/files/paper.pdf").content
 
 # ---- a figure is replaced while the chat's edit compiles: that PDF isn't the newest version ----
 run = project({"figures/plot.png": b"OLD"})
@@ -203,7 +318,7 @@ d = c.post(url(run) + "/chat", json={"message": "change it", "model": "x/y", "ap
 hook.clear()
 assert d["version"] == 2 and d["pdf_version"] == 1, (d["version"], d["pdf_version"])      # the page compiles it again
 workspace.compile_run(run)
-with open(os.path.join(run, "paper", "main.pdf"), "rb") as f:
+with open(os.path.join(run, "output", "main.pdf"), "rb") as f:
     assert f.read().endswith(b"NEW")
 # nothing changed meanwhile: the edit's PDF is shown at once
 run = project({"figures/plot.png": b"OLD"})

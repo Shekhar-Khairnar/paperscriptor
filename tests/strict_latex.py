@@ -375,7 +375,7 @@ def listed(root: str, name: str) -> str:
     if kinds != wanted:
         return f"the list has {sorted(kinds) or 'nothing'}, not {sorted(wanted) or 'nothing'}: {[p['what'] for p in found['issues']]}"
     if found["limit"]:      # the page of the reference list, found another way
-        texts = pdfmeasure.measure(os.path.join(paper, "main.pdf"))[2]
+        texts = pdfmeasure.measure(os.path.join(run, "output", "main.pdf"))[2]
         rows: dict = {}
         for t in texts:
             rows[(t.page, t.x0 > 300, round(t.y))] = rows.get((t.page, t.x0 > 300, round(t.y)), "") + t.text.strip()

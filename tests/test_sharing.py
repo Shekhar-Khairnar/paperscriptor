@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from paperscriptor import config, latex, server, workspace  # noqa: E402
 from paperscriptor.workspace import presence  # noqa: E402
+from paperscriptor.workspace import project as wproject  # noqa: E402
 from paperscriptor.workspace.merge import merge3, text_hash  # noqa: E402
 
 config.RUNS_DIR = tempfile.mkdtemp()
@@ -137,6 +138,22 @@ if node := shutil.which("node"):
     web.should_exit = True
     thread.join(10)
     assert out.returncode == 0 and out.stdout.strip() == "ok", out.stderr or out.stdout
+
+# ---- 4c. read at the very moment a save replaces the file: the reader waits (Windows refuses to open it then)
+real_open, refusals = open, []
+
+
+def replaced_now(path, *a, **k):
+    if str(path).endswith(("main.tex", "state.json")) and len(refusals) < 4:
+        refusals.append(path)
+        raise PermissionError(13, "Permission denied")
+    return real_open(path, *a, **k)
+
+
+wproject.open = replaced_now
+r = c.get(f"/api/projects/{pid}")
+del wproject.open
+assert r.status_code == 200 and len(refusals) == 4, r.text
 
 # an old editor without base still saves as before
 r = c.post(f"/api/projects/{pid}/file", json={"path": "main.tex", "text": both})

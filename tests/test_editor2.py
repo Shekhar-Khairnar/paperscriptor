@@ -207,7 +207,8 @@ h1,4:4736286,30000000:10000000,655360,0
 }}1
 Postamble:
 """
-with gzip.open(os.path.join(paper, "main.synctex.gz"), "wt") as f:
+os.makedirs(os.path.join(run, "output"), exist_ok=True)
+with gzip.open(os.path.join(run, "output", "main.synctex.gz"), "wt") as f:
     f.write(sync)
 fw = c.get(f"/api/projects/{pid}/synctex/forward", params={"path": "sections/intro.tex", "line": 3}).json()
 assert fw["page"] == 1 and abs(fw["x"] - 72.0) < 0.1 and abs(fw["y"] - (11000000 - 655360) / 65781.76) < 0.5, fw

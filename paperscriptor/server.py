@@ -529,6 +529,8 @@ def cancel(job_id: str):
 @app.get("/api/jobs/{job_id}/files/{name}")
 def download(job_id: str, name: str):
     path = _job(job_id).files.get(name)  # only files the pipeline registered
+    if path and name == "paper.pdf" and os.path.exists(os.path.join(run := os.path.dirname(path), "workspace", "state.json")):
+        path = _ws(workspace.pdf_path, run) or path       # the PDF the editor shows, also when the copy couldn't be replaced
     if not path or not os.path.exists(path):
         raise HTTPException(404, "File not available.")
     return FileResponse(path, filename=name)

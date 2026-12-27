@@ -203,7 +203,7 @@ def _pdf_step_detail(out_text: str) -> str:
                     "figures for one that is damaged, unusually large, or not a real PNG, JPG or PDF.")
 
 
-def compile_project(paper_dir: str, main: str = "main.tex", timeout: int = 600, search_dirs=()) -> dict:
+def compile_project(paper_dir: str, main: str = "main.tex", timeout: int = 600, search_dirs=(), job: str = "") -> dict:
     """Compile paper_dir/main. Returns {ok, pdf, engine, errors, seconds, message, status, problems}, plus fonts
     (font_swaps) when the engine finished. problems says what is wrong, whose fault it is and how to fix it
     (diagnosis.of_compile), including what LaTeX doesn't call an error, such as a figure that covers the next column.
@@ -211,17 +211,19 @@ def compile_project(paper_dir: str, main: str = "main.tex", timeout: int = 600, 
     no fresh, non-empty PDF), timeout, crashed (the engine couldn't run) or no_engine. pdf is the path of a PDF
     this run produced, never an older one left in the folder; message keeps the engine's last words when no PDF
     was produced (a missing format file gives no LaTeX error to parse).
+    job: another name for the files LaTeX writes, for a paper whose own name is that of a figure.
     search_dirs: extra folders LaTeX also looks in (used for placeholder images of missing figures).
     Like Overleaf, compiling continues past errors so a PDF is produced whenever possible."""
-    res = _compile(paper_dir, main, timeout, search_dirs)
+    res = _compile(paper_dir, main, timeout, search_dirs, job)
     log = res.pop("log", "")
     return {**res, "problems": diagnosis.of_compile(res, log, paper_dir, main)}
 
 
-def _compile(paper_dir: str, main: str, timeout: int, search_dirs) -> dict:
+def _compile(paper_dir: str, main: str, timeout: int, search_dirs, job: str) -> dict:
     """compile_project() without the problems, and with the LaTeX log."""
     eng = engine()
-    stem = os.path.splitext(os.path.basename(main))[0]  # outputs land in paper_dir, named after the file
+    own = os.path.splitext(os.path.basename(main))[0]
+    stem = job or own           # outputs land in paper_dir, named after the file or the job
     pdf = os.path.join(paper_dir, stem + ".pdf")
     if not eng:
         return {"ok": False, "pdf": None, "engine": None, "errors": [], "seconds": 0,
@@ -231,17 +233,25 @@ def _compile(paper_dir: str, main: str, timeout: int, search_dirs) -> dict:
         before = os.path.getmtime(pdf) if os.path.exists(pdf) else 0
         out_parts = []
         try:
+            source = main
+            if job:
+                if os.path.exists(os.path.join(paper_dir, own + ".bbl")):       # a bibliography that came with the paper
+                    shutil.copyfile(os.path.join(paper_dir, own + ".bbl"), os.path.join(paper_dir, job + ".bbl"))
+                if eng != "pdflatex":           # Tectonic names its files after the file it reads
+                    source = job + ".tex"
+                    with open(os.path.join(paper_dir, source), "w", encoding="utf-8") as f:
+                        f.write(f"\\input{{{main}}}\n")
             if eng == "pdflatex":
                 tex = open(os.path.join(paper_dir, main), encoding="utf-8", errors="replace").read()
                 bib = ["biber", stem] if ("\\addbibresource" in tex and shutil.which("biber")) else ["bibtex", stem]
-                pl = ["pdflatex", "-interaction=nonstopmode", "-file-line-error", "-synctex=1", main]
+                pl = ["pdflatex", "-interaction=nonstopmode", "-file-line-error", "-synctex=1", *([f"-jobname={job}"] if job else []), main]
                 cmds = [pl, bib, pl, pl]
             else:
                 exe = shutil.which("tectonic") or TECTONIC_EXE
                 extra = [a for d in (*search_dirs, FONTS_DIR) for a in ("-Z", f"search-path={d}")]
                 if not net.allows("downloads"):  # use only LaTeX packages Tectonic downloaded before
                     extra.append("--only-cached")
-                cmds = [[exe, "--keep-logs", "--synctex", "-Z", "continue-on-errors", *extra, "--outdir", ".", main]]
+                cmds = [[exe, "--keep-logs", "--synctex", "-Z", "continue-on-errors", *extra, "--outdir", ".", source]]
             env = dict(os.environ)
             if search_dirs:  # pdflatex/bibtex (TeX Live and MiKTeX): a trailing separator keeps the default paths
                 env["TEXINPUTS"] = os.pathsep.join(search_dirs) + os.pathsep + env.get("TEXINPUTS", "")

@@ -1,12 +1,23 @@
 """Full paper-writing pipeline through the web API, with a mocked OpenRouter, Semantic Scholar and OpenAlex
-(no network, no credits, no LaTeX). Run: python tests/test_pipeline.py"""
+(no network, no credits, a fake LaTeX). Run: python tests/test_pipeline.py"""
 import io, json, os, sys, tempfile, time, types, zipfile, struct, zlib
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from fastapi.testclient import TestClient
 from paperscriptor import config, latex, llm, pipeline, prompts, references, server
 
 config.RUNS_DIR = tempfile.mkdtemp()
-latex.engine = lambda: None                                            # no PDF build in this test
+
+
+def fake_latex(folder, main="main.tex", timeout=600, search_dirs=(), job=""):
+    """What pdflatex leaves in the folder. The .synctex.gz of a real one names the folders of this computer."""
+    for ext in (".pdf", ".synctex.gz", ".aux", ".log", ".out", ".toc", ".bbl", ".blg", ".fls"):
+        with open(os.path.join(folder, "main" + ext), "wb") as f:
+            f.write(b"%PDF " + folder.encode())
+    return {"ok": True, "pdf": os.path.join(folder, "main.pdf"), "engine": "fake", "errors": [], "problems": [], "seconds": 0,
+            "message": "", "status": "ok"}
+
+
+latex.engine, latex.compile_project = lambda: "fake", fake_latex
 references.time = types.SimpleNamespace(sleep=lambda s: None, time=time.time)  # skip S2 rate-limit pauses
 
 TEX = r"""\documentclass{article}
@@ -118,6 +129,15 @@ assert calls.get("check") == 1 and calls.get("editor") == 1, calls
 assert r"Checked~\cite{He2016DeepResidual}" in main, main                # fix applied, citation kept
 assert "Vaswani2017AttentionAll" not in bib and bib.count("@") == 1, bib  # uncited paper trimmed
 assert "TODO.md" in names
+made = [n for n in names if n.startswith("main.")]                        # nothing that LaTeX wrote
+assert made == ["main.tex"] and not any(s["run_dir"].encode() in z.read(n) for n in names), names
+assert c.get(f"/api/jobs/{jid}/files/paper.pdf").content.startswith(b"%PDF")
+pid = os.path.basename(s["run_dir"])
+d = c.get(f"/api/projects/{pid}").json()
+assert d["pdf"] and not [f["path"] for f in d["files"] if f["path"].endswith(".pdf")], d["files"]
+with zipfile.ZipFile(io.BytesIO(c.get(f"/api/projects/{pid}/zip").content)) as again:
+    assert sorted(again.namelist()) == names, (names, again.namelist())   # the editor exports the same files
+latex.engine = lambda: None                                               # no more PDF builds in this test
 # the mock drafts drop the template's front matter: code puts it back, with the authors
 assert r"\input{math_commands.tex}" in main and r"\title{T}" in main and main.count(r"\maketitle") == 1, main
 assert "Ada Lovelace" in main and r"\texttt{ada@lon.example}" in main and "Ambitious" not in main, main

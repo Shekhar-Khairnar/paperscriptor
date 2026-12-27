@@ -19,6 +19,7 @@ applied is kept (renamed .damaged) and the author is told; nothing is guessed.
 
 from __future__ import annotations
 
+import filecmp
 import json
 import os
 import re
@@ -171,6 +172,8 @@ def _rollback(run: str, data: dict[str, Any]) -> None:
         if copy:
             match_case(run, rel)
             full = _full(run, rel)
+            if os.path.isfile(full) and filecmp.cmp(full, os.path.join(run, BLOBS, copy), shallow=False):
+                continue        # not changed yet, and maybe open in another program
             os.makedirs(os.path.dirname(full), exist_ok=True)
             shutil.copy2(os.path.join(run, BLOBS, copy), full + ".journal-tmp")
             patiently(os.replace, full + ".journal-tmp", full)

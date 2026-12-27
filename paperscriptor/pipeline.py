@@ -17,7 +17,6 @@ import re
 import shutil
 import time
 import traceback
-import zipfile
 from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 
@@ -1258,19 +1257,15 @@ INSTRUCTION:
     job.files["main.tex"] = os.path.join(paper_dir, "main.tex")
     job.files["references.bib"] = os.path.join(paper_dir, "references.bib")
 
+    from .workspace import build, project        # the editor's modules import this one
     pdf = compile_pdf(paper_dir, job)
+    project._separate(run, {"main": "main.tex"})     # paper/ keeps the author's files only
     if pdf:
-        shutil.copy(pdf, os.path.join(run, "paper.pdf"))
+        shutil.copy(project._pdf_for(run, "main.tex"), os.path.join(run, "paper.pdf"))
         job.files["paper.pdf"] = os.path.join(run, "paper.pdf")
 
     zip_path = os.path.join(run, "paper.zip")
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
-        for root, _, files in os.walk(paper_dir):
-            for name in files:
-                if name.endswith((".aux", ".log", ".blg", ".out")):
-                    continue
-                full = os.path.join(root, name)
-                z.write(full, os.path.relpath(full, paper_dir))
+    build.write_zip(run, zip_path, run)
     job.files["paper.zip"] = zip_path
 
 

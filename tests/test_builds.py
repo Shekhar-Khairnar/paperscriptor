@@ -89,7 +89,7 @@ def write(run: str, text: str) -> int:
 
 def shown(run: str) -> tuple[str, int, int]:
     """(the words in the PDF, the version it is said to be, the version of the record); all the files must agree."""
-    base = os.path.join(run, "paper", "main")
+    base = os.path.join(run, "output", "main")
     with open(base + ".pdf", "rb") as f:
         pdf = f.read().decode()
     with gzip.open(base + ".synctex.gz", "rt", encoding="utf-8") as f:
@@ -116,7 +116,8 @@ with open(os.path.join(run, "paper.pdf"), "rb") as f:
     assert b"Text two." in f.read()
 assert len(set(FOLDERS)) == 2 and all("compile-" in f for f in FOLDERS)                          # each in a folder of its own
 assert not [n for n in os.listdir(os.path.join(run, "build")) if n.startswith("compile-")]       # and nothing is left of them
-assert not [n for n in os.listdir(os.path.join(run, "paper")) if n.endswith(".tmp")]
+assert os.listdir(os.path.join(run, "paper")) == ["main.tex"]                                       # the author's files only
+assert not [n for n in os.listdir(os.path.join(run, "output")) if n.endswith(".tmp")]
 
 # ---- the other order: each build is shown when it ends, and says which version it is ----
 run = project()
@@ -164,7 +165,7 @@ workspace.set_main(run, "sub/main.tex")
 end()
 assert workspace.load_state(run)["compile"] is None and not workspace.summary(run)["pdf"]
 workspace.compile_run(run)
-with open(os.path.join(run, "paper", "main.pdf"), "rb") as f:
+with open(os.path.join(run, "output", "sub", "main.pdf"), "rb") as f:
     assert b"of the supplement" in f.read()
 
 # ---- five at once, started and ended in any order ----

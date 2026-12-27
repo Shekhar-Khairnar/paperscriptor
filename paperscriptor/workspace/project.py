@@ -11,6 +11,7 @@ import re
 import shutil
 import threading
 import time
+from collections.abc import Callable
 
 from .. import config, diagrams, evidence, guards, ingest, journal, latex, llm, locking
 from .merge import merge3, text_hash
@@ -49,10 +50,10 @@ def _locked(fn):
 
 
 @contextlib.contextmanager
-def _all_or_nothing(run: str, what: str, paths, results: dict | None = None, more=()):
-    """A change to several project files (paths; more: files outside paper/) and the history, inside the project's lock:
-    an error or a crash part way puts everything back as it was."""
-    journal.begin(run, what, list(more), results, blobs=["paper/" + rel for rel in paths])
+def _all_or_nothing(run: str, what: str, paths, results: dict | None = None, more=(), built=()):
+    """A change to several project files (paths; more: text files outside paper/; built: compiled files outside it) and the
+    history, inside the project's lock: an error or a crash part way puts everything back as it was."""
+    journal.begin(run, what, list(more), results, blobs=["paper/" + rel for rel in paths] + list(built))
     try:
         yield
         journal.done(run)
@@ -62,10 +63,10 @@ def _all_or_nothing(run: str, what: str, paths, results: dict | None = None, mor
 
 
 @contextlib.contextmanager
-def _by_hand(run: str, what: str, paths, more=()):
+def _by_hand(run: str, what: str, paths, more=(), built=()):
     """_all_or_nothing for one change the author makes: a disk that is full or a file that is locked is told plainly."""
     try:
-        with _all_or_nothing(run, what, paths, more=more):
+        with _all_or_nothing(run, what, paths, more=more, built=built):
             yield
     except OSError as e:
         raise WorkspaceError(f"Couldn't finish {what} ({e.strerror or e}), so nothing was changed. Free some disk space or close "
@@ -123,11 +124,24 @@ def is_text(rel: str) -> bool:
     return _ext(rel) in TEXT_EXT
 
 
+def _content(path: str, errors: str = "strict") -> str:
+    """The text of a file. On Windows it can't be opened in the moment a save replaces it: wait for that, as writing does."""
+    for pause in (0.01, 0.02, 0.05, 0.1, 0.2):
+        try:
+            with open(path, encoding="utf-8", errors=errors) as f:
+                return f.read()
+        except PermissionError:
+            if os.path.isdir(path):
+                raise
+            time.sleep(pause)
+    with open(path, encoding="utf-8", errors=errors) as f:
+        return f.read()
+
+
 def _read(path: str, limit: int | None = None) -> str:
     if not os.path.exists(path):
         return ""
-    with open(path, encoding="utf-8", errors="replace") as f:
-        text = f.read()
+    text = _content(path, "replace")
     return text[:limit] if limit else text
 
 
@@ -212,7 +226,22 @@ def _new_path(rel: str) -> str:
     return rel
 
 
-_INCLUDED = re.compile(r"\\include(?:graphics|pdf)\*?\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}")
+# --------------------------------------------------------------------------- #
+# What LaTeX made is kept in run/output, under the path of the document it was made from. paper/ holds the author's files
+# only, so a build never replaces one of them, and nothing that was compiled is taken for one.
+# --------------------------------------------------------------------------- #
+OUTPUT = "output"
+SHOWN = (".pdf", ".synctex.gz", ".aux")     # the PDF, its jumps to the source and its labels
+_INCLUDED = re.compile(r"\\include(graphics|pdf)\*?\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}")
+
+
+def _outputs(doc: str) -> list[str]:
+    """Where the PDF of a document is kept, with its jumps and labels: paths in the project's folder."""
+    return [f"{OUTPUT}/{os.path.splitext(doc)[0]}{ext}" for ext in SHOWN]
+
+
+def _pdf_for(run: str, main: str) -> str:
+    return os.path.join(run, *_outputs(main)[0].split("/"))
 
 
 def _file_hash(path: str) -> str:
@@ -223,42 +252,121 @@ def _file_hash(path: str) -> str:
         return ""
 
 
-def _own_pdfs(main: str) -> set[str]:
-    """Where the PDF of a main file is: builds put it at the top of the project, other programs beside the .tex file."""
-    stem = os.path.splitext(main)[0]
-    return {posixpath.basename(stem) + ".pdf", stem + ".pdf"}
+def _included(root: str, files: list[str]) -> tuple[set[str], set[str]]:
+    """The PDFs the text includes by name, and those it can mean by a name without an ending (plot for plot.pdf)."""
+    said, meant = set(), set()
+    for rel in files:
+        if rel.lower().endswith(".tex"):
+            for kind, name in _INCLUDED.findall(re.sub(r"(?<!\\)%.*", "", _read(_abs(root, rel)))):
+                name = posixpath.normpath(name.strip())
+                if name.lower().endswith(".pdf"):
+                    said.add(name)
+                elif kind == "pdf":
+                    said.add(name + ".pdf")
+                else:
+                    meant.add(name + ".pdf")
+    return said, meant
 
 
-def _old_pdfs(run: str, state: dict) -> dict[str, str]:
-    """{path: hash} of the PDFs of files that were the main file before. They aren't part of the project any more; one with
-    other content is a file the author put there. A state from before this was kept: its versions name the main files."""
-    if "outputs" in state:
-        return state["outputs"]
-    mains = {v["main"] for v in state.get("versions") or [] if v.get("main")} - {state["main"]}
-    names = {p for m in mains for p in _own_pdfs(m)} - _own_pdfs(state["main"])
-    return {p: h for p in names if (h := _file_hash(_abs(run, p)))}
+def _drop_outputs(run: str, docs) -> None:
+    """The documents are gone, so what was compiled from them goes too."""
+    for doc in docs:
+        for rel in _outputs(doc) if doc.lower().endswith(".tex") else ():
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(run, *rel.split("/")))
+
+
+def _moved_outputs(moves: dict[str, str]) -> list[str]:
+    """What _move_outputs() may change."""
+    return [rel for doc in {*moves, *moves.values()} if doc.lower().endswith(".tex") for rel in _outputs(doc)]
+
+
+def _move_outputs(run: str, moves: dict[str, str]) -> None:
+    """Documents were moved {from: to}: their PDFs go with them. One that is open in another program stays behind; the
+    next build makes it again."""
+    for src, dst in moves.items():
+        if not src.lower().endswith(".tex") or src == dst:
+            continue
+        if src.casefold() != dst.casefold():
+            _drop_outputs(run, [dst])        # left by another document that had this name
+        if dst in moves:                      # they changed places
+            _drop_outputs(run, [src])
+            continue
+        for a, b in zip(_outputs(src), _outputs(dst)):
+            a, b = (os.path.join(run, *p.split("/")) for p in (a, b))
+            if os.path.exists(a):
+                try:
+                    os.makedirs(os.path.dirname(b), exist_ok=True)
+                    os.replace(a, b)
+                except OSError:
+                    break
+
+
+# ----- projects from before run/output: their PDFs were in paper/, among the author's files
+def _old_outputs(root: str, state: dict, files: list[str]) -> dict[str, str]:
+    """{PDF at the top of paper/: the document it was made from}, for those that a build surely put there: a .synctex.gz is
+    beside it, or the project's history says so. Any other PDF is the author's, and so is one the text shows as a figure."""
+    here, main = set(files), state["main"]
+    docs = {posixpath.basename(os.path.splitext(d)[0]): d for d in [*(v["main"] for v in state.get("versions") or [] if v.get("main")), main]}
+    recorded = state.get("outputs") or {}
+    compiled = (state.get("compile") or {}).get("pdf") or state.get("pdf_version")
+    out: dict[str, str] = {}
+    names: tuple[set[str], set[str]] | None = None
+    for pdf in [f for f in files if "/" not in f and f.lower().endswith(".pdf")]:
+        doc = docs.get(pdf[:-4], pdf[:-4] + ".tex")
+        built = pdf[:-4] + ".synctex.gz" in here
+        if not (built or (doc == main and compiled) or (pdf in recorded and recorded[pdf] == _file_hash(_abs(root, pdf)))):
+            continue
+        names = names or _included(root, files)
+        other = any(f != pdf and posixpath.basename(os.path.splitext(f)[0]) == pdf[:-4] and _ext(f) in {*IMAGE_EXT, ".pdf", ".eps"} for f in files)
+        if (pdf in names[0] or (pdf in names[1] and not other)) and not (built and doc in here):
+            continue
+        out[pdf] = doc
+    return out
+
+
+def _separate(run: str, state: dict) -> bool:
+    """Move the PDFs of earlier builds out of paper/. False when one is open in another program: it is copied, stays out
+    of the file list and the .zip, and is moved another time."""
+    done = True
+    for pdf, doc in _old_outputs(run, state, _all_files(run)).items():
+        move: Callable[[str, str], object] = os.replace
+        for ext, rel in zip(SHOWN, _outputs(doc)):
+            source, target = _abs(run, pdf[:-4] + ext), os.path.join(run, *rel.split("/"))
+            if not os.path.isfile(source):
+                continue
+            try:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                if os.path.exists(target) and _file_hash(target) != _file_hash(source):
+                    target = target[:-len(ext)] + ".old" + ext       # never over another one
+                try:
+                    move(source, target)
+                except PermissionError:       # the PDF comes first: what shows that a build made it stays with it
+                    done, move = False, shutil.copyfile
+                    move(source, target)
+            except OSError:
+                done = False
+    return done
+
+
+def _left_in_paper(run: str, root: str, files: list[str]) -> dict[str, str]:
+    """The PDFs that _separate() still has to move."""
+    if not any(f.lower().endswith(".pdf") for f in files):
+        return {}
+    state = {"main": "main.tex"}
+    if os.path.exists(_state_path(run)):
+        state = json.loads(_content(_state_path(run)))
+    return {} if state.get("separate") or not state.get("main") else _old_outputs(root, state, files)
 
 
 def _source_files(run: str, copy: str | None = None) -> list[str]:
-    """The project's files (or those of a copy of it) without what LaTeX made: the .aux and .log files, the paper's own PDF
-    and those of earlier main files, unless the text includes one. Every other PDF is a file of the author, also one
-    beside a .tex file of its name (a figure and its source)."""
+    """The author's files in the project, or in a copy of it: everything but what LaTeX and BibTeX write."""
     root = copy or run
     files = _all_files(root)
-    own, old = set(), {}
-    if any(f.lower().endswith(".pdf") for f in files) and os.path.exists(_state_path(run)):
-        with open(_state_path(run), encoding="utf-8") as f:
-            state = json.load(f)
-        if state.get("main"):
-            own = {os.path.normcase(p) for p in _own_pdfs(state["main"])}
-            old = {p: h for p, h in _old_pdfs(run, state).items() if p in files and _file_hash(_abs(root, p)) == h}
-    if old:
-        texts = (re.sub(r"(?<!\\)%.*", "", _read(_abs(root, f))) for f in files if f.lower().endswith(".tex"))
-        used = {posixpath.basename(n.strip()).removesuffix(".pdf") for t in texts for n in _INCLUDED.findall(t)}
-        old = {p: h for p, h in old.items() if posixpath.basename(p)[:-4] not in used}
+    left = _left_in_paper(run, root, files)
     # a .bbl is made by bibtex, unless the project ships it instead of a .bib
     made = BUILD_EXT + ((".bbl",) if any(f.lower().endswith(".bib") for f in files) else ())
-    return [f for f in files if not f.lower().endswith(made) and f not in old and os.path.normcase(f) not in own]
+    return [f for f in files if not f.lower().endswith(made) and f not in left]
 
 
 def list_files(run: str) -> list[dict]:
@@ -342,18 +450,23 @@ def _migrate(run: str, state: dict) -> dict:
 def load_state(run: str, main: str | None = None) -> dict:
     path = _state_path(run)
     if os.path.exists(path):
-        with open(path, encoding="utf-8") as f:
-            state = json.load(f)
+        state = json.loads(_content(path))
         if state.get("format") != 2:
             state = _migrate(run, state)
+        if not state.get("separate"):
+            with contextlib.suppress(locking.ProjectBusy), locking.project_lock(run):
+                state = json.loads(_content(path))
+                if not state.get("separate") and _separate(run, state):
+                    state["separate"] = True
+                    state.pop("outputs", None)
+                    save_state(run, state)
         if not os.path.exists(_abs(run, state["main"])):  # main file was deleted or renamed outside the app
             state["main"] = _find_main(run) or state["main"]
-        state.setdefault("outputs", _old_pdfs(run, state))
         return state
     main = main or _find_main(run)
     if not main:
         raise WorkspaceError("No .tex file with \\documentclass was found in this project.", 404)
-    state = {"format": 2, "main": main, "messages": [], "version": 1, "cost": 0.0, "compile": None, "outputs": {},
+    state = {"format": 2, "main": main, "messages": [], "version": 1, "cost": 0.0, "compile": None, "separate": _separate(run, {"main": main}),
              "versions": [{"n": 1, "note": "Original", "time": time.time(), "results": _results(run), "better": _better(run),
                            "main": main}]}
     _write_version(run, 1, _snapshot(run))
@@ -461,8 +574,7 @@ def list_projects(runs_root: str) -> list[dict]:
             continue
         main = None
         try:
-            with open(_state_path(run), encoding="utf-8") as f:
-                main = json.load(f).get("main")
+            main = json.loads(_content(_state_path(run))).get("main")
         except (OSError, ValueError):
             main = "main.tex" if os.path.exists(os.path.join(_paper(run), "main.tex")) else _find_main(run)
         if not main or not os.path.exists(_abs(run, main)):
@@ -500,10 +612,6 @@ def delete_project(runs_root: str, pid: str) -> str:
     except OSError as e:
         raise WorkspaceError(f"Couldn't move the folder (is a file from it open in another program?): {e}", 409)
     return dst
-
-
-def _pdf_for(run: str, main: str) -> str:
-    return os.path.join(_paper(run), os.path.splitext(posixpath.basename(main))[0] + ".pdf")
 
 
 def summary(run: str) -> dict:
@@ -616,6 +724,8 @@ def doc_info(run: str) -> dict:
     state = load_state(run)
     labels = {}
     aux = os.path.splitext(_pdf_for(run, state["main"]))[0] + ".aux"
+    if not os.path.exists(aux):      # a paper written before run/output, whose PDF was never built
+        aux = _abs(run, posixpath.basename(os.path.splitext(state["main"])[0]) + ".aux")
     for m in _NEWLABEL_RE.finditer(_read(aux, 2_000_000)):
         labels.setdefault(m.group(1), m.group(2))
     if not labels:
@@ -939,6 +1049,7 @@ def delete_file(run: str, rel: str) -> dict:
         n = _commit(run, state, f"Deleted {what}")
         _event(state, f"Deleted {what} (version {n})." + (" Undo can't bring back non-text files." if lost else ""), n)
         save_state(run, state)
+    _drop_outputs(run, paths)
     return summary(run)
 
 
@@ -1028,19 +1139,11 @@ def set_main(run: str, rel: str) -> dict:
 
 
 def _use_main(run: str, state: dict, rel: str, moved: bool = False) -> None:
-    """Make another file the main file (moved: the same file at another place). What is known about the PDF was about the
-    file before it, and that PDF is remembered as output, so it isn't taken for a file of the author."""
-    old, new = _pdf_for(run, state["main"]), _pdf_for(run, rel)
-    made = {p: h for p in _own_pdfs(state["main"]) - _own_pdfs(rel) if (h := _file_hash(_abs(run, p)))}
-    state["outputs"] = {**_old_pdfs(run, state), **made}
+    """Make another file the main file (moved: the same file at another place, and _move_outputs() took its PDF along).
+    What is known about the PDF was about the file before it."""
     state["main"], state["compile"] = rel, None
-    if old == new and moved:
-        return
-    state["pdf_version"] = None
-    if old == new:   # a/main.tex and b/main.tex both build main.pdf: the one there shows the other paper
-        for ext in (".pdf", ".aux", ".synctex.gz"):
-            with contextlib.suppress(OSError):
-                os.remove(os.path.splitext(new)[0] + ext)
+    if not (moved and os.path.exists(_pdf_for(run, rel))):
+        state["pdf_version"] = None
 
 
 @_locked
@@ -1110,6 +1213,7 @@ def restore(run: str, n: int, text_only: bool = False) -> dict:
         what = " and its results" if changes else ""
         _event(state, f"Went back to version {n}{what} (saved as version {m}).{note}", m)
         save_state(run, state)
+    _drop_outputs(run, gone)
     if store:
         from ..verification import report as vreport   # the findings must describe the restored text and results
         vreport.verify_project(run)
@@ -1158,14 +1262,17 @@ def undo_change(run: str, version: int, change_id: int) -> dict:
                                  "own. Use the version history instead.", 409)
         _check_main(state, rel, text)
         texts, gone = {rel: text}, []
-    with _all_or_nothing(run, "undoing a change", [*texts, *gone]):
+    back = {rel: source} if source else {}
+    with _all_or_nothing(run, "undoing a change", [*texts, *gone], built=_moved_outputs(back)):
         _put_files(run, texts, gone)
+        _move_outputs(run, back)
         if source and state["main"] == rel:
             _use_main(run, state, source, moved=True)
         change["undone"] = True
         n = _commit(run, state, what)
         _event(state, f"{said} (version {n}).", n)
         save_state(run, state)
+    _drop_outputs(run, gone)
     return summary(run)
 
 
@@ -1249,9 +1356,11 @@ def rename_file(run: str, rel: str, new_rel: str) -> dict:
     if os.path.exists(dst) and not os.path.samefile(src, dst):  # the same file: only upper/lower case changes
         raise WorkspaceError(f"'{new_rel}' already exists.")
     here = _inside(run, rel) if folder else [rel]
-    with _by_hand(run, f"moving {rel}", [*here, *(new_rel + p[len(rel):] for p in here)]):
+    docs = {p: new_rel + p[len(rel):] for p in here if p.lower().endswith(".tex")}
+    with _by_hand(run, f"moving {rel}", [*here, *(new_rel + p[len(rel):] for p in here)], built=_moved_outputs(docs)):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         journal.patiently(os.replace, src, dst)
+        _move_outputs(run, docs)
         if state["main"] == rel:
             _use_main(run, state, new_rel, moved=True)
         elif folder and state["main"].startswith(rel + "/"):

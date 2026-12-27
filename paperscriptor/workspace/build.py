@@ -16,11 +16,16 @@ from .. import journal, latex, locking
 from .project import (
     BUILD_EXT,
     MAX_TEXT,
+    OUTPUT,
+    SHOWN,
     WorkspaceError,
     _abs,
     _all_files,
     _all_or_nothing,
     _file_hash,
+    _included,
+    _left_in_paper,
+    _outputs,
     _paper,
     _pdf_for,
     _put_files,
@@ -157,9 +162,57 @@ def _make_placeholders(run: str, missing: list[dict], root: str | None = None) -
     return root
 
 
-def _compile_in(paper_dir: str, main: str, missing: list[dict], holder: str | None) -> dict:
-    """Compile paper_dir/main with placeholders for the missing figures; error files relative to paper_dir."""
-    res = latex.compile_project(paper_dir, main, search_dirs=[holder] if holder else [])
+def included_outputs(run: str, root: str, main: str | None = None) -> dict[str, str]:
+    """{path: file}: compiled PDFs of other documents of the project that the text includes by name (a supplement that shows
+    the paper). They aren't files of the author, but root, a copy of the project, needs them."""
+    files = _all_files(root)
+    built = {doc: pdf for doc in files if doc.lower().endswith(".tex") and doc != main and os.path.isfile(pdf := _pdf_for(run, doc))}
+    said = _included(root, files)[0] if built else set()
+    names = {posixpath.basename(f) for f in files}
+    return {path: pdf for doc, pdf in built.items() for path in (os.path.splitext(doc)[0] + ".pdf", posixpath.basename(os.path.splitext(doc)[0]) + ".pdf")
+            if path in said and posixpath.basename(path) not in names}
+
+
+def _job_name(root: str, main: str, missing: list[dict]) -> dict[str, str]:
+    """LaTeX writes the PDF of plot.tex as plot.pdf, over a figure of that name or in its place. The build then gets
+    another name."""
+    stem = posixpath.basename(os.path.splitext(main)[0])
+    files = _all_files(root)
+    figures = {posixpath.basename(f)[:-4].casefold() for f in files if f.lower().endswith(".pdf")}
+    figures |= {re.sub(r"\.pdf$", "", posixpath.basename(m["name"]).casefold()) for m in missing}
+    if stem.casefold() not in figures:
+        return {}
+    taken, job = {posixpath.basename(os.path.splitext(f)[0]).casefold() for f in files} | figures, stem + "-paper"
+    while job.casefold() in taken:
+        job += "x"
+    return {"job": job}
+
+
+def _compile_in(run: str, root: str, main: str) -> tuple[dict, list[dict]]:
+    """Compile root/paper/main, a copy of the project, with what it uses of the project's other documents and with
+    placeholders for missing figures. The PDF, its jumps and labels go to root/output. Returns the result, with files
+    relative to the paper, and the missing figures."""
+    paper_dir = _paper(root)
+    for doc in _all_files(root) if os.path.isdir(os.path.join(run, OUTPUT)) else []:
+        labels = os.path.join(run, *_outputs(doc)[2].split("/"))      # \externaldocument{supplement} reads its labels
+        if doc != main and doc.lower().endswith(".tex") and os.path.isfile(labels):
+            for name in (doc, posixpath.basename(doc)):
+                shutil.copyfile(labels, _abs(root, os.path.splitext(name)[0] + ".aux"))
+    for path, pdf in included_outputs(run, root, main).items():
+        os.makedirs(os.path.dirname(_abs(root, path)), exist_ok=True)
+        shutil.copyfile(pdf, _abs(root, path))
+    missing = missing_figures(root, main)
+    holder = _make_placeholders(root, missing, os.path.join(root, "placeholders"))
+    named = _job_name(root, main, missing)
+    res = latex.compile_project(paper_dir, main, search_dirs=[holder] if holder else [], **named)
+    if res["pdf"]:
+        stem = named.get("job") or posixpath.basename(os.path.splitext(main)[0])
+        for ext, rel in zip(SHOWN, _outputs(main)):
+            made, kept = os.path.join(paper_dir, stem + ext), os.path.join(root, *rel.split("/"))
+            if os.path.isfile(made):
+                os.makedirs(os.path.dirname(kept), exist_ok=True)
+                shutil.copyfile(made, kept)
+        res["pdf"] = _pdf_for(root, main)
     names = {posixpath.basename(m["name"]) for m in missing}
     res["errors"] = [e for e in res["errors"]  # placeholders stand in for these
                      if not (names and "picture" in e["message"].lower() and any(n in e["message"] for n in names))]
@@ -176,7 +229,7 @@ def _compile_in(paper_dir: str, main: str, missing: list[dict], holder: str | No
                 e[said] = f"{posixpath.basename(f)}: {e[said]}"
         elif not f and e.get("line"):
             e["file"] = main
-    return res
+    return res, missing
 
 
 def inputs_hash(files: dict, main: str, engine: str | None) -> str:
@@ -221,8 +274,7 @@ def _staged(run: str, main: str, changes: dict[str, str], root: str) -> dict:
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         with open(dest, "w", encoding="utf-8", newline="") as f:
             f.write(text)
-    missing = missing_figures(run, main)
-    res = _compile_in(copy, main, missing, _make_placeholders(run, missing, os.path.join(root, "placeholders")))
+    res, _ = _compile_in(run, root, main)
     return {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
             "engine": res["engine"], "fonts": res.get("fonts") or [], "problems": res["problems"],
             "seconds": res["seconds"], "pdf": bool(res["pdf"]), "main": main,
@@ -255,8 +307,7 @@ def compile_files(run: str, main: str, texts: dict[str, str], others: dict[str, 
             f.write(text)
     live.draw(run, copy)
     assets = assets_hash(run, root)
-    missing = missing_figures(root, main)
-    res = _compile_in(copy, main, missing, _make_placeholders(root, missing, os.path.join(root, "placeholders")))
+    res, missing = _compile_in(run, root, main)
     return {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
             "engine": res["engine"], "fonts": res.get("fonts") or [], "problems": res["problems"],
             "seconds": res["seconds"], "pdf": bool(res["pdf"]), "main": main,
@@ -322,13 +373,9 @@ def _publish(run: str, state: dict, record: dict, number: int, version: int, roo
     return shown
 
 
-SHOWN = (".pdf", ".synctex.gz", ".aux")     # the PDF first: it is the one another program may hold
-
-
-def shown_files(run: str, main: str) -> list[str]:
-    """The paths, in the project, of what a build of main shows: its PDF, its jumps to the source and its labels."""
-    stem = os.path.splitext(os.path.basename(_pdf_for(run, main)))[0]
-    return [stem + ext for ext in SHOWN]
+def shown_files(main: str) -> list[str]:
+    """What showing a build of main changes, as paths in the project's folder. paper.pdf is a second copy, for the author."""
+    return [*_outputs(main), "paper.pdf"]
 
 
 def _show(run: str, root: str, main: str) -> bool:
@@ -336,6 +383,7 @@ def _show(run: str, root: str, main: str) -> bool:
     one can't be replaced (False)."""
     built, target = os.path.splitext(_pdf_for(root, main))[0], os.path.splitext(_pdf_for(run, main))[0]
     new, old, done = {}, {}, []
+    os.makedirs(os.path.dirname(target), exist_ok=True)
     try:
         for ext in SHOWN:     # all of them are ready, and the old ones kept, before the first one is replaced
             name = f"{target}{ext}.{uuid.uuid4().hex[:8]}"
@@ -367,8 +415,13 @@ def _show(run: str, root: str, main: str) -> bool:
         for tmp in [*new.values(), *old.values()]:
             with contextlib.suppress(OSError):
                 os.remove(tmp)
-    with contextlib.suppress(OSError):                 # a second copy, for the author's own use
-        shutil.copyfile(target + ".pdf", os.path.join(run, "paper.pdf"))
+    second = os.path.join(run, "paper.pdf")
+    try:                                   # open in another program: it stays the older one, whole
+        shutil.copyfile(target + ".pdf", second + ".tmp")
+        journal.patiently(os.replace, second + ".tmp", second)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.remove(second + ".tmp")
     return True
 
 
@@ -463,9 +516,10 @@ def compile_run(run: str) -> dict:
         root = os.path.join(run, "build", f"{RUN_DIR}{number}")
         _sweep(run)
         try:
-            own = os.path.splitext(os.path.basename(_pdf_for(run, main)))[0]
-            for rel in _all_files(run):      # all but this paper's own output (a shipped .bbl is input)
-                if rel in {own + ext for ext in (*BUILD_EXT, ".pdf")}:
+            own, files = os.path.splitext(posixpath.basename(main))[0], _all_files(run)
+            skip = {own + ext for ext in BUILD_EXT} | set(_left_in_paper(run, run, files))
+            for rel in files:      # all but this paper's own output (a shipped .bbl is input)
+                if rel in skip:
                     continue
                 dest = _abs(root, rel)
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -479,8 +533,7 @@ def compile_run(run: str) -> dict:
                 raise WorkspaceError(f"Couldn't copy the project to compile it ({e.strerror or e}). Free some disk space, then try again.", 409)
             raise
     try:
-        missing = missing_figures(root, main)
-        res = _compile_in(_paper(root), main, missing, _make_placeholders(root, missing, os.path.join(root, "placeholders")))
+        res, missing = _compile_in(run, root, main)
         record = {"ok": bool(res["pdf"]) and not res["errors"], "errors": res["errors"], "message": res["message"],
                   "engine": res["engine"], "fonts": res.get("fonts") or [], "problems": wrong + res["problems"],
                   "seconds": res["seconds"], "time": time.time(),
@@ -489,7 +542,7 @@ def compile_run(run: str) -> dict:
         journal.recover(run)
         with locking.project_lock(run):
             state = load_state(run)  # may have changed during a long compile
-            with _all_or_nothing(run, "showing the new PDF", shown_files(run, main)):    # the PDF and what is said about it
+            with _all_or_nothing(run, "showing the new PDF", [], built=shown_files(main)):    # the PDF and what is said about it
                 _publish(run, state, record, number, version, root)
                 save_state(run, state)
     finally:
@@ -519,6 +572,17 @@ def download_zip(run: str, anyway: bool = False) -> str:
     return build_zip(run, anyway, os.path.join(run, "build", f"{ZIP_NAME}{uuid.uuid4().hex[:8]}.zip"))
 
 
+def write_zip(run: str, out: str, root: str) -> None:
+    """Every .zip of a paper is written here: the author's files in root (the project or a copy of it), and the compiled PDFs
+    they include. Nothing else that LaTeX made: a .synctex.gz names folders of this computer."""
+    with zipfile.ZipFile(out + ".part", "w", zipfile.ZIP_DEFLATED) as z:
+        for rel in _source_files(run, root):
+            z.write(_abs(root, rel), rel)
+        for rel, pdf in included_outputs(run, root).items():
+            z.write(pdf, rel)
+    journal.patiently(os.replace, out + ".part", out)
+
+
 def build_zip(run: str, anyway: bool = False, out: str = "") -> str:
     """The project as a .zip. The figures, tables and captions that come from the results are made again for it, in a
     copy, so they say what the results say now, also when the paper wasn't compiled since. One that can't be made stops
@@ -540,11 +604,7 @@ def build_zip(run: str, anyway: bool = False, out: str = "") -> str:
                 wrong += live.draw(run, paper)
             if wrong and not anyway:
                 raise WorkspaceError("Not exported, because the .zip would be out of date or incomplete. " + " ".join(p["what"] for p in wrong[:5]), 409)
-            files = _source_files(run, os.path.dirname(paper))
-            with zipfile.ZipFile(out + ".part", "w", zipfile.ZIP_DEFLATED) as z:
-                for rel in files:
-                    z.write(os.path.join(paper, *rel.split("/")), rel)
-            journal.patiently(os.replace, out + ".part", out)
+            write_zip(run, out, os.path.dirname(paper))
         finally:
             shutil.rmtree(root, ignore_errors=True)
     return out
