@@ -500,7 +500,9 @@ app places the boxes, draws them and keeps the result as figures/NAME.drawio, wh
   groups: only around two or more boxes.
 - Few words. label: a name of 1 to 3 words, never a sentence. detail: only when the reader needs it, at most 5 words (a size, a model name).
   Text on an arrow: only what isn't clear without it, 1 to 3 words. Explain the rest in the caption or the text.
-- Don't set fonts, sizes or bold: the app sizes the text and the boxes, and makes the names of groups, of highlighted boxes and of boxes with a detail bold.
+- icon: a small symbol beside the name. Leave it out: the app finds one that fits the name. Give one only when the name doesn't say what the
+  box is ("Stage 2"); "none": no icon in this box; "icons": false for the whole diagram. Icons: """ + ", ".join(diagrams.ICONS) + """.
+- Don't set fonts, sizes, colors or bold: the app sizes the text and the boxes, and makes the names of groups, of highlighted boxes and of boxes with a detail bold.
 - Plain text with Unicode for symbols (no LaTeX). Only what the paper says, nothing invented.
 - Refer to the figure in the text, in the sentence that describes what it shows.
 - To change an existing diagram, write its whole description again: the new one replaces the .drawio file. For a new word in a label,

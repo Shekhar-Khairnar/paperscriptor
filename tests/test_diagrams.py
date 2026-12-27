@@ -117,6 +117,30 @@ assert "Our model" not in diagrams.make(lone)[0], "no frame around a single box"
 wordy = {"nodes": [{"id": "a", "label": "This encoder reads the whole clinical note"}, box("b")], "edges": [{"from": "a", "to": "b", "label": "x < 3 & y"}]}
 assert "Too many words" in diagrams.make(wordy)[2][0] and "whole clinical note" in diagrams.make(wordy)[2][0] and "x < 3" not in diagrams.make(wordy)[2][0]
 
+# ---- icons: the one asked for, else one that fits the name; a part of their box; drawn as lines, by the app and by draw.io ----
+def icons_of(spec):
+    found = diagrams._cells(diagrams._model(diagrams.make(spec)[0])[0])
+    names = {d: k for k, d in diagrams.ICONS.items()}
+    return {re.sub("<.*", "", found[x.parent].value.removeprefix("<b>")): names[diagrams._is_icon(x.style["image"])[0]] for x in found.values() if x.style.get("shape") == "image"}
+
+
+drawn = {"nodes": [box("clinical note", kind="input"), box("table encoder", kind="model"), box("gate", icon="chip"), box("store", kind="data"), box("fusion", icon="none"), box("loss", kind="decision", icon="chart"),
+                   box("step b", icon="rocket"), box("search", icon=False), box("scores", kind="output", detail="per class")], "edges": arrows("clinical note>table encoder", "table encoder>gate", "gate>scores")}
+assert icons_of(drawn) == {"Clinical Note": "document", "Table Encoder": "network", "Gate": "chip", "Scores": "chart"}, icons_of(drawn)
+assert icons_of({**drawn, "icons": False}) == {}
+picture = diagrams.Drawing(diagrams.make(drawn)[0])
+for k, place in picture.places.items():
+    if k.endswith("-icon"):
+        x, y, w, h = picture.places[k.removesuffix("-icon")]
+        assert x < place[0] and place[0] + place[2] < x + w / 2 and y < place[1] and place[1] + place[3] < y + h, "inside its box, before the name"
+assert not picture.notes and sum(f'd="{d}"' in picture.svg()[0] for d in diagrams.ICONS.values()) == 4
+every = {"nodes": [box(k, icon=k) for k in diagrams.ICONS]}
+assert set(icons_of(every).values()) == set(diagrams.ICONS) and diagrams.draw(diagrams.make(every)[0])[0].startswith(b"%PDF")
+foreign = base64.b64encode(b'<svg xmlns="http://www.w3.org/2000/svg"><image href="file:///c:/x"/><path stroke="#000000" d="M0 0h9"/></svg>').decode()
+for image in (f"data:image/svg+xml,{foreign}", "data:image/svg+xml,###", "http://x/y.svg", ""):
+    other = diagrams.Drawing('<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="p" style="shape=image;image=' + image + ';" vertex="1" parent="1"><mxGeometry width="40" height="40" as="geometry"/></mxCell></root></mxGraphModel>')
+    assert "image" in other.notes[0] and "file:" not in other.svg()[0] and "M0 0h9" not in other.svg()[0], "a picture that isn't ours is named, never read"
+
 # ---- drawing: text stays text, the size fits the column ----
 pdf, notes = diagrams.draw(xml)
 page = PdfReader(io.BytesIO(pdf)).pages[0]

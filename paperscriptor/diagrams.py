@@ -31,13 +31,66 @@ LOOK = {
     "step": ("rounded=1;arcSize=12;absoluteArcSize=1;", "#ffffff", "#5b6575", "#1f2933"),
     "model": ("rounded=1;arcSize=12;absoluteArcSize=1;", "#e6f1fe", "#257de0", "#12305a"),
     "data": ("shape=cylinder3;boundedLbl=1;backgroundOutline=1;size=7;", "#fff6e0", "#c98a00", "#4a3600"),
-    "input": ("rounded=1;arcSize=50;", "#f1f3f5", "#8a94a3", "#1f2933"),
-    "output": ("rounded=1;arcSize=50;", "#f1f3f5", "#8a94a3", "#1f2933"),
+    "input": ("rounded=1;arcSize=50;", "#e9f6f3", "#1f8576", "#123f39"),
+    "output": ("rounded=1;arcSize=50;", "#f1eefb", "#6a58c9", "#2c2366"),
     "decision": ("rhombus;", "#fdf1ea", "#e0652a", "#5a2408"),
     "note": ("text;", "none", "none", "#5b6575"),
 }
 OURS = ("#257de0", "#1b5fae", "#ffffff")
 LINE, SOFT = "#46505e", "#5b6575"
+TINTS = (("#f5f8fc", "#bccde0"), ("#fdf9f0", "#e2d3ac"), ("#f3f9f5", "#b9d6c5"), ("#f8f6fd", "#cdc5ea"))     # groups: (fill, line)
+ICON = 18                 # pixels
+# line icons drawn for this app, 24 by 24
+ICONS = {
+    "chart": "M4 4v16h16M8.5 16v-4M12.5 16V8M16.5 16v-6",
+    "chat": "M4 5h16v11h-9l-4 4v-4H4zM8 10.5h8",
+    "check": "M12 3l8 3v6c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V6zM8.5 12l2.5 2.5 4.5-5",
+    "chip": "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4",
+    "clock": "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 7v5l3.5 2",
+    "cloud": "M7 18a4 4 0 0 1-.5-8a6 6 0 0 1 11.5 1.5a3.3 3.3 0 0 1-.5 6.5z",
+    "code": "M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16",
+    "database": "M5 6a7 2.5 0 1 0 14 0a7 2.5 0 1 0-14 0M5 6v12a7 2.5 0 0 0 14 0V6M5 12a7 2.5 0 0 0 14 0",
+    "document": "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
+    "filter": "M3 5h18l-7 8v6l-4-2v-4z",
+    "folder": "M3 6h6l2 2h10v11H3z",
+    "idea": "M9 18h6M10 21h4M9 15c-2-1.3-3-3-3-5a6 6 0 0 1 12 0c0 2-1 3.7-3 5z",
+    "image": "M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M14.5 9a1 1 0 1 0 2 0a1 1 0 1 0-2 0",
+    "layers": "M12 3l9 5-9 5-9-5zM3 12.5l9 5 9-5M3 16.5l9 5 9-5",
+    "loop": "M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3M18 3v4h-4M6 21v-4h4",
+    "merge": "M4 6h4l4 6h8M4 18h4l4-6M17 9l3 3-3 3",
+    "microphone": "M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v3",
+    "network": "M3 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M3 18a2 2 0 1 0 4 0a2 2 0 1 0-4 0M17 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0M7 7l10 4M7 17l10-4",
+    "pen": "M4 20l1-4L16 5l3 3L8 19zM14 7l3 3",
+    "person": "M8 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0M4 21a8 8 0 0 1 16 0",
+    "search": "M4 10.5a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0M15.5 15.5L21 21",
+    "sliders": "M4 7h9M17 7h3M4 17h3M11 17h9M13 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0M7 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
+    "table": "M4 5h16v14H4zM4 10h16M4 14.5h16M10 5v14",
+    "tag": "M4 4h8l8 8-8 8-8-8zM8 8h.01",
+    "target": "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0",
+    "video": "M4 5h16v14H4zM10 9l5 3-5 3z",
+    "wave": "M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4",
+}
+# the icon for a box whose description names none: the first line with a word of its name
+_MEANS = [(name, re.compile(rf"\b(?:{words})", re.I)) for name, words in (
+    ("merge", r"fus(?:e|es|ion)\b|gat(?:e|es|ed|ing)\b|merg|concat|combin|aggregat"),
+    ("search", r"retriev|search|quer(?:y|ies)\b"),
+    ("target", r"attention|loss(?:es)?\b|objective"),
+    ("tag", r"classif|class(?:es)?\b|labels?\b|predict"),
+    ("network", r"(?:en|de)coders?\b|\w*former\b|\w*bert\b|backbone|\w*net(?:work)?s?\b|cnn|mlp|lstm|gnn|perceptron"),
+    ("chat", r"prompt|chat|llms?\b|language model"),
+    ("image", r"images?\b|photo|pixel|scans?\b|x-ray"),
+    ("video", r"videos?\b|frames?\b"),
+    ("wave", r"audio|speech|signals?\b|waveform|sensor"),
+    ("table", r"tables?\b|tabular|values?\b|csv|features?\b|matri(?:x|ces)\b"),
+    ("chart", r"evaluat|metrics?\b|scores?\b|results?\b|statistic"),
+    ("loop", r"train|optimi[sz]|updat|iterat|refin"),
+    ("filter", r"filter|sampl|select|prun"),
+    ("check", r"verif|validat|check|guard"),
+    ("person", r"users?\b|patients?\b|annotator|experts?\b|human|authors?\b|reviewers?\b"),
+    ("document", r"notes?\b|texts?\b|documents?\b|reports?\b|papers?\b|sentences?\b"),
+    ("layers", r"embedding|layers?\b|stack"),
+    ("database", r"data(?:base|set)?s?\b|corpus|memory|store"),
+)]
 _HELVETICA = ("278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 "
               "1015 667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 "
               "333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 334 260 334 584")
@@ -73,6 +126,7 @@ class Node:
     kind: str = "step"
     group: str = ""
     ours: bool = False      # the paper's own part
+    icon: str = ""
     w: float = 0.0
     h: float = 0.0
     layer: int = 0
@@ -110,6 +164,19 @@ def _wordy(spec: dict) -> list[str]:
     return [t for t, most in ((_words(v, 160), most) for v, most in rows) if len(re.findall(r"[^\W_][^\s]*", t)) > most]
 
 
+def _icon(n: dict, kind: str) -> str:
+    """The icon a description asks for, else one that its words name. Empty: no icon."""
+    if kind in ("decision", "note"):                            # no room in one, nothing to stand in for the other
+        return ""
+    asked = str(n.get("icon") or "").strip().lower()
+    if n.get("icon") is False or asked == "none":
+        return ""
+    if asked in ICONS:
+        return asked
+    found = next((name for name, words in _MEANS if words.search(_words(n.get("label"), 120))), "")
+    return "" if found == "database" and kind == "data" else found      # its box is that shape already
+
+
 def read(spec: Any) -> tuple[list[Node], list[Edge], dict[str, str], dict]:
     """The boxes, arrows and groups of a diagram's description, checked."""
     if not isinstance(spec, dict) or not isinstance(spec.get("nodes"), list):
@@ -123,7 +190,7 @@ def read(spec: Any) -> tuple[list[Node], list[Edge], dict[str, str], dict]:
             raise SpecError(f"Two boxes have the id \"{key}\".")
         if kind not in KINDS:
             raise SpecError(f"\"{kind}\" isn't a kind of box. Use: {', '.join(KINDS)}.")
-        nodes[key] = Node(key, _words(n["label"], 120), _words(n.get("detail"), 160), kind, str(n.get("group") or ""))
+        nodes[key] = Node(key, _words(n["label"], 120), _words(n.get("detail"), 160), kind, str(n.get("group") or ""), icon="" if spec.get("icons") is False else _icon(n, kind))
     if not nodes:
         raise SpecError("The diagram has no boxes.")
     if len(nodes) > MAX_NODES:
@@ -165,6 +232,8 @@ def _size(n: Node, width: float) -> None:
         n.w += 8
     elif n.kind == "note":
         n.w, n.h = w + 8, n.h - 10
+    if n.icon:
+        n.w, n.h = n.w + ICON + 6, max(n.h, ICON + 14)
     n.w, n.h = (2 * math.ceil(x / 2) for x in (n.w, n.h))
 
 
@@ -528,6 +597,23 @@ def _num(x: float) -> str:
     return f"{x:.2f}".rstrip("0").rstrip(".")
 
 
+def icon_style(name: str, color: str) -> str:
+    """The style of a draw.io picture with this icon."""
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" '
+           f'stroke-linejoin="round"><path d="{ICONS[name]}"/></svg>')
+    return f"shape=image;aspect=fixed;imageAspect=1;pointerEvents=0;image=data:image/svg+xml,{base64.b64encode(svg.encode()).decode()};"
+
+
+def _is_icon(image: str) -> tuple[str, str] | None:
+    """(its lines, its color) when a picture in a draw.io file is one of our icons. Nothing else in the picture is used."""
+    try:
+        svg = base64.b64decode(image.removeprefix("data:image/svg+xml,").removeprefix("data:image/svg+xml;base64,")).decode("utf-8")
+    except ValueError:
+        return None
+    d, color = re.search(r'<path d="([^"]+)"', svg), re.search(r'stroke="(#[0-9a-fA-F]{6})"', svg)
+    return (d.group(1), color.group(1)) if d and color and d.group(1) in ICONS.values() else None
+
+
 def _xml(made: Layout, spec: dict, width: str) -> str:
     rects = {n.id: made.rect(n) for n in made.nodes.values() if not n.dummy}
     names = {k: f"box-{i}" for i, k in enumerate(rects, 1)}
@@ -540,9 +626,9 @@ def _xml(made: Layout, spec: dict, width: str) -> str:
     def geometry(r, about=(0.0, 0.0)) -> str:
         return f'<mxGeometry x="{_num(r[0] - left - about[0])}" y="{_num(r[1] - top - about[1])}" width="{_num(r[2])}" height="{_num(r[3])}" as="geometry"/>'
 
-    for g, r in made.boxes.items():
-        side = sides[g]
-        style = (f"rounded=1;arcSize=12;absoluteArcSize=1;whiteSpace=wrap;html=1;container=1;collapsible=0;fillColor=#f6f8fa;strokeColor=#c9d1da;fontColor={SOFT};"
+    for i, (g, r) in enumerate(made.boxes.items()):
+        side, (tint, rim) = sides[g], TINTS[i % len(TINTS)]
+        style = (f"rounded=1;arcSize=12;absoluteArcSize=1;whiteSpace=wrap;html=1;container=1;collapsible=0;fillColor={tint};strokeColor={rim};fontColor={SOFT};"
                  f"fontSize={GROUP};fontStyle=1;align={side};verticalAlign=top;{'' if side == 'center' else f'spacing{side.capitalize()}=8;'}spacingTop=2;")
         cells.append(f'<mxCell id="{zones[g]}" value={quoteattr(html.escape(made.groups[g]))} style="{style}" vertex="1" parent="1">{geometry(r)}</mxCell>')
     for k, r in rects.items():
@@ -555,9 +641,15 @@ def _xml(made: Layout, spec: dict, width: str) -> str:
             soft = ink if n.ours else SOFT
             label = f"<b>{label}</b><br>" + f'<font style="font-size:{DETAIL}px" color="{soft}">' + "<br>".join(html.escape(t) for t in n.detail.split("\n")) + "</font>"
         style = f"{shape}whiteSpace=wrap;html=1;fillColor={fill};strokeColor={line};fontColor={ink};fontSize={NAME};" + ("fontStyle=2;" if n.kind == "note" else "fontStyle=1;" if n.ours and not n.detail else "")
+        if n.icon:
+            style += f"spacingLeft={ICON + 6};"
         home = made.boxes.get(n.group)
         about = (home[0] - left, home[1] - top) if home else (0.0, 0.0)
         cells.append(f'<mxCell id="{names[k]}" value={quoteattr(label)} style="{style}" vertex="1" parent="{zones[n.group] if home else 1}">{geometry(r, about)}</mxCell>')
+        if n.icon:                                               # a part of its box, so it moves with it
+            down = -ICON / 2 + (3.5 if n.kind == "data" else 0)
+            cells.append(f'<mxCell id="{names[k]}-icon" value="" style="{icon_style(n.icon, ink if n.ours else line)}" vertex="1" connectable="0" parent="{names[k]}">'
+                         f'<mxGeometry y="0.5" width="{ICON}" height="{ICON}" relative="1" as="geometry"><mxPoint x="{12 if n.kind in ("input", "output") else 8}" y="{_num(down)}" as="offset"/></mxGeometry></mxCell>')
     for i, e in enumerate(made.edges, 1):
         a, b, (x0, y0), (x1, y1) = rects[e.a], rects[e.b], e.points[0], e.points[-1]
         ports = f"exitX={_num((x0 - a[0]) / a[2])};exitY={_num((y0 - a[1]) / a[3])};exitDx=0;exitDy=0;entryX={_num((x1 - b[0]) / b[2])};entryY={_num((y1 - b[1]) / b[3])};entryDx=0;entryDy=0;"
@@ -799,6 +891,13 @@ class Drawing:
         first = next(iter(s), "")
         shape = s.get("shape") or (first if not s.get(first) else "")
         if first == "group" or shape == "group":
+            return
+        if shape == "image" and w > 0 and h > 0 and (found := _is_icon(s.get("image", ""))):
+            size = min(w, h)
+            self.out.append(f'<path d="{found[0]}" transform="translate({_num(x + (w - size) / 2)} {_num(y + (h - size) / 2)}) scale({size / 24:.4f})" fill="none" '
+                            f'stroke="{found[1]}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>')
+            self._grow(x, y)
+            self._grow(x + w, y + h)
             return
         bare = shape in ("text", "edgeLabel") or first in ("text", "edgeLabel")
         fill, line = _color(s, "fillColor", "none" if bare else "#ffffff"), _color(s, "strokeColor", "none" if bare else "#000000")
