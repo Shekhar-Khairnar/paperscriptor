@@ -19,7 +19,7 @@ rules, figures, sources, missing experiments. It also draws figures from your re
 - Figures and tables drawn from your results, with 95% intervals over repeated runs. A rerun updates the text, the
   tables and the figures in one step.
 - Diagrams of a method or a pipeline from a chat request. They are draw.io files: **Edit in draw.io** opens them in
-  the browser, and the paper follows.
+  the browser, and the paper follows. Boxes have icons and colors that fit what they are.
 
 - Results in different units (0.92 and 80%) are compared in one unit, or refused when the units don't go together.
 - Which value is the best follows the measure: a lower error rate wins. For a measure whose name doesn't say it,

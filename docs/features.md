@@ -155,6 +155,9 @@ and arrows go around them, in the paper's column width and text size.
   the boxes (names are 8.7 pt in print when the diagram fits), and makes group names, the paper's own part and names
   above a detail bold. It tells you when a label is too long or the text gets too small. The file opens without a grid
   or a page view.
+- **Icons and colors.** Boxes get a small line icon that fits their name (a document, a table, a network, a merge), and
+  each kind of box has its own color. The model can choose another icon. If you want a plain diagram, ask for it
+  without icons. The icons are part of the draw.io file, and each one moves with its box.
 - **It is a draw.io file.** The diagram is saved as `figures/NAME.drawio`, and the paper includes `figures/NAME.pdf`,
   a vector drawing that the app makes before each compile.
 - **Edit in draw.io** opens draw.io's own editor in a window. **Save & Exit** saves a new version and compiles the
