@@ -80,7 +80,7 @@ at = app.index('  $("backBtn").addEventListener(')
 BACK = app[at:app.index("\n", at)]
 REAL = r"""
 const assert = require("node:assert");
-let text, disk, log, answers, during, broken, back;
+let text, disk, log, answers, during, broken, back, refuse = "";
 const location = { hash: "#edit=a", pathname: "/" };
 const history = { pushState: (_, __, url) => { location.hash = url.includes("#") ? url.slice(url.indexOf("#")) : ""; } };
 const document = { activeElement: { blur() {} } }, me = { name: "" }, parts = { editor: { hidden: false }, saveBtn: {} };
@@ -99,6 +99,7 @@ async function fetch(url, { body }) {
   await later(5); during.shift()?.(); await later(5);
   if (broken) throw new Error("no server");
   assert.equal(base, disk, "a save starts from what the last one wrote");
+  if (refuse) { const detail = refuse; refuse = ""; return { ok: false, status: 500, json: async () => ({ detail }) }; }
   disk = t;
   return { ok: true, status: 200, json: async () => ({ latex: { engine: "x" }, saved: { text: t, hash: "" } }) };
 }
@@ -116,6 +117,17 @@ MORE = r"""
   // a save is on its way already (Ctrl+S), and more is typed before Back
   start(); type(" one"); saveFile(true); await until(() => log.length); type(" two"); back(); await left();
   assert.equal(disk, "T one two"); assert.deepEqual(log, ["save", "compile", "save", "close"]);
+  // a save is on its way and the text is changed back meanwhile: it still waits, and saves what is on the screen
+  start([() => { text = "T"; ed.dirty = false; }]); type(" one"); saveFile(false); await until(() => log.length); await until(() => !ed.dirty);
+  back(); assert(ed.id === "a" && !log.includes("close")); await left();
+  assert.equal(disk, "T"); assert.deepEqual(log, ["save", "save", "close"]);
+  // another paper is open when the answer comes: nothing in it changes
+  for (const ok of [true, false]) {
+    start([() => { Object.assign(ed, { id: "b", data: "B", openText: "B text", openHash: "h", dirty: false }); text = "B text"; if (!ok) refuse = "disk full"; }]);
+    type(" one"); assert.equal(await saveFile(true), ok);
+    assert.deepEqual([ed.data, ed.openText, ed.openHash, ed.dirty, text], ["B", "B text", "h", false, "B text"]);
+    assert.deepEqual(log, ok ? ["save"] : ["save", "alert"]);
+  }
   // two saves in a row, the second with a compile: one save, and still compiled
   start(); type(" one"); saveFile(false); await saveFile(true);
   assert.deepEqual(log, ["save", "compile"]);
@@ -151,15 +163,55 @@ const tick = () => new Promise(r => setTimeout(r, 1));
   console.log("ok");
 })().catch(e => { console.error(e); process.exit(1); });
 """
+# answers that come after another paper was opened, which also has a main.tex
+def part(start: str, end: str) -> str:
+    return app[app.index(start):app.index(end, app.index(start))]
+
+
+LATE = part("  async function take(answer) {", "  // ----- code editor: CodeMirror") + part("  async function refreshOpen() {", "  // ----- review of AI changes") \
+    + part("  async function openEditor(id) {", "  function closeEditor() {") + r"""
+const assert = require("node:assert");
+let shown = "", waiting = [], log = [];
+const el = { classList: { add() {} }, style: {}, set innerHTML(_) {}, appendChild() { log.push("said"); } };
+const document = { body: el }, $ = () => el, store = { get: () => "" }, defaultModel = "";
+const editor = { set: t => { shown = t; } }, fileInfo = () => ({ editable: true });
+const none = () => {}, initCodeEditor = none, renderAttachments = none, evReset = none, isReset = none, rvReset = none, syncEdPicker = none, setPane = none,
+  setView = none, isSmall = none, startPulse = none, evMarks = none, renderReview = none, displayFile = none, emptyState = none;
+const renderEditor = () => log.push(`draw ${ed.data.id}`), openFile = async () => log.push(`file ${ed.id}`), loadDocInfo = () => log.push(`info ${ed.id}`), compile = none;
+const ed = { collapsed: new Set() };
+const apiGet = path => { const id = ed.id; return new Promise((ok, no) => waiting.push(fail => fail ? no(new Error("x")) : ok({ id, files: [], main: "main.tex", latex: {}, text: `text of ${id}`, hash: id }))); };
+const tick = () => new Promise(r => setTimeout(r, 1));
+(async () => {
+  // A is slow to open, and B is opened meanwhile: A's answer changes nothing, late or as an error
+  for (const fail of [false, true]) {
+    Object.assign(ed, { id: null, data: null }); log = []; waiting = [];
+    openEditor("a"); openEditor("b");
+    waiting[1](); await tick(); waiting[0](fail); await tick();
+    assert.equal(ed.data.id, "b"); assert.deepEqual(log, ["draw b", "file b", "info b"]);
+  }
+  // the text of the other paper's main.tex never gets into this one
+  Object.assign(ed, { id: "a", open: "main.tex", openText: "old", dirty: false }); waiting = []; shown = "B's text";
+  const late = refreshOpen(); Object.assign(ed, { id: "b", openText: "B's text", openHash: "b" });
+  waiting[0](); await late;
+  assert.deepEqual([shown, ed.openText, ed.openHash], ["B's text", "B's text", "b"]);
+  // take() says whether the answer was used
+  Object.assign(ed, { id: "a", data: "A" }); waiting = [];
+  let used = take(apiGet("")); waiting[0](); assert.equal(await used, true); assert.equal(ed.data.id, "a");
+  used = take(apiGet("")); ed.id = "b"; ed.data = "B"; waiting[1](); assert.equal(await used, false); assert.equal(ed.data, "B");
+  console.log("ok");
+})().catch(e => { console.error(e); process.exit(1); });
+"""
 node = shutil.which("node")
 if not node:
     print("SKIPPED: Node isn't installed")
     sys.exit(0)
-for script in (PAGE + code + CASES, REAL + code + SAVE + BACK + MORE, COMPILE):
+for script in (PAGE + code + CASES, REAL + code + SAVE + BACK + MORE, COMPILE, LATE):
     out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0 and out.stdout.strip() == "ok", out.stderr or out.stdout
 # text that is typed during a save counts everywhere: nothing saves once and then replaces the text
 assert "ed.dirty && !(await saveFile(false))" not in app, "use settle()"
+# no answer is put in the page without looking whether its paper is still open
+assert "ed.data = await" not in app, "use take()"
 # every way out goes through it: nothing else opens or closes the editor
 assert app.count("openEditor(") == 2 and app.count("closeEditor(") == 2, "a new way out of a paper must go through route()"
 print("ALL NAVIGATION TESTS PASSED")

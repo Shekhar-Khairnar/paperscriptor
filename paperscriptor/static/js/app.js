@@ -1032,6 +1032,15 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     return d;
   }
 
+  // The answer to a request is about the paper that was open when it was sent. False when another one is open now: the
+  // caller then stops, and that paper isn't touched.
+  async function take(answer) {
+    const id = ed.id, d = await answer;
+    if (ed.id !== id) return false;
+    ed.data = d;
+    return true;
+  }
+
   // ----- code editor: CodeMirror when it loaded, a plain textarea otherwise -----
   let cm = null, settingText = false, visual = null;
   function initCodeEditor() {
@@ -2375,7 +2384,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   }
   // text and results changed on the server: reload the project, the open file, the PDF and the check
   async function evReloadProject() {
-    ed.data = await apiGet("");
+    if (!(await take(apiGet("")))) return;
     renderEditor();
     await refreshOpen();
     if (ed.data.latex?.engine) compile();
@@ -2773,7 +2782,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
         btn.addEventListener("click", async () => {
           if (!(await settle())) return;
           try {
-            ed.data = await api("/restore-part", { version: a, key: c.key, line: c.line });
+            if (!(await take(api("/restore-part", { version: a, key: c.key, line: c.line })))) return;
             renderEditor(); await refreshOpen(); showCompare();
             if (ed.data.latex.engine) compile();
           } catch (err) { alert(err.message); if (err.status === 409) showCompare(); }  // the files changed since: compare again
@@ -2814,13 +2823,13 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     }
   }
   async function updateComment(id, change) {
-    try { ed.data = await api("/comments/update", { id, ...change }); renderEditor(); } catch (err) { alert(err.message); }
+    try { if (await take(api("/comments/update", { id, ...change }))) renderEditor(); } catch (err) { alert(err.message); }
   }
   async function addComment() {
     const anchor = cm.getSelection(), line = cm.getCursor("from").line + 1;
     const text = (prompt("Your comment on the selected passage") || "").trim();
     if (!text) return;
-    try { ed.data = await api("/comments", { path: ed.open, line, anchor, text }); renderEditor(); } catch (err) { alert(err.message); }
+    try { if (await take(api("/comments", { path: ed.open, line, anchor, text }))) renderEditor(); } catch (err) { alert(err.message); }
   }
 
   // ----- voice requests: record, transcribe with the local Whisper model, send unless the user starts typing -----
@@ -2943,7 +2952,8 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   }
   async function loadDocInfo() {
     if (!visual || !ed.id) return;
-    try { ed.docinfo = await apiGet("/docinfo"); visual.setInfo(ed.docinfo); } catch {}
+    const id = ed.id;
+    try { const d = await apiGet("/docinfo"); if (ed.id === id) { ed.docinfo = d; visual.setInfo(d); } } catch {}
   }
   const editor = {
     get: () => cm ? cm.getValue() : $("texEdit").value,
@@ -3022,7 +3032,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (ed.id && wanted() !== ed.id) document.activeElement?.blur?.();      // a reply being typed is saved when its field loses the focus
     leaving = true;
     try {
-      while (ed.id && ed.dirty && wanted() !== ed.id) {
+      while (ed.id && (ed.dirty || ed.saving) && wanted() !== ed.id) {      // a save on its way is waited for, also when the text was changed back
         if (await saveFile(false)) continue;       // still dirty when more was typed during the save
         if (confirm(`Your changes to ${ed.open} are not saved.\n\nOK: leave the paper and lose them.\nCancel: stay in the paper.`)) { ed.dirty = false; ed.id = null; break; }      // opened again, it shows what was saved
         history.pushState("", "", `${location.pathname}#edit=${ed.id}`);
@@ -3056,6 +3066,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     setView("pdf");
     try {
       const d = await apiGet("");
+      if (ed.id !== id) return;              // another paper was opened meanwhile
       if (!Array.isArray(d.files)) {
         $("restartBanner").hidden = false;
         throw new Error("The app's server is an older version. Close the run.bat window, start it again, then reload this page.");
@@ -3064,11 +3075,13 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       renderEditor();
       startPulse();
       await openFile(fileInfo(ed.open) ? ed.open : d.main, { quiet: true });
+      if (ed.id !== id) return;
       loadDocInfo();
       const stale = !d.compile || d.compile.version !== d.version || d.compile.main !== d.main || !d.pdf;
       if (d.latex.engine && stale && !d.busy) compile();
       if (d.busy) { setBusy(true); renderMessages(); pollLive(); }
     } catch (err) {
+      if (ed.id !== id) return;
       $("panePdf").innerHTML = ""; $("panePdf").appendChild(emptyState("Couldn't open this paper", err.message));
     }
   }
@@ -3082,7 +3095,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     loadPapers();
   }
   $("backBtn").addEventListener("click", () => { history.pushState("", "", location.pathname); route(); });
-  window.addEventListener("beforeunload", (e) => { if (ed.dirty) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("beforeunload", (e) => { if (ed.dirty || ed.saving) { e.preventDefault(); e.returnValue = ""; } });
 
   // the .zip is made from what is on the screen; figures and tables from the results are made again for it
   $("zipLink").addEventListener("click", async (e) => {
@@ -3300,7 +3313,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (ed.busy) throw new Error("The model is working on the project. Wait for it to finish, or press stop.");
     if (!(await settle())) throw new Error("Your unsaved changes couldn't be saved, so nothing was moved.");
     const main = ed.data.main;
-    ed.data = await api(url, body);
+    if (!(await take(api(url, body)))) return false;
     if (ed.data.main !== main) { ed.pdfStamp = 0; ed.pdf.url = null; }  // the main file moved: its PDF is built again
     const renamed = moved && ed.open && (ed.open === moved.from || ed.open.startsWith(moved.from + "/"))
       ? moved.to + ed.open.slice(moved.from.length) : null;
@@ -3314,7 +3327,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   const show = (folder) => { for (let f = folder; f; f = dirOf(f)) ed.collapsed.delete(f); };  // open the folders around it
   function newFileIn(folder) {
     fileDialog({ title: "New file", ok: "Create", label: "Name", name: "untitled.tex", folder, hint: "A text file, such as .tex, .bib, .md or .txt.",
-      run: async (name, dir) => { const p = joinPath(dir, name); show(dir); await fileOp("/new", { path: p }); await openFile(p); } });
+      run: async (name, dir) => { const p = joinPath(dir, name); show(dir); if (await fileOp("/new", { path: p }) !== false) await openFile(p); } });
   }
   function newFolderIn(folder) {
     fileDialog({ title: "New folder", ok: "Create", label: "Name", name: "", folder,
@@ -3478,7 +3491,8 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
 
   async function openFile(path, { quiet = false, line = null } = {}) {
     if (!path) return;
-    if (ed.open !== path && !(await settle())) return;
+    const paper = ed.id;
+    if (ed.open !== path && (!(await settle()) || ed.id !== paper)) return;
     const info = fileInfo(path);
     const same = ed.open === path, id = ed.id, token = ++viewRequest;
     ed.open = path;
@@ -3506,9 +3520,9 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (ed.dirty) return;
     if (!fileInfo(ed.open).editable) return displayFile(true);
     try {
-      const path = ed.open;
+      const id = ed.id, path = ed.open;
       const d = await apiGet(`/file?path=${encodeURIComponent(path)}`);
-      if (ed.open !== path) return;
+      if (ed.id !== id || ed.open !== path) return;      // most papers have a main.tex
       if (!ed.dirty) { ed.openHash = d.hash || ""; ed.remote = ""; }
       if (d.text !== ed.openText && !ed.dirty) {
         ed.openText = d.text; editor.set(d.text, true); evMarks();
@@ -3544,21 +3558,21 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     visual.review.set(all.filter(c => c.file === ed.open), { accept: acceptChange, reject: rejectChange });
   }
   async function acceptChange(c) {
-    try { ed.data = await api("/accept-changes", { version: c.version, change: c.id }); renderEditor(); renderReview(); }
+    try { if (await take(api("/accept-changes", { version: c.version, change: c.id }))) { renderEditor(); renderReview(); } }
     catch (err) { alert(err.message); }
   }
   async function rejectChange(c) {
     if (ed.busy) return;
     if (!(await settle())) return;
     try {
-      ed.data = await api("/undo-change", { version: c.version, change: c.id });
+      if (!(await take(api("/undo-change", { version: c.version, change: c.id })))) return;
       renderEditor();
       await refreshOpen();
       if (ed.data.latex.engine) compile();
     } catch (err) { alert(err.message); }
   }
   $("reviewKeepAll").addEventListener("click", async () => {
-    try { ed.data = await api("/accept-changes", {}); renderEditor(); renderReview(); } catch (err) { alert(err.message); }
+    try { if (await take(api("/accept-changes", {}))) { renderEditor(); renderReview(); } } catch (err) { alert(err.message); }
   });
   $("reviewNext").addEventListener("click", async () => {
     const all = pendingChanges(); if (!all.length) return;
@@ -3612,12 +3626,16 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     return true;
   }
   async function saveNow(compileAfter, force = false) {
-    const path = ed.open, text = editor.get();
+    const id = ed.id, path = ed.open, text = editor.get();
     $("saveBtn").disabled = true; ed.saving = true;
     try {
-      const r = await fetch(`/api/projects/${ed.id}/file`, { method: "POST", headers: { "Content-Type": "application/json" },
+      const r = await fetch(`/api/projects/${id}/file`, { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ path, text, base: ed.openText, by: me.name, force }) });
       const d = await r.json().catch(() => ({}));
+      if (ed.id !== id) {                    // the author left this paper: its answer says nothing about the one that is open now
+        if (!r.ok) alert(`${path} of the paper you left wasn't saved: ${d.detail || "something went wrong"}`);
+        return r.ok;
+      }
       const gone = /no longer exists/.test(d.detail || "");   // renamed, moved or deleted since it was opened
       if (r.status === 409 && !force && (gone || /changed by someone else/.test(d.detail || ""))) {
         const ok = gone ? `create ${path} again with your text (you then have both files, if it was renamed)`
@@ -3656,8 +3674,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       ed.people = d.people || []; renderPeople();
       if (ed.busy || ed.saving || ed.compiling) return;
       if (ed.stamp && d.stamp !== ed.stamp) {
-        ed.data = await apiGet("");
-        if (ed.id !== id) return;
+        if (!(await take(apiGet("")))) return;
         renderEditor();
       }
       ed.stamp = d.stamp;
@@ -3699,11 +3716,11 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (!path || path === ed.data.main) return;
     if (!(await settle())) return;
     try {
-      ed.data = await api("/main", { path });
+      if (!(await take(api("/main", { path })))) return;
       ed.pdfStamp = 0; ed.pdf.url = null;
       renderEditor();
       if (ed.data.latex.engine) { showPdf(); compile(); }
-    } catch (err) { alert(err.message); $("mainSel").value = ed.data.main; }
+    } catch (err) { alert(err.message); if (ed.data) $("mainSel").value = ed.data.main; }
   }
 
   $("newFileBtn").addEventListener("click", () => newFileIn(ed.open ? dirOf(ed.open) : ""));
@@ -3713,12 +3730,15 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (!files.length) return;
     const fd = new FormData(); files.forEach(f => fd.append("files", f, f.name)); fd.append("folder", folder);
     $("uploadBtn").disabled = true;
+    const id = ed.id;
     try {
       const r = await fetch(`/api/projects/${ed.id}/upload`, { method: "POST", body: fd });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.detail || "Upload failed.");
-      ed.data = d; renderEditor();
-      if (files.some(f => joinPath(folder, f.name) === ed.open)) await refreshOpen();
+      if (ed.id === id) {
+        ed.data = d; renderEditor();
+        if (files.some(f => joinPath(folder, f.name) === ed.open)) await refreshOpen();
+      }
     } catch (err) { alert(netMessage(err)); }
     $("uploadBtn").disabled = false;
   }
@@ -3728,9 +3748,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     const b = $("refreshFilesBtn");
     b.disabled = true; b.classList.add("spinning");
     try {
-      ed.data = await apiGet("");
-      renderEditor();
-      await refreshOpen();
+      if (await take(apiGet(""))) { renderEditor(); await refreshOpen(); }
     } catch (err) { alert(netMessage(err)); }
     b.disabled = false; b.classList.remove("spinning");
   });
@@ -3756,16 +3774,16 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
   });
   async function restoreVersion(n) {
     if (ed.busy) return;
-    const discard = ed.dirty;
+    const id = ed.id, discard = ed.dirty;
     if (discard && !confirm("Discard your unsaved changes?")) { $("versionSel").value = String(ed.data.version); return; }
     try {
       try {
-        ed.data = await api("/restore", { version: n });
+        if (!(await take(api("/restore", { version: n })))) return;
       } catch (err) {
         // a version saved before versions kept their results: the server explains, the author decides
-        if (!/text only/i.test(err.message)) throw err;
+        if (!/text only/i.test(err.message) || ed.id !== id) throw err;
         if (!confirm(err.message)) { $("versionSel").value = String(ed.data.version); return; }
-        ed.data = await api("/restore", { version: n, text_only: true });
+        if (!(await take(api("/restore", { version: n, text_only: true })))) return;
       }
       if (discard) ed.dirty = false;          // not what was typed since
       renderEditor();
@@ -3779,7 +3797,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     if (ed.busy) { alert("The chat is working on a request. Stop it first, then clear the chat."); return; }
     if (!ed.data?.messages.length) return;
     if (!confirm("Clear this paper's chat for everyone?\n\nFiles and versions stay, and any version can still be restored. The Keep and Undo buttons on old chat edits go away.")) return;
-    try { ed.data = await api("/chat/clear"); renderEditor(); } catch (err) { alert(netMessage(err)); }
+    try { if (await take(api("/chat/clear"))) renderEditor(); } catch (err) { alert(netMessage(err)); }
   });
   function renderMessages() {
     const box = $("msgs"); box.innerHTML = "";
@@ -4408,7 +4426,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
           if (s.edit) showLiveEdit(s.edit);
         } else if (ed.busy && !ed.waitingReply) {
           // Request finished in another tab or after a reload
-          endLiveEdit(); ed.data = await apiGet(""); setBusy(false); renderEditor(); await refreshOpen(); return;
+          endLiveEdit(); if (!(await take(apiGet("")))) return; setBusy(false); renderEditor(); await refreshOpen(); return;
         }
       } catch {}
       pollLive();
