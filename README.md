@@ -98,6 +98,10 @@ models; local models through Ollama need no key.
 **Windows:** double-click **`run.bat`**. It installs everything, including a free LaTeX engine for PDFs, and opens
 <http://127.0.0.1:8000>.
 
+**macOS and Linux:** run `./run.sh` from the project folder. It creates a local
+environment, installs dependencies and starts the web app. For PDF previews,
+install TeX Live or Tectonic if the launcher reports a missing LaTeX engine.
+
 **Any OS:**
 
 ```bash
