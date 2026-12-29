@@ -70,7 +70,8 @@ No model is used for these checks.
 - **Check the paper against the results** (`paperscriptor verify`). Each measured number is matched by its
   context (model, dataset, split, metric) from the sentence, table header or caption, then compared at the
   precision shown; "82.0" under "F1 (%)" is read as 0.820. It finds swapped metrics, wrong signs and counts, validation values reported as test, wrong
-  differences ("4%" vs "4 percentage points") and comparisons the results don't support ("outperforms"). When the
+  differences ("4%" vs "4 percentage points") and comparisons the results don't support ("outperforms"). In a
+  parameter sweep, the setting ("a threshold of 0.5", or a τ column in a table) picks the result to compare with. When the
   context is unclear, it asks for review instead of guessing.
 - **Is this difference real?** Results with one row per seed, fold or run are read as repeats of one experiment.
   "Outperforms" and "significantly" are then tested over the runs (a t-test, paired when both models have the same
