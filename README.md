@@ -14,6 +14,8 @@ https://github.com/user-attachments/assets/e8db3af9-91ab-43f9-ab0c-be136373bf55
 
 <sub>Version 2 demo (2 minutes, made-up data): add your files, fix the format, edit in the chat, find references and check every number.</sub>
 
+![The number check: 15 numbers and claims agree with the results file, and "outperforms" is marked for review because five seeds are too few](docs/upload-f345be189642ec20.gif)
+
 ![How PaperScriptor writes a paper: your materials go through six steps (outline, literature, sections, review, edit and fact check, package) to a LaTeX paper and PDF](docs/pipeline.png)
 
 ## Built on PaperOrchestra
@@ -115,6 +117,14 @@ The **Models** card on the home page has two sections:
   still [loads its scripts and fonts](docs/configuration.md#privacy-and-network-modes) from the internet.
 - **Online · OpenRouter**: paste your key into the page (or put it in `.env`, copied from `.env.example`), then add
   any [OpenRouter](https://openrouter.ai/models) model id by name, e.g. `openai/gpt-oss-120b`.
+
+### New to Python? (Windows)
+
+1. Install Python 3.10 or newer from python.org. In the installer, tick "Add python.exe to PATH".
+2. On this page, open Releases and download "Source code (zip)". Unzip it.
+3. Double-click `run.bat`. The first start takes longer because it downloads the app's parts and a LaTeX engine.
+4. Your browser opens the app. Pick a local model (install Ollama first) or paste an OpenRouter key.
+5. To open a paper you already have, choose "Open a LaTeX project (.zip)".
 
 ## Documentation
 
