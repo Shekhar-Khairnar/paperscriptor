@@ -18,10 +18,10 @@ from typing import Any
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from ..evidence import measures as meaning
-from ..evidence.mapping import INAPPLICABLE, UNKNOWN
+from ..evidence.mapping import DIMENSIONS, INAPPLICABLE, UNKNOWN
 from . import variation
 
-ALIASES_VERSION = 4
+ALIASES_VERSION = 5
 FORMULA_VERSION = 2
 
 # phrase -> metric names it can mean (only those present in the evidence count)
@@ -72,6 +72,11 @@ _COST_BEFORE = re.compile(r"\b(?:costs?|costing|gains?|gaining|loses?|losing|add
                           r"(?:about|approximately|roughly|nearly)?\s*\$?\s*$", re.I)
 _PARAM_BEFORE = re.compile(r"\\(?:sigma|alpha|beta|lambda|gamma|tau|epsilon|varepsilon|eta|mu|theta|delta)\s*=\s*"
                            r"\$?\s*$|\b(?:k|T|lr)\s*=\s*\$?\s*$")
+# words for a setting; the columns of a parameter sweep add their own names (Evidence.settings)
+_SETTING_WORDS = r"threshold|cut-?off|temperature|learning rate|dropout rate|weight decay|batch size|beam size"
+_SYMBOL = r"\\(?:sigma|alpha|beta|lambda|gamma|tau|epsilon|varepsilon|eta|mu|theta|delta)(?![A-Za-z])"
+_PLACED_BEFORE = re.compile(r"(?:\b(?:at|with|for|using)\s*|[=@]\s*)\$?\s*$", re.I)
+_DIGITS = re.compile(r"(?<![\w.])(?:\d+(?:\.\d+)?|\.\d+)(?![\w])")
 _NAMED_BY_BEFORE = re.compile(r"\b(?:seed|fold|run|split|epoch|step|checkpoint)s?\s*(?:=|:|#|no\.?)?\s*\$?\s*$", re.I)
 _UNIT_AFTER = re.compile(r"\s*(?:\\,|~|\\ )?\s*(?:ms|s|sec|seconds?|minutes?|min|h|hours?|days?|GB|MB|KB|TB|GiB|MiB|"
                          r"GHz|MHz|M|B|K|k|params?|parameters|tokens?|px|pixels?|W|kWh|FLOPs?)\b")
@@ -144,9 +149,10 @@ class Evidence:
                     pats.append((re.compile(rf"(?<![\w-]){d}s?\s*(?:=|:|#|no\.?)?\s*{v}(?![\w.-])", re.I), v))
                     continue
                 words = SPLIT_ALIASES.get(v.lower(), (v,)) if d == "split" else (v,)
+                digits = dec(v) is not None    # a layer count of 1 isn't in "1.20 ms"
                 for w in words:
-                    pats.append((re.compile(r"(?<![\w-])" + re.escape(norm(w)).replace(r"\ ", r"[\s_\-]+") +
-                                            r"(?![\w-])", re.I), v))
+                    pats.append((re.compile((r"(?<![\w.-])" if digits else r"(?<![\w-])") + re.escape(norm(w)).replace(r"\ ", r"[\s_\-]+") +
+                                            (r"(?![\w-]|\.\d)" if digits else r"(?![\w-])"), re.I), v))
                 if v in ablated:
                     base, part = (re.escape(norm(x or "")).replace(r"\ ", r"[\s_\-]+") for x in ablated[v].group("base", "part"))
                     left_out = rf"{_WITHOUT}[\s~]+(?:(?:the|a|an|its|our|any)[\s~]+)?{part}(?![\w-])"
@@ -176,6 +182,33 @@ class Evidence:
             if m not in covered and len(m) > 1 and m not in COUNT_NOUNS.values():
                 self._metric_res.append((re.compile(r"(?<![\w-])" + re.escape(norm(m)).replace(r"\ ", r"[\s_\-]+")
                                                     + r"(?![\w-])", re.I), (m,)))
+        # the columns of a parameter sweep ("tau": 0.3, 0.5, 0.7): numbers that name a result and are none themselves
+        self.settings = {d: values for d, values in self.dims.items() if d not in DIMENSIONS
+                         and all((v := dec(x)) is not None and v.is_finite() for x in values) and not self.metric_mentions(norm(d))}
+        own_names = [re.escape(norm(d)).replace(r"\ ", r"[\s_\-]+") for d in self.settings]
+        word = rf"(?<![\w\\-])(?:{'|'.join([*own_names, _SETTING_WORDS])})"
+        noun, gap, num_ = rf"(?:{word}s?(?![\w-])|{_SYMBOL})", r"[\s~$]*", r"(?:\d+(?:\.\d+)?|\.\d+)"
+        self._setting_name = re.compile(rf"[\s$({{]*(?:(?!(?:no|not|without|with|w)\b)[\w-]+\s+){{0,2}}{noun}(?:[\s~$(){{}}]|{_SYMBOL})*", re.I)
+        self._setting_before = re.compile(
+            rf"{noun}{gap}(?:\)?{gap}(?:(?:is\s+|was\s+)?(?:set|fixed|equal)\s+(?:to|at)|of|at|=)(?:\s+(?:about|around))?{gap})?$"
+            rf"|\b(?:when|if|where|while|once)\s+(?:(?:the|our|a)\s+)?\$?{noun}{gap}(?:is|was){gap}$", re.I)
+        self._settings_before = re.compile(
+            rf"(?:{word}s|{_SYMBOL}{gap}\\in){gap}(?:(?:of|from|between|at|=)\s+)?[\s~$\\{{]*"
+            rf"(?:{num_}{gap}(?:,\s*(?:and\s|or\s)?|and|or|to|through|--?|–){gap})+$", re.I)
+        self._setting_after = re.compile(rf"[\s~$]+{word}s?(?![\w-])(?!{gap}(?:=|of\b|at\b|\d|\.\d))", re.I)
+
+    def names_setting(self, text: str) -> bool:
+        """A column header or a row label of settings ("Threshold", "Margin threshold $\\tau$"), not of results ("F1 at
+        threshold") or of a variant ("No temperature", "+ dropout")."""
+        return bool(self._setting_name.fullmatch(text)) and not self.metric_mentions(text)
+
+    def is_setting(self, text: str, start: int, end: int) -> bool:
+        """The words around the number at start:end call it a setting ("a threshold of 0.5"), so it is no result."""
+        before = text[max(0, start - 80):start]
+        if _PARAM_BEFORE.search(before) or self._setting_before.search(before) or self._setting_after.match(text[end:]):
+            return True
+        value = dec(text[start:end])
+        return bool(self._settings_before.search(before)) and any(dec(v) == value for vs in self.settings.values() for v in vs)
 
     @staticmethod
     def _other_splits(pats: list, values: set) -> None:
@@ -258,25 +291,67 @@ def _ordered_values(hits: list) -> list:
     return seen
 
 
-def _context_for(ev: Evidence, unit, index: int, same_metric: list) -> tuple[dict, dict]:
-    """(context constraints {dim: set}, where each came from {dim: layer}) for the index-th of same_metric numbers."""
+def _row_settings(ev: Evidence, unit) -> tuple[dict, set]:
+    """The settings a table gives for a cell in another column of its row, or above it: ({dim: set}, unclear dims)."""
+    found: dict = {}
+    unclear: set = set()
+    for name, text in unit.beside:
+        digits = _DIGITS.findall(text) if ev.names_setting(name) else []
+        if len(digits) != 1:
+            continue
+        value, plain = dec(digits[0]), norm(re.sub(r"[\\${}]", " ", name))
+        dims = [d for d in ev.settings if re.search(rf"(?<!\w){re.escape(norm(d))}(?!\w)", plain)] or list(ev.settings)
+        hits = [(d, v) for d in dims for v in ev.settings[d] if dec(v) == value]
+        if len(hits) == 1:
+            found[hits[0][0]] = {hits[0][1]}
+        elif not hits and len(dims) == 1:
+            found[dims[0]] = {digits[0]}       # a setting the results don't have
+        else:
+            unclear.update(dims)
+    return found, unclear
+
+
+def _setting_hits(ev: Evidence, text: str, hits: list) -> list:
+    """The numbers of a sentence or caption that name a setting: those its words call one, else those at a place for
+    one ("at 0.5"). A result that happens to equal a setting ("recall is 0.7") names none."""
+    called = [h for h in hits if (m := _DIGITS.match(text, h[0])) and ev.is_setting(text, m.start(), m.end())]
+    return called or [h for h in hits if _PLACED_BEFORE.search(text[max(0, h[0] - 20):h[0]])]
+
+
+def _context_for(ev: Evidence, unit, index: int, same_metric: list) -> tuple[dict, dict, set]:
+    """(context constraints {dim: set}, where each came from {dim: layer}, dimensions the text leaves unclear) for the
+    index-th of same_metric numbers. Unclear: a number equals a setting, and the words don't say if it is one."""
     context, source = {}, {}
+    n = same_metric[index]
+    beside, unclear = _row_settings(ev, unit)
     layers = [("sentence" if unit.kind == "sentence" else unit.kind, unit.text)] if unit.kind != "cell" else []
     layers += list(unit.layers)
     for name, text in layers:
         mentions = ev.dim_mentions(text)
         for d, hits in mentions.items():
-            if d in context:
+            if d in context or d in unclear:
                 continue
+            if d in ev.settings and name in ("sentence", "caption"):
+                hits = _setting_hits(ev, text, hits)
+                if not hits:
+                    unclear.add(d)
+                    continue
             values = _ordered_values(hits)
+            own = [v for p, v in hits if n is not None and text is unit.text and n.start <= unit.start + p < n.end]
+            if own and len(values) == 1:
+                unclear.add(d)                 # a number is never its own context
+                continue
             if len(values) == 1:
                 context[d] = {values[0]}
-            elif name in ("sentence", "caption") and len(values) == len(same_metric) and index < len(values):
+            elif name in ("sentence", "caption") and len(values) == len(same_metric) and index < len(values) and values[index] not in own:
                 context[d] = {values[index]}   # "fusion ... 0.820, compared with 0.780 for the baseline"
             else:
                 context[d] = set(values)
             source[d] = name
-    return context, source
+        if name == "cell":             # its own row comes before the caption
+            for d in beside.keys() - context.keys():
+                context[d], source[d] = beside[d], "row"
+    return context, source, unclear
 
 
 def _evidence_ref(o: dict) -> dict:
@@ -424,6 +499,8 @@ def check_scan(scan, ev: Evidence) -> list:
                 break
         values: list = []
         deltas: list = []
+        named = dict(unit.layers) if unit.kind == "cell" else {}
+        in_settings = ev.names_setting(named.get("header") or named.get("row", ""))
         for i, n in enumerate(unit.numbers):
             local = n.start - unit.start
             count = _COUNT_AFTER.match(unit.text[n.end - unit.start:]) if not n.percent else None
@@ -448,8 +525,8 @@ def check_scan(scan, ev: Evidence) -> list:
                 continue  # "60-second window", "8-core CPU": a modifier, not a result
             if re.search(r"(?:\\pm|±)\s*\$?\s*$", before):
                 continue  # "0.931 $\\pm$ 0.004": the spread, not a result
-            if re.search(r"[A-Za-z][-‐]$", before) or _PARAM_BEFORE.search(before):
-                continue  # part of a name ("Blur-3", "CIFAR-10") or a setting ("$\\sigma=2.0$")
+            if re.search(r"[A-Za-z][-‐]$", before) or ev.is_setting(unit.text, local, n.end - unit.start) or in_settings:
+                continue  # part of a name ("Blur-3", "CIFAR-10") or a setting ("$\\sigma=2.0$", "a threshold of 0.5")
             if n.decimals == 0 and not n.percent and _NAMED_BY_BEFORE.search(before):
                 continue  # "with seed 1", "fold 3": names a run, not a result
             if _POINTS_DELTA.match(after) or re.match(r"\s*\$?\s*[\w\\{}-]{1,15}\$?\s+points?\b", after) or \
@@ -486,7 +563,7 @@ def check_scan(scan, ev: Evidence) -> list:
             by_metric.setdefault(names, []).append(n)
         for i, n, names in values:
             same = by_metric[names]
-            context, source = _context_for(ev, unit, same.index(n), same)
+            context, source, unclear = _context_for(ev, unit, same.index(n), same)
             claim: dict[str, Any] = {"claim_id": _claim_id(unit, i, "value"), "type": "value",
                      "anchor": _anchor(unit, n.start, n.end, scan.files),
                      "reported": {"value": n.value, "text": n.text, "percent": n.percent, "decimals": n.decimals,
@@ -522,7 +599,9 @@ def check_scan(scan, ev: Evidence) -> list:
                 status, reason, calc = _compare_value(n, cands[0])
                 claim.update(status=status, reason=reason, evidence=[_evidence_ref(cands[0])], calculation=calc)
                 claim["implied"] = sorted(d for d in ev.dims if d not in context and d != "metric")
-                if status == "contradicted":
+                if status == "contradicted" and unclear:
+                    claim.update(status="review", reason="ambiguous_context", evidence=[], calculation=None, candidates=[_evidence_ref(cands[0])])
+                elif status == "contradicted":
                     claim["also_matches"] = _also_matches(ev, n, names[0], cands[0])
             if claim["status"] == "contradicted" and "model" in ev.dims and "model" not in context and _unknown_row(unit, ev):
                 claim.update(status="review", reason="no_matching_observation", evidence=[], calculation=None)
@@ -569,7 +648,7 @@ def _comparisons(unit, ev: Evidence, mentions: list, deltas: list, files: dict, 
     verdict: variation.Verdict | None = None
     if pair and len(metrics) == 1 and len(next(iter(metrics))) == 1:
         metric = next(iter(metrics))[0]
-        context, _ = _context_for(ev, unit, 0, [None])
+        context, _, _ = _context_for(ev, unit, 0, [None])
         context.pop("model", None)
         found = [ev.candidates(metric, dict(context, model={name})) for name in pair]
         try:

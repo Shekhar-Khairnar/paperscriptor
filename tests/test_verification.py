@@ -13,7 +13,8 @@ from contextlib import redirect_stderr, redirect_stdout
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from paperscriptor import cli, config, evidence, workspace  # noqa: E402
 from paperscriptor.verification import report as vreport  # noqa: E402
-from paperscriptor.verification.extract import blank_latex, scan_project  # noqa: E402
+from paperscriptor.verification.extract import blank_latex, scan_project, scan_text  # noqa: E402
+from paperscriptor.verification.numerical import Evidence, check_scan  # noqa: E402
 
 config.RUNS_DIR = tempfile.mkdtemp()
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "evidence_demo")
@@ -382,5 +383,63 @@ assert got["has_evidence"] is False and got["report"]["revision"] == d["report"]
 assert client.get(f"/api/projects/{old}/evidence/claims/{d['claims'][0]['claim_id']}").json()["history"] == []
 assert client.get(f"/api/projects/{old}/evidence/export").status_code == 200
 assert not evidence.has_store(os.path.join(config.RUNS_DIR, old))
+
+# ---------------------------------------------------------------- a parameter sweep: the setting is no result
+
+SWEEP = "tau,precision,recall,f1\n0.3,0.71,0.92,0.80\n0.5,0.80,0.85,0.82\n0.7,0.90,0.70,0.79\n"
+
+
+def table(caption, *rows):
+    return "\\begin{table}\\caption{" + caption + "}\\begin{tabular}{lccc}" + " \\\\ ".join(rows) + " \\\\ \\end{tabular}\\end{table}"
+
+
+def checked(csv, text):
+    """[(number, status)] of a text against a results file, read with the guessed mapping as the app does."""
+    folder = tempfile.mkdtemp()
+    store = evidence.open_store(folder)
+    store.import_table("sweep.csv", csv.encode(), confirm=True)
+    return [(c["anchor"]["text"], c["status"]) for c in check_scan(scan_text(text), Evidence(store.observations()))]
+
+
+ok = [("0.82", "direct")]
+for text in ("The F1 at threshold 0.5 is 0.82.", "F1 is highest at a threshold of 0.5, where it reaches 0.82.",
+             "The F1 at $\\tau=0.5$ is 0.82.", "The F1 for the threshold $\\tau$ of 0.5 is 0.82.", "The F1 at tau 0.5 is 0.82.",
+             "With the threshold set to 0.5, F1 is 0.82.", "F1 is 0.82 when the threshold is 0.5.",
+             "The F1 with a 0.5 threshold is 0.82."):
+    assert checked(SWEEP, text) == ok, (text, checked(SWEEP, text))
+assert checked(SWEEP, "The F1 at thresholds 0.3 and 0.5 is 0.80 and 0.82.") == [("0.80", "direct"), ("0.82", "direct")]
+three = [("0.80", "direct"), ("0.82", "direct"), ("0.79", "direct")]
+sweep_rows = ("0.3 & 0.80", "0.5 & 0.82", "0.7 & 0.79")
+assert checked(SWEEP, table("F1 at the threshold 0.5 and others.", "Threshold & F1", *sweep_rows)) == three
+# written as 0.30 in the paper and 0.3 in the results; the settings across the top
+assert checked(SWEEP, table("F1; $\\tau=0.5$ is used.", "Threshold & F1", "0.30 & 0.80", "0.50 & 0.82", "0.70 & 0.79")) == three
+assert checked(SWEEP, table("F1; $\\tau=0.5$ is used.", "Threshold & 0.3 & 0.5 & 0.7", "F1 & 0.80 & 0.82 & 0.79")) == three
+# wrong results are still found, also when the wrong value is itself a setting
+for text, want in (("The F1 at threshold 0.5 is 0.81.", [("0.81", "contradicted")]),
+                   ("The F1 at threshold 0.5 is 0.7.", [("0.7", "contradicted")]),
+                   ("At threshold 0.5, precision is 0.80 and F1 is 0.7.", [("0.80", "direct"), ("0.7", "contradicted")]),
+                   ("At threshold 0.5, the F1 is 0.5.", [("0.5", "contradicted")]),
+                   (table("F1; $\\tau=0.5$ is used.", "Threshold & F1", "0.3 & 0.80", "0.7 & 0.82"), [("0.80", "direct"), ("0.82", "contradicted")])):
+    assert checked(SWEEP, text) == want, (text, checked(SWEEP, text))
+# the words don't say which number is the setting, or the results lack it: review, never a contradiction
+assert checked(SWEEP, "F1 at 0.5 is 0.82.") == [("0.5", "review"), ("0.82", "direct")]
+assert checked(SWEEP, "The precision is 0.80 and the recall is 0.7.") == [("0.80", "review"), ("0.7", "review")]
+assert checked(SWEEP, table("F1; $\\tau=0.5$ is used.", "Threshold & F1", "0.4 & 0.81")) == [("0.81", "review")]
+# the setting in the second column: each row has its own, not the one the caption names
+TWO = "domain,tau,latency_ms\nIID,0.20,0.88\nIID,0.60,1.20\nFlip,0.20,1.10\nFlip,0.60,1.60\n"
+cap, head = "Latency by threshold; $\\tau=0.60$ is selected.", "Condition & $\\tau$ & Latency (ms)"
+assert checked(TWO, table(cap, head, "IID & 0.20 & 0.88", "IID & 0.60 & 1.20", "Flip & 0.20 & 1.10", "Flip & 0.60 & 1.60")) == [
+    ("0.88", "direct"), ("1.20", "direct"), ("1.10", "direct"), ("1.60", "direct")]
+assert checked(TWO, table(cap, head, "IID & 0.20 & 1.20")) == [("1.20", "contradicted")]   # the value of another row
+# a difference that equals a setting gives no verdict
+assert checked("domain,tau,latency_ms\nIID,0.20,1.20\n", "On IID, its latency is 0.20 ms higher than before.") == [("0.20", "review"), ("higher than", "review")]
+# a variant named after a setting has results: its row is checked
+ABLATION = "model,f1\nfull,0.82\nno temperature,0.75\nplus dropout,0.77\n"
+assert checked(ABLATION, table("Ablation.", "Model & F1", "full & 0.82", "No temperature & 0.99")) == [("0.82", "direct"), ("0.99", "contradicted")]
+assert checked(ABLATION, table("F1 of each variant.", "Model & full & plus dropout", "ours & 0.82 & 0.99")) == [("0.82", "direct"), ("0.99", "contradicted")]
+# a setting is a whole number in the text: 1 layer isn't in "1.20 ms"
+LAYERS = "layers,latency_ms\n1,1.20\n5,3.10\n"
+assert checked(LAYERS, "The latency with 5 layers is 3.10 ms.") == [("3.10", "direct")]
+assert checked(LAYERS, "Latency is 1.25 ms.") == [("1.25", "review")]
 
 print("ALL VERIFICATION TESTS PASSED")

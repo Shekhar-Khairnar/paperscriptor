@@ -93,6 +93,7 @@ class Unit:
     line: int
     numbers: list = field(default_factory=list)
     layers: list = field(default_factory=list)   # wider context, nearest first: [(kind, text)]
+    beside: list = field(default_factory=list)   # a cell's row, as [(column header, text)], and what is above it
     cited: bool = False
 
 
@@ -438,6 +439,7 @@ def _captions(text, blank, path, a, b, scan, skip=None) -> tuple[list, list]:
 def _table_units(text, blank, path, a, b, caption, scan):
     rows = _tabular_cells(blank, a, b)
     headers: list[str] = []
+    top: list[str] = []           # the first row of a table without a header: "Threshold & 0.3 & 0.5"
     for cells in rows:
         texts = [_clean(blank[s:e]) for s, e in cells]
         if not any(texts):
@@ -451,6 +453,7 @@ def _table_units(text, blank, path, a, b, caption, scan):
             headers = [((headers[i] if i < len(headers) else "") + " " + t).strip() for i, t in enumerate(texts)]
             continue
         label = texts[0] if texts else ""
+        top = top or texts
         for j, (s, e) in enumerate(cells):
             if not nums[j] or j == 0 and len(cells) > 1:
                 continue
@@ -458,4 +461,7 @@ def _table_units(text, blank, path, a, b, caption, scan):
             unit = Unit(path, "cell", s, e, blank[s:e], text[s:e], _line_of(text, s), nums[j])
             unit.layers = [("cell", f"{label} {head}".strip()), ("header", head), ("row", label),
                            ("caption", caption)]
+            unit.beside = [(h, t) for k, (h, t) in enumerate(zip(headers, texts)) if k != j]
+            if not headers and top is not texts and j < len(top):
+                unit.beside.append((top[0], top[j]))
             scan.units.append(unit)
