@@ -210,6 +210,15 @@ info = c.get(f"/api/projects/{os.path.basename(gen)}/docinfo").json()
 assert info["labels"] == {"fig:acc": "2", "tab:main": "1"}, info
 assert info["bib"]["He2016Deep"] == {"title": "Deep Residual Learning", "authors": "He, Kaiming and Zhang, Xiangyu",
                                      "year": "2016", "venue": "CVPR"}, info
+open(os.path.join(gen, "paper", "refs.bib"), "w").write(      # BibTeX also allows @type(...) instead of @type{...}
+    "@article{Vaswani2017,\n  title = {Attention Is All You Need},\n  author = {Vaswani, Ashish},\n  year = 2017,\n"
+    "  journal = {NeurIPS}\n}\n\n@inproceedings(Devlin2019,\n  title = {{BERT}: Pre-training},\n"
+    "  author = \"Devlin, Jacob\",\n  year = {2019},\n  booktitle = {NAACL}\n)\n")
+info = c.get(f"/api/projects/{os.path.basename(gen)}/docinfo").json()
+assert info["bib"] == {"Vaswani2017": {"title": "Attention Is All You Need", "authors": "Vaswani, Ashish", "year": "2017",
+                                       "venue": "NeurIPS"},
+                       "Devlin2019": {"title": "BERT: Pre-training", "authors": "Devlin, Jacob", "year": "2019",
+                                      "venue": "NAACL"}}, info
 
 # ---- 11. outline (follows \input), compare versions, bring back one part, comments ----
 buf = io.BytesIO()

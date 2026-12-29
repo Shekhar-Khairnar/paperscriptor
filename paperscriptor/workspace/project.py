@@ -13,7 +13,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from .. import config, diagrams, evidence, guards, ingest, journal, latex, llm, locking
+from .. import citations, config, diagrams, evidence, guards, ingest, journal, latex, llm, locking
 from .merge import merge3, text_hash
 
 
@@ -647,21 +647,10 @@ def pdf_path(run: str) -> str | None:
 
 
 _NEWLABEL_RE = re.compile(r"\\newlabel\{([^}]+)\}\{\{([^}]*)\}")
-_BIB_RE = re.compile(r"@(\w+)\s*\{\s*([^,\s]+)\s*,(.*?)(?=\n\s*@|\Z)", re.S)
 
 
-def _bib_field(body: str, name: str) -> str:
-    m = re.search(r"\b" + name + r"\s*=\s*", body, re.I)
-    if not m:
-        return ""
-    rest = body[m.end():]
-    if rest[:1] == "{":
-        val = _braced(rest, 0)
-    elif rest[:1] == '"':
-        val = rest[1:rest.find('"', 1)] if '"' in rest[1:] else ""
-    else:
-        val = re.match(r"[^,\n]*", rest).group(0)
-    return re.sub(r"\s+", " ", re.sub(r"[{}]", "", val)).strip()
+def _bib_field(values: dict[str, str], name: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[{}]", "", values.get(name, ""))).strip()
 
 
 _INPUT_RE = re.compile(r"\\(?:input|include|subfile)\s*\{([^}]+)\}")
@@ -733,12 +722,13 @@ def doc_info(run: str) -> dict:
     bib = {}
     for f in list_files(run):
         if f["kind"] == "bib" and f["size"] <= MAX_TEXT:
-            for typ, key, body in _BIB_RE.findall(_read(_abs(run, f["path"]))):
-                if typ.lower() in ("comment", "string", "preamble"):
+            for e in citations.entries(_read(_abs(run, f["path"]))):
+                if not e.key:       # @comment, @string and @preamble have no key
                     continue
-                bib[key.strip()] = {"title": _bib_field(body, "title")[:300], "authors": _bib_field(body, "author")[:300],
-                                    "year": _bib_field(body, "year")[:10],
-                                    "venue": (_bib_field(body, "journal") or _bib_field(body, "booktitle"))[:200]}
+                values = citations.fields(e.body)
+                bib[e.key] = {"title": _bib_field(values, "title")[:300], "authors": _bib_field(values, "author")[:300],
+                              "year": _bib_field(values, "year")[:10],
+                              "venue": (_bib_field(values, "journal") or _bib_field(values, "booktitle"))[:200]}
     return {"labels": labels, "bib": bib}
 
 
