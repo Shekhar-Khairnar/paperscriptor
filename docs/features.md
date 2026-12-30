@@ -174,6 +174,10 @@ and arrows go around them, in the paper's column width and text size.
 The **Issues** tab lists what stands between the paper and its submission. Each issue says what is wrong, where, and
 how to fix it. It also names the cause: your setup (a missing font), the paper, a venue rule or the AI model.
 
+- **Only the paper is checked as a paper.** The tab names the file it checked: the main file and the files it reads. The
+  app tells supplements, reviews, replies to reviewers, cover letters and notes by what they say and by their names, and
+  doesn't ask them for a title, an abstract or a venue's sections. If the main file is a supplement, the tab says so and
+  offers the paper with one click.
 - **Rules for CVPR 2025, ICLR 2025 and Nature are built in**: page limit, title and abstract length, caption place,
   required sections, fonts, changed margins, author names in a blind review. Open an issue to read the sentence of the
   author guidelines that it comes from. No model is used and nothing is sent.

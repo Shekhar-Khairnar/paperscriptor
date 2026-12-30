@@ -55,6 +55,10 @@ Rules:
 - The main file is the PDF entry point. You may edit any project text file. Follow \input and \include
   to the source of each passage. Edit the files containing the actual text, including other documents if
   requested. Never paste copies of sections into the main document to avoid editing their source files.
+- Not every file is the paper. The project can also hold a supplement, reviews, a reply to reviewers, a cover letter
+  or notes, and the file list says what each file looks like. Only the paper needs a title, an abstract, certain
+  sections and a venue's limits: never report them as missing in another file. When the author asks for a check, say
+  which file you checked, and judge the file open in the editor as what it is.
 - Never invent results, numbers, datasets, experiments or quotes. Numbers must come from the experimental log
   or already appear in the project. If a request needs information you do not have, say so instead of making it up.
 - Cite only with the bibliography keys listed below. Never invent keys or BibTeX entries yourself.
@@ -267,6 +271,9 @@ def _context(run: str, state: dict, files: dict, open_path: str | None, limit: i
     parts.append("--- BIBLIOGRAPHY KEYS YOU MAY CITE ---\n" +
                  ("\n".join(f"{k}: {t}" if t else k for k, t in bib[:500]) or "(none)"))
 
+    from .issues import file_kinds, looks_like      # they use this module
+    kinds = file_kinds(files, main)
+    looks = looks_like(kinds, main)
     shown, budget, blocks = set(), limit, []
     named = _mentioned_files(message, files)
     order = _ordered_for_context(state, files, open_path)
@@ -298,7 +305,7 @@ def _context(run: str, state: dict, files: dict, open_path: str | None, limit: i
                 # Preserve exact text around the preamble, title, abstract and bibliography for small edits.
                 size = min(allowance, 16_000)
                 head, tail = text[:size * 3 // 4], text[-(size // 4):]
-                role = "MAIN FILE, compiled" if rel == main else "project file"
+                role = ("MAIN FILE, compiled" if rel == main else "project file") + (f", looks like {looks[rel]}, not the paper" if rel in looks else "")
                 blocks.append(f"=== EXCERPTS: {rel} ({role}, only edit visible passages, never replace the file) ===\n"
                               f"{head}\n[... middle omitted ...]\n{tail}\n=== END OF EXCERPTS: {rel} ===")
                 partial.add(rel)
@@ -306,7 +313,10 @@ def _context(run: str, state: dict, files: dict, open_path: str | None, limit: i
             continue
         budget -= len(text)
         shown.add(rel)
-        tag = " (MAIN FILE, compiled)" if rel == state["main"] else " (open in the editor)" if rel == open_path else ""
+        tags = [t for t in ("MAIN FILE, compiled" if rel == main else "open in the editor" if rel == open_path else "",
+                            f"looks like {looks[rel]}, not the paper" if rel in looks else
+                            "not part of the paper" if rel == open_path != main and not kinds[rel]["used"] else "") if t]
+        tag = f" ({', '.join(tags)})" if tags else ""
         blocks.append(f"=== FILE: {rel}{tag} ===\n{text}\n=== END OF FILE: {rel} ===")
     listing, unreadable = [], set()
     for f in list_files(run):  # Word and PDF documents the author added: their text, read-only
@@ -334,7 +344,8 @@ def _context(run: str, state: dict, files: dict, open_path: str | None, limit: i
         note = ("shown below" if f["path"] in shown else
                 "excerpts only" if f["path"] in partial else
                 "can't be read: ask for a .docx, .pdf or .txt copy" if f["path"] in unreadable else "not shown")
-        listing.append(f"{f['path']}  ({f['kind']}, {f['size']:,} bytes, {note})")
+        what = f"{f['kind']}, looks like {looks[f['path']]}" if f["path"] in looks else f["kind"]
+        listing.append(f"{f['path']}  ({what}, {f['size']:,} bytes, {note})")
     parts.append("--- PROJECT FILES ---\n" + "\n".join(listing[:400]))
     if live.ASKS.search(message):
         parts.append(live.DIAGRAM_GUIDE)
@@ -518,6 +529,9 @@ def plan_file_ops(ops: list, files: dict, all_paths: set, main: str,
             continue
         if dst in present:
             notes.append(f"Couldn't {kind} {src} to {dst}: {dst} already exists. Delete or rename it first.")
+            continue
+        if kind == "move" and src == main and not dst.lower().endswith(".tex"):
+            notes.append(f"{src} is the main file, so it wasn't moved to {dst}: its name must end in .tex.")
             continue
         if kind == "copy":
             if src in files:

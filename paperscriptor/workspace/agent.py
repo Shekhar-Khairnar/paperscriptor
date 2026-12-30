@@ -27,6 +27,7 @@ from .chat import (
     parse_file_ops,
     plan_file_ops,
 )
+from .issues import file_kinds, looks_like
 from .project import WorkspaceError, is_text, list_files, safe_rel
 from .refcheck import RefCheck
 
@@ -216,7 +217,9 @@ class Workspace:
 
     def t_list_files(self, args) -> str:
         self._step("Looking at the files…", "Listed the files")
-        rows = [f"{p}{'  (MAIN FILE)' if p == self.main else ''}  {len(t):,} characters" for p, t in self.files.items()]
+        looks = looks_like(file_kinds(self.files, self.main), self.main)
+        rows = [f"{p}{'  (MAIN FILE)' if p == self.main else ''}  {len(t):,} characters{f', looks like {looks[p]}' if p in looks else ''}"
+                for p, t in self.files.items()]
         rows += [f"{p}  (not a text file)" for p in self.others]
         return "\n".join(sorted(rows, key=str.lower))
 

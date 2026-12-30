@@ -41,6 +41,7 @@ paperscriptor/
 ├── citations.py       citation commands and .bib entries: one parser for all steps
 ├── guards.py          number and measure checks, per-change undo
 ├── diagnosis.py       what went wrong, and whose fault it is (setup, paper, model)
+├── filekind.py        tells the paper from supplements, reviews, replies, letters and notes
 ├── frontmatter.py     keeps the template's front matter
 ├── fit.py             makes wide or tall figures and tables fit
 ├── venues.py          the venues' rules, each with its sentence from the guidelines

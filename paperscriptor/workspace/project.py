@@ -13,7 +13,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from .. import citations, config, diagrams, evidence, guards, ingest, journal, latex, llm, locking
+from .. import citations, config, diagrams, evidence, filekind, guards, ingest, journal, latex, llm, locking
 from .merge import merge3, text_hash
 
 
@@ -397,7 +397,7 @@ def _find_main(run: str) -> str | None:
     cands = _main_candidates(run)
     if not cands:
         return None
-    if "main.tex" in cands:
+    if "main.tex" in cands and filekind.of("main.tex", _read(_abs(run, "main.tex"), 30_000)) == filekind.PAPER:
         return "main.tex"
     try:
         return ingest._pick_main({c: _read(_abs(run, c), 30_000).encode() for c in cands})
@@ -460,7 +460,8 @@ def load_state(run: str, main: str | None = None) -> dict:
                     state["separate"] = True
                     state.pop("outputs", None)
                     save_state(run, state)
-        if not os.path.exists(_abs(run, state["main"])):  # main file was deleted or renamed outside the app
+        # the main file was deleted or renamed outside the app, or given a name that isn't .tex (2.1.0 allowed it)
+        if not os.path.exists(_abs(run, state["main"])) or not state["main"].lower().endswith(".tex"):
             state["main"] = _find_main(run) or state["main"]
         return state
     main = main or _find_main(run)
@@ -1345,6 +1346,8 @@ def rename_file(run: str, rel: str, new_rel: str) -> dict:
         raise WorkspaceError("A folder can't be moved into itself.")
     if os.path.exists(dst) and not os.path.samefile(src, dst):  # the same file: only upper/lower case changes
         raise WorkspaceError(f"'{new_rel}' already exists.")
+    if rel == state["main"] and not new_rel.lower().endswith(".tex"):
+        raise WorkspaceError("This is the main file, so its name must end in .tex. Choose another main file first.")
     here = _inside(run, rel) if folder else [rel]
     docs = {p: new_rel + p[len(rel):] for p in here if p.lower().endswith(".tex")}
     with _by_hand(run, f"moving {rel}", [*here, *(new_rel + p[len(rel):] for p in here)], built=_moved_outputs(docs)):

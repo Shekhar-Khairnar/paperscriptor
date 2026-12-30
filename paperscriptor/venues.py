@@ -7,6 +7,7 @@ rule that isn't there word for word is dropped. workspace/issues.py applies the 
 
 import re
 
+from . import filekind
 from . import llm as llm_module
 
 # check: (type of its value, what it means). read() offers exactly these to the model.
@@ -215,11 +216,15 @@ def read(guidelines: str, llm: "llm_module.LLM", model: str) -> tuple[str, list[
     return str(data.get("venue") or "").strip()[:80], checked_rules(data.get("rules"), guidelines)
 
 
-def review(guidelines: str, texts: dict[str, str], llm: "llm_module.LLM", model: str) -> list[dict]:
-    """[{rule, text, why, fix, file}]: passages that break a writing rule. Both quotes are really there."""
+def review(guidelines: str, texts: dict[str, str], llm: "llm_module.LLM", model: str, kind: str = filekind.PAPER) -> list[dict]:
+    """[{rule, text, why, fix, file}]: passages that break a writing rule. Both quotes are really there. kind: what the
+    text is (filekind.py)."""
     from .pipeline import extract_json
     paper = "\n\n".join(f"--- FILE {rel} ---\n{text}" for rel, text in texts.items())
-    data = extract_json(llm.chat(model, REVIEW_SYSTEM, f"--- AUTHOR GUIDELINES ---\n{guidelines[:60_000]}\n\n--- PAPER ---\n{paper[:200_000]}",
+    head = "--- PAPER ---" if kind == filekind.PAPER else (
+        f"--- THIS IS {filekind.LABELS[kind].upper()}, NOT THE PAPER ---\nLeave out rules that only a paper has to follow, such as those about its title, "
+        "abstract, sections, statements and length.")
+    data = extract_json(llm.chat(model, REVIEW_SYSTEM, f"--- AUTHOR GUIDELINES ---\n{guidelines[:60_000]}\n\n{head}\n{paper[:200_000]}",
                                  temperature=0.0)) or {}
     out, source = [], _flat(guidelines)
     for i in (data.get("issues") if isinstance(data, dict) else None) or []:

@@ -132,7 +132,7 @@ assert "### sections/limitations.tex (new file)" in last["diff"]["text"]
 assert last["text"].startswith("I tightened") and "main.tex" not in last["text"].splitlines()[-1], last["text"]
 call = fake_chat.calls[-1]
 assert "=== FILE: main.tex (MAIN FILE, compiled) ===" in call["user"]
-assert "=== FILE: sections/intro.tex ===" in call["user"] and "=== FILE: supplementary.tex ===" in call["user"]
+assert "=== FILE: sections/intro.tex ===" in call["user"] and "=== FILE: supplementary.tex (looks like a supplement, not the paper) ===" in call["user"]
 assert "vaswani2017: Attention Is All You Need" in call["user"] and "SELECTED THIS PASSAGE IN main.tex" in call["user"]
 assert "figures/plot.png  (image" in call["user"]
 assert "=== FILE: refs.bib" not in call["user"]  # bib content only when open

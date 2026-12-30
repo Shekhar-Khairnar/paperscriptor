@@ -1222,14 +1222,14 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     $("isVersion").querySelectorAll("button").forEach(x => { x.disabled = busy; x.setAttribute("aria-pressed", String(d?.version === x.dataset.version)); });
     const list = $("isList"); list.innerHTML = "";
     if (busy) $("isSummary").textContent = is.busy;
-    if (!d) { for (const x of ["isVersion", "isStale", "isGuide", "isFixAll", "isReview", "isSources", "isSrc", "isGaps", "isGap"]) $(x).hidden = true; $("isVenue").textContent = ""; return; }
+    if (!d) { for (const x of ["isVersion", "isStale", "isGuide", "isFixAll", "isReview", "isSources", "isSrc", "isGaps", "isGap", "isFile", "isNotPaper"]) $(x).hidden = true; $("isVenue").textContent = ""; return; }
     $("isVenue").textContent = d.venue || "No venue rules yet";
     $("isVersion").hidden = !d.version;
     $("isStale").hidden = d.compiled || !ed.data?.latex.engine;
     $("isFixAll").hidden = !d.fixable; $("isFixAll").textContent = `Fix ${d.fixable} automatically`;
     $("isReview").hidden = !d.guidelines; $("isReview").textContent = d.reviewed ? "Check the writing again" : "Check the writing";
     $("isGuide").hidden = d.builtin;
-    isRenderSources(d.sources); isRenderGaps(d.gaps);
+    isRenderFile(); isRenderSources(d.sources); isRenderGaps(d.gaps);
     $("isGuideNote").textContent = d.guidelines ? "Saved. Paste new text to replace them."
       : "PaperScriptor has no rules for this venue. With its guidelines, Check the writing reads the rules from them.";
     if (!busy) {
@@ -1241,6 +1241,23 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
       $("isSummary").textContent = head + pages + (d.verdict ? ` ${d.verdict}` : "");
     }
     for (const i of d.issues) list.appendChild(isItem(i));
+  }
+  // which file the list is about, and what the open file is when it isn't part of it (filekind.py)
+  function isRenderFile() {
+    const d = is.data, line = $("isFile"), box = $("isNotPaper");
+    line.hidden = !d; box.hidden = !d || d.kind === "paper"; if (!d) return;
+    const f = d.files[ed.open], label = d.files[d.main]?.label;
+    line.textContent = `Checked: ${d.main}` + (d.kind === "paper" ? " and the files it reads." : ".");
+    if (f && !f.used && f.kind !== "other") {
+      line.textContent += f.kind === "paper" ? ` ${ed.open} is another paper, so it isn't in this list.`
+        : f.kind === "latex" ? ` ${ed.open} isn't used by it, so it isn't in this list.`
+        : ` ${ed.open} looks like ${f.label}, not the paper, so it isn't in this list.`;
+    }
+    if (box.hidden) return;
+    const papers = d.papers.filter(p => p !== d.main), say = document.createElement("span");
+    say.textContent = `The main file, ${d.main}, looks like ${label}. So its title, abstract and sections aren't checked, and neither are the venue's rules. `
+      + (papers.length ? "Choose the paper as the main file to check it: " : "If it is the paper, give it a title and an abstract.");
+    box.replaceChildren(say, ...papers.slice(0, 4).flatMap(p => { const b = makeBtn(p, () => setMain(p)); b.className = "btn-sm"; b.disabled = !!is.busy; return [b, " "]; }));
   }
   // every sentence that cites something, with the words of the source that decide it
   const SRC_VERDICT = { supports: "Supported", partly: "Says less", contradicts: "Says the opposite", unrelated: "Another topic", unclear: "Not in the abstract", no_abstract: "No abstract", "": "Not checked" };
@@ -3498,7 +3515,7 @@ It's moved to the runs/_deleted folder, so you can still get it back from there.
     ed.open = path;
     if (!same) { ed.dirty = false; ed.openText = ""; }
     if (ed.selFile && ed.selFile !== path) setSelection("");
-    renderTree(); renderSourceHead();
+    renderTree(); renderSourceHead(); isRenderFile();
     if (!quiet) showSource();
     if (info?.editable && (!same || (!ed.openText && !ed.dirty))) {
       $("dataModes").hidden = true;

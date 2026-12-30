@@ -12,7 +12,7 @@ import shutil
 import uuid
 from typing import Any, Callable
 
-from .. import citations, config, diagnosis, fit, frontmatter, journal, latex, llm, locking, net, pagecheck, pdfmeasure, venues
+from .. import citations, config, diagnosis, filekind, fit, frontmatter, journal, latex, llm, locking, net, pagecheck, pdfmeasure, venues
 from . import live, venue
 from .build import compile_run, compile_staged, inputs_hash, sync_inverse
 from .chat import INPUT_RE
@@ -91,14 +91,17 @@ class Source:
                 for m in _HEAD.finditer(self.text, self.body_at)]
 
     def abstract(self) -> tuple[str, int]:
-        m = re.search(r"\\begin\{abstract\}(.*?)\\end\{abstract\}", self.text, re.S)
+        m = filekind.ABSTRACT_ENV.search(self.text)
         if m:
-            return m.group(1).strip(), m.start()
-        m = re.search(r"\\abstract\s*\{", self.text)
-        return (self.group(m.end() - 1).strip(), m.start()) if m else ("", -1)
+            return m.group(2).strip(), m.start()
+        m = filekind.ABSTRACT_CMD.search(self.text)
+        if m:
+            return self.group(m.end() - 1).strip(), m.start()
+        m = filekind.ABSTRACT_HEAD.search(self.text, self.body_at)
+        return (m.group(1).strip(), m.start()) if m else ("", -1)
 
     def title(self) -> tuple[str, int]:
-        m = re.search(r"\\(?:icml)?title\s*(?:\[[^\]]*\])?\s*\{", self.text)
+        m = re.search(r"\\(?:icmltitle|[tT]itle)\s*(?:\[[^\]]*\])?\s*\{", self.text)
         return (" ".join(_plain_words(self.group(m.end() - 1).replace("\\\\", " ")).split()), m.start()) if m else ("", -1)
 
     def floats(self) -> list[dict]:
@@ -132,9 +135,36 @@ def _issue(kind, what, fix_text, where=None, rule=None, auto=False, name="", cau
 # --------------------------------------------------------------------------- #
 # Checks on the source
 # --------------------------------------------------------------------------- #
-def of_source(texts: dict[str, str], main: str, rules: list[dict], template: str = "") -> list[dict]:
-    """The issues that show in the LaTeX files. template: the venue's own template, whose packages are allowed."""
+def file_kinds(texts: dict[str, str], main: str, src: "Source | None" = None) -> dict[str, dict]:
+    """{path: {"kind", "used"}} of every text file. used: the main file reads it, so it is checked with the main file. A
+    document's kind is told with its \\input files in place: its title and abstract may stand there."""
+    src = src or Source(texts, main)
+    used = {rel for rel, _ in src.rows}
+    out = {}
+    for rel, text in texts.items():
+        if rel == main:
+            kind = filekind.of_document(rel, src.text)
+        elif rel.lower().endswith(".tex") and filekind.is_document(text):
+            kind = filekind.of_document(rel, Source(texts, rel).text)
+        else:
+            kind = filekind.of(rel, text)
+        out[rel] = {"kind": kind, "used": rel in used}
+    return out
+
+
+def looks_like(kinds: dict[str, dict], main: str) -> dict[str, str]:
+    """{path: "a supplement"}: the files that plainly are something else than the paper or a part of it."""
+    return {rel: filekind.LABELS[k["kind"]] for rel, k in kinds.items() if (rel == main or not k["used"])
+            and k["kind"] not in (filekind.PAPER, filekind.LATEX, filekind.TEXT, filekind.OTHER)}
+
+
+def of_source(texts: dict[str, str], main: str, rules: list[dict], template: str = "", kind: str = "") -> list[dict]:
+    """The issues that show in the LaTeX files. template: the venue's own template, whose packages are allowed. kind: what
+    the main file is (filekind.py), "" to find out. What only a paper needs is asked of a paper only."""
     src, out = Source(texts, main), []
+    kind = kind or filekind.of_document(main, src.text)
+    paper = kind == filekind.PAPER
+    rules = rules if paper else []
     by_check: dict[str, list[dict]] = {}
     for r in rules:
         by_check.setdefault(r["check"], []).append(r)
@@ -150,9 +180,9 @@ def of_source(texts: dict[str, str], main: str, rules: list[dict], template: str
     names = [(cmd, t, plain_name(t), at) for cmd, t, at in heads]
 
     # what every venue asks for
-    if title_at < 0 or frontmatter._placeholder(title):
+    if paper and (title_at < 0 or frontmatter._placeholder(title)):
         out.append(_issue("title", "The paper has no title yet.", "Write it in \\title{...}.", src.at(title_at) if title_at >= 0 else None))
-    if not abstract or frontmatter._placeholder(abstract):
+    if paper and (not abstract or frontmatter._placeholder(abstract)):
         out.append(_issue("abstract", "The paper has no abstract yet.", "Write it between \\begin{abstract} and \\end{abstract}.",
                           src.at(abstract_at) if abstract_at >= 0 else None))
     seen_samples = set()
@@ -165,7 +195,7 @@ def of_source(texts: dict[str, str], main: str, rules: list[dict], template: str
         out.append(_issue("unfinished", f"This place isn't finished: \"{line[:80]}\".", "Write the text, or delete the line.", where))
     cited = {k.strip() for m in re.finditer(r"\\[a-zA-Z]*ref(?:range)?\*?((?:\{[^}]*\}){1,2})", src.text)
              for k in re.split(r"[{},]+", m.group(1)) if k.strip()}
-    for f in floats:
+    for f in floats if kind in (filekind.PAPER, filekind.SUPPLEMENT) else []:
         where, label = src.at(f["at"]), (f["labels"] or [""])[-1]
         thing = f"The {f['kind']}" + (f" \"{label}\"" if label else f" on line {where['line']}")
         if not f["caption"]:
@@ -248,6 +278,8 @@ def of_source(texts: dict[str, str], main: str, rules: list[dict], template: str
     for r in by_check.get("anonymous", []):
         out += _identity(src, r)
     version = venues.version_of(texts.get(main, ""))
+    if not paper:
+        return out
     if version != "review" and (m := _SAMPLE_AUTHOR.search(src.text[:heads[0][2] if heads else None])):
         out.append(_issue("authors", "The author block is still the template's sample.",
                           "Add the authors, or choose the review version if reviewers must not see them." if version else "Add the authors.",
@@ -418,7 +450,12 @@ def issues(run: str) -> dict:
     text is the one it compiled)."""
     state, texts = load_state(run), _snapshot(run)
     main = state["main"]
+    src = Source(texts, main)
+    kinds = file_kinds(texts, main, src)
+    kind = kinds[main]["kind"] if main in kinds else filekind.PAPER
+    paper = kind == filekind.PAPER
     name, label, rules = _venue(run, texts.get(main, ""))
+    rules = rules if paper else []       # a venue's rules are about the paper
     template = _read(os.path.join(config.TEMPLATES_DIR, name, "template.tex"), 60_000) if name else ""
     found: list[dict] = []
     c = state.get("compile") or {}
@@ -428,7 +465,7 @@ def issues(run: str) -> dict:
         found += [{"level": "must", "rule": "", **p} for p in c.get("problems") or []]
         found += [_issue("picture", f"The picture {m['name']} is missing, so a grey box stands in for it.", "Add the file to the project.",
                          {"file": m["file"], "line": m["line"]}, name=m["name"]) for m in c.get("missing") or []]
-    found += of_source(texts, main, rules, template)
+    found += of_source(texts, main, rules, template, kind)
     pdf = _pdf_for(run, main)
     if fresh and c.get("pdf") and os.path.exists(pdf) and any(r["check"] in ("pages", "font", "columns") for r in rules):
         def locate(page, x, y):
@@ -449,7 +486,6 @@ def issues(run: str) -> dict:
             found.append(_issue("writing", i["why"] or f"This passage breaks a rule: \"{i['text'][:120]}\"", i["fix"], {"file": i["file"], "line": line},
                                 {"quote": i["rule"], "level": "should"}, name=i["text"], text=i["text"], by_model=True))
     from . import gaps, sources      # they use this module
-    src = Source(texts, main)
     found += _results(run) + live.issues(run, texts) + sources.issues(run, src)
     unique: dict[str, dict] = {}
     for p in found:
@@ -459,7 +495,9 @@ def issues(run: str) -> dict:
     return {"venue": label, "builtin": bool(name), "rules": len(rules), "guidelines": bool(guidelines(run, texts.get(main, ""))),
             "version": venues.version_of(texts.get(main, "")), "compiled": fresh, "issues": done, "must": must, "should": len(done) - must,
             "fixable": sum(bool(p["auto"]) for p in done), "verdict": diagnosis.verdict(c.get("problems") or []) if fresh else "", **info,
-            "reviewed": bool(_saved(run).get("reviewed")), "sources": sources.view(run, src), "gaps": gaps.view(run, src)}
+            "reviewed": bool(_saved(run).get("reviewed")), "sources": sources.view(run, src), "gaps": gaps.view(run, src) if paper else None,
+            "main": main, "kind": kind, "files": {rel: {**k, "label": filekind.LABELS[k["kind"]]} for rel, k in kinds.items()},
+            "papers": [rel for rel, k in kinds.items() if k["kind"] == filekind.PAPER and not k["used"]]}
 
 
 def _results(run: str) -> list[dict]:
@@ -680,13 +718,14 @@ def review(run: str, model: str, api_key: str, reasoning: str = "") -> dict:
         raise WorkspaceError("Add the venue's author guidelines first.", 409)
     src = Source(texts, main)
     used = {rel: texts[rel] for rel in dict.fromkeys(rel for rel, _ in src.rows)}
+    kind = filekind.of_document(main, src.text)
 
     def work(client: llm.LLM) -> dict:
         found: dict = {}
         if not _venue(run, texts.get(main, ""))[0] and not _saved(run).get("rules"):
             name, rules = venues.read(text, client, model)
             found = {"venue": name, "rules": rules}
-        return found | {"review": venues.review(text, used, client, model), "reviewed": True}
+        return found | {"review": venues.review(text, used, client, model, kind), "reviewed": True}
     found, cost = ask_model(run, model, api_key, reasoning, work)
     with locking.project_lock(run):
         _save(run, {**_saved(run), **found})
