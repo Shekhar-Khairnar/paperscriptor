@@ -10,6 +10,10 @@
 - The chat and **Check the writing** are told what each file looks like, so they don't report a missing title in your notes.
 - The main file can no longer be renamed to something other than `.tex`, which made a text file the paper.
 - An abstract under a heading (`\section*{Abstract}`) is recognized.
+- **macOS and Linux:** `./run.sh` creates the environment, installs the app and starts it, like `run.bat` on Windows.
+  If the environment can't be made, it is removed, so the next start begins again (#7).
+- The editor reads `.bib` entries written with parentheses (`@article(...)`), so their citations show the author and
+  year (#6).
 
 ## 2.1.0 (2026-12-25)
 
@@ -49,6 +53,8 @@ rules, figures, sources, missing experiments. It also draws figures from your re
 - A table row that the results file doesn't know is no longer compared with another model's result.
 - Ablations are read as their own model: "Without the gate, fusion has an F1 of 0.803" is compared with the result of
   "fusion without gate", not with that of fusion.
+- The settings of a parameter sweep ("a threshold of 0.5", a column of thresholds) are not checked as results. A
+  number that could be a setting or a result is marked for review, not as contradicted.
 
 ### Reviews
 
