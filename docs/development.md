@@ -88,5 +88,5 @@ app names that fault and no other, with its cause and line. Faults that the app 
 the app repairs the faults it can repair, and the new PDF is measured again. Last, the Issues list must name the rule
 that a paper breaks, and nothing for papers that keep the rules.
 
-GitHub Actions runs the tests on Linux, Windows and macOS with Python 3.10 and 3.13, plus pyflakes, and Ruff and
-mypy on the newer modules (`.github/workflows/ci.yml`).
+GitHub Actions runs the tests on Linux and Windows with Python 3.10 and 3.13 and on macOS with 3.13, plus pyflakes,
+and Ruff and mypy on the newer modules (`.github/workflows/ci.yml`).
