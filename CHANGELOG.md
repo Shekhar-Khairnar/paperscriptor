@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- The Issues tab tells the paper from the other files of a project: supplements, reviews, replies to reviewers, cover
+  letters, slides and notes. Only the paper is asked for a title, an abstract, sections and the venue's rules.
+- The tab names the file it checked. When another file is open, it says what that file looks like and that the list isn't
+  about it. When the main file is a supplement, it says so and offers the paper with one click.
+- A new project no longer takes a supplement or a reply to reviewers as its main file when the paper is there too.
+- The chat and **Check the writing** are told what each file looks like, so they don't report a missing title in your notes.
+- The main file can no longer be renamed to something other than `.tex`, which made a text file the paper.
+- An abstract under a heading (`\section*{Abstract}`) is recognized.
+
 ## 2.1.0 (2026-12-25)
 
 This version completes version 2. It looks for the problems that keep a paper from being submitted: format, venue

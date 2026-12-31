@@ -496,6 +496,11 @@ def cmd_check(args):
     print(f"Venue: {d['venue'] or 'unknown (only general checks)'}"
           + ({"review": ", review version", "final": ", camera-ready version"}.get(d["version"], ""))
           + (f"; {d['pages']} of {d['limit']} pages" if d["pages"] else ""))
+    print(f"Checked: {d['main']}")
+    if d["kind"] != "paper":
+        papers = [p for p in d["papers"] if p != d["main"]]
+        print(f"  {d['main']} looks like {d['files'][d['main']]['label']}, not the paper, so title, abstract, sections and venue rules weren't checked."
+              + (f"\n  To check the paper: paperscriptor compile {os.path.basename(run)} --main {papers[0]}" if papers else ""))
     for p in d["issues"]:
         where = f"{p['file']}, line {p['line']}: " if p.get("file") and p.get("line") else ""
         print(f"  {'MUST  ' if p['level'] == 'must' else 'should'} [{diagnosis.CAUSES[p['cause']]}] {where}{p['what']}\n         {p['fix']}"

@@ -446,6 +446,7 @@
               <button type="button" data-version="final" title="With author names, for print">Camera-ready</button>
             </div>
           </div>
+          <p class="ev-note" id="isFile" hidden></p>
           <p class="ev-summary" id="isSummary" role="status" aria-live="polite"></p>
           <div class="ev-actions-row">
             <button type="button" class="btn-sm btn-solid" id="isFixAll" hidden></button>
@@ -454,6 +455,7 @@
             <button type="button" class="btn-sm" id="isGaps" title="Asks the chat's model which claims no experiment backs up. Uses credits unless the model is local. Missing runs in your results are listed without it.">Find missing experiments</button>
           </div>
         </div>
+        <div class="ev-stale" id="isNotPaper" role="status" hidden></div>
         <div class="ev-stale" id="isStale" role="status" hidden>
           <span>Pages, fonts and layout are checked in the PDF, and it is older than the text.</span> <button type="button" class="btn-sm" id="isCompile">Compile</button>
         </div>

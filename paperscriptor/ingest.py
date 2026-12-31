@@ -6,6 +6,8 @@ import posixpath
 import re
 import zipfile
 
+from . import filekind
+
 TEXT_EXTS = {".md", ".markdown", ".txt", ".tex", ".csv", ".tsv", ".json", ".log", ".yaml", ".yml"}
 DOC_EXTS = TEXT_EXTS | {".pdf", ".docx"}
 MAX_DOC_CHARS = 300_000           # ~75k tokens per document
@@ -194,7 +196,8 @@ def _pick_main(files: dict[str, bytes]) -> str:
 
 def _main_candidates(files: dict[str, bytes]) -> list[str]:
     """The .tex files that can be the main file, best first. A kit's real template is often called sample-*.tex or
-    *_example.tex, so those only lose ties; documentation (how-to, guide, instructions) is ranked last."""
+    *_example.tex, so those only lose ties. A supplement, a reply to reviewers or a letter comes after every paper, and
+    documentation (how-to, guide, instructions) is ranked last."""
     cands = []
     for rel, data in files.items():
         if rel.lower().endswith(".tex"):
@@ -206,7 +209,8 @@ def _main_candidates(files: dict[str, bytes]) -> list[str]:
                 score += 10 if "\\begin{document}" in text else 0
                 score += 5 if "/" not in rel else 0
                 score += 3 if "\\maketitle" in text else 0
-                score -= 30 if DOC_NAMES.search(base) else 0
+                score -= 200 if DOC_NAMES.search(base) else 0
+                score -= 100 if filekind.of_document(rel, text) != filekind.PAPER else 0
                 score -= 3 if re.search(r"sample|example|demo", base) else 0
                 cands.append((-score, rel.count("/"), rel))
     if not cands:
